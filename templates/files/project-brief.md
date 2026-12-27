@@ -1,0 +1,79 @@
+# Project brief: [FILL: name]
+
+Status: draft
+Kind: [FILL: new project | joined an existing project]
+
+<!-- A point that is not answered yet starts with the word OPEN in square brackets. The interview is not finished while one is left. -->
+
+## Goal
+
+[OPEN] What is different, for whom, when this works?
+
+## Users
+
+[OPEN] Who uses it, for which task, on which device, in which language?
+
+## Success checks
+
+[OPEN] Two to five things that can be seen or measured.
+
+## Quality bar
+
+[OPEN] A product that shows the level wanted, and what is not acceptable.
+
+## First version
+
+[OPEN] What it does.
+
+Left out on purpose: [OPEN]
+
+## Domain rules and words
+
+[OPEN] What would an outsider get wrong?
+
+## Data
+
+[OPEN] What is stored, what is personal or secret, what must never be lost?
+
+## Connections
+
+[OPEN] Outside systems, who owns them, test accounts.
+
+## Risks and approvals
+
+[OPEN] What must never happen? What needs the owner's approval?
+
+## Technology
+
+[OPEN] Fixed choices with the reason, proposals for the rest with a link to the source.
+
+One way to do each thing: [OPEN] layout, errors, validation, interface components, tests.
+
+## Running it
+
+[OPEN] Where it runs, who deploys, how to go back.
+
+## Way of working
+
+[OPEN] Team, branches, reviews, what the agent may do without asking.
+
+## How we know it works
+
+[OPEN] Commands, pages, people.
+
+## Zones
+
+<!-- Existing projects only. Green: agent works freely. Yellow: tests first. Red: a person approves each step. -->
+
+## Known problems today
+
+<!-- Failing tests, strange code that is on purpose, traps. -->
+
+## Unknowns
+
+| Question | Who can answer | What it blocks |
+| --- | --- | --- |
+
+## Decided by the agent
+
+<!-- Choices the owner left to the agent, with the reason. -->

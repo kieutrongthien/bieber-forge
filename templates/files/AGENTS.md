@@ -1,0 +1,53 @@
+# [FILL: Project name]
+
+[FILL: One or two sentences: what it does, for whom, main technology.] Goal, scope and domain rules: [docs/project-brief.md](docs/project-brief.md).
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `[FILL: install]` | Install |
+| `[FILL: run]` | Run locally at [FILL: address] |
+| `[FILL: one test]` | One test file |
+| `[FILL: check]` | Everything that must pass. A hook runs it when you stop |
+
+## Rules agents often break
+
+- [FILL: A rule from the brief that the code does not show and that can be checked.]
+
+## One way to do each thing
+
+Search for the existing way before you add code. If a second way seems necessary, ask first.
+
+- [FILL: Errors, validation, components, tests: the chosen way, with one good example file for each.]
+
+## Process by task size
+
+This section wins over the process skills of any plugin.
+
+- **Small** (a fix, a text change, one or two files, no change to data or public behavior): do it, then run the check. No design document, no plan, no subagents.
+- **Medium** (a feature inside one module): a short plan in the chat, tests for the changed behavior, then the check.
+- **Large or risky** ([FILL: areas from the brief: money, login, data model, public API]): a spec in `[FILL: specs folder]`, wait for the owner's yes, plan, tests first. Then a review by an agent that did not write the code (`bieber-forge:reviewer` if installed), and fix what it confirms. [FILL: Use the Superpowers skills here.]
+
+If a small task turns out to be a large one, stop and say so.
+
+## Read when needed
+
+| Before you | Read |
+| --- | --- |
+| [FILL: change something in this area] | [FILL: path] |
+
+## Ask first
+
+- [FILL: What needs the owner's approval, from the brief.]
+
+## Done means
+
+- The check passes, and you saw it pass in this session.
+- For a change that a user or another system can see: you ran the project, used the changed part the way they do, and tried to break it (empty input, the action done twice, no permission). Or you say that you could not.
+- What you did not do, or are not sure of, is in your reply.
+
+## Commits
+
+- Conventional Commits. No `Co-Authored-By` or "Generated with" lines, even if a skill's template has them.
+- Do not push to or merge into `[FILL: main branch]`.

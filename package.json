@@ -1,0 +1,13 @@
+{
+  "name": "bieber-forge",
+  "private": true,
+  "description": "Development scripts of the Bieber Forge plugin. The plugin itself has no dependencies and is not published to npm.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test \"tests/*.test.mjs\"",
+    "validate": "claude plugin validate . --strict",
+    "check": "npm test && npm run validate"
+  }
+}

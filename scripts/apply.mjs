@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+// Writes the machine-enforced part of the setup: hooks, permission rules, and the plugin's own settings.
+// Merges into existing files and never removes a rule. Safe to run again: what is not passed stays as it is.
+//
+//   node apply.mjs --dir <project> [--mode shared|personal]   required the first time, then remembered
+//     --prepare                       only choose the mode, before anything else is written
+//     --check "<command>"             the command that proves the project works. "none" switches the check off
+//     --check-windows "<command>"     only if Windows needs another one
+//     --check-timeout <seconds>       default 600
+//     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
+//     --format "ts,vue=prettier --write {file}"      repeatable
+//     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
+//     --protect-branch <name>         the agent does not push to it. Repeatable
+//     --env NAME=value                personal, written to settings.local.json. Repeatable
+//     --no-attribution  --dry-run
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { ignored } from "./audit.mjs";
+import { covered, envFiles } from "./env-files.mjs";
+import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
+
+const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs"];
+const SHARED = ".claude/settings.json";
+const LOCAL = ".claude/settings.local.json";
+const BEGIN = "# bieber-forge: personal setup, not shared";
+const END = "# bieber-forge: end";
+
+const shells = (...patterns) => patterns.flatMap((p) => [`Bash(${p})`, `PowerShell(${p})`]);
+const SECRET_RULES = ["Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)", "Read(**/.env.production)"];
+const PUSH_RULES = shells("git push --force *", "git push * --force", "git push * --force *", "git push -f *", "git push * -f", "git push * -f *", "git push * +*");
+const branchRules = (b) => shells(`git push * ${b}`, `git push * ${b} *`, `git push * *:${b}`, `git push * *:${b} *`);
+
+const hook = (file, timeout, ...args) => ({ type: "command", command: "node", args: [`\${CLAUDE_PROJECT_DIR}/.claude/hooks/${file}`, ...args], timeout });
+const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format)\.mjs$/.test(h.args?.[0] ?? "");
+
+/** Rewrites only our hooks. Everything else in the settings keeps its place. */
+function setHooks(settings, wanted) {
+  for (const [event, groups] of Object.entries(settings.hooks ?? {})) {
+    const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => !isOurs(h)) })).filter((g, i) => g.hooks.length || !groups[i].hooks?.length);
+    if (kept.length) settings.hooks[event] = kept; else delete settings.hooks[event];
+  }
+  for (const [event, matcher, entry] of wanted) ((settings.hooks ??= {})[event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [entry] });
+  if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
+}
+
+function addRules(settings, kind, rules) {
+  for (const r of rules) {
+    const list = ((settings.permissions ??= {})[kind] ??= []);
+    if (!list.includes(r)) list.push(r);
+  }
+}
+
+/** Keeps the indentation and line ends of the file that is there. */
+function format(value, old) {
+  const indent = old?.match(/^([ \t]+)"/m)?.[1] ?? "  ";
+  const text = `${JSON.stringify(value, null, indent)}\n`;
+  return old?.includes("\r\n") ? text.replace(/\n/g, "\r\n") : text;
+}
+
+/** Hides the personal setup from git, or shows it again. Only the block between our two lines is touched. */
+function exclude(dir, personal, dry) {
+  const p = git(dir, "rev-parse", "--git-path", "info/exclude");
+  if (p === null) return null;
+  const file = path.resolve(dir, p);
+  const old = readText(file) ?? "";
+  const prefix = (git(dir, "rev-parse", "--show-prefix") ?? "").replace(/[\\*?[\]]/g, "\\$&");
+  const mine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`];
+  const block = old.match(new RegExp(`${BEGIN}\n([\\s\\S]*?)${END}\n?`));
+  const others = (block?.[1] ?? "").split("\n").filter((l) => l && !mine.includes(l));
+  const lines = personal ? [...others, ...mine] : others;
+  let next = block ? old.replace(block[0], "") : old;
+  if (lines.length) next = `${next}${next && !next.endsWith("\n") ? "\n" : ""}${BEGIN}\n${lines.join("\n")}\n${END}\n`;
+  if (next !== old && !dry) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, next); }
+  return personal ? mine : [];
+}
+
+main(() => {
+  const many = { type: "string", multiple: true, default: [] };
+  const text = { type: "string" };
+  const flag = { type: "boolean" };
+  const { values: v } = parseArgs({ options: {
+    dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
+    format: many, deny: many, ask: many, "protect-branch": many, env: many, "no-attribution": flag, "dry-run": flag,
+  } });
+  const dir = path.resolve(v.dir);
+  const dry = Boolean(v["dry-run"]);
+  if (!fs.statSync(dir).isDirectory()) throw new Error(`${dir} is not a folder`);
+
+  const before = forgeConfig(dir);
+  const mode = v.mode ?? before.mode;
+  if (!["shared", "personal"].includes(mode)) throw new Error("--mode must be shared or personal");
+  const personal = mode === "personal";
+  if (personal && git(dir, "rev-parse", "--git-dir") === null) throw new Error("personal mode needs a git repository, because it hides the setup from git");
+  const goingShared = !personal && Boolean(before.local);
+
+  // 1. The plugin's own settings.
+  // A personal file holds only what differs from the team's file, so later changes by the team still arrive.
+  const { mode: _, ...current } = (personal ? before.local : goingShared ? before.config : before.shared) ?? {};
+  const forge = { version: 1, mode, ...(personal && before.shared ? {} : { check: null, format: [] }), ...current };
+  if (v.check === "none") forge.check = false;
+  else if (v.check?.trim()) forge.check = { timeoutSeconds: 600, ...(forge.check || {}), command: v.check.trim() };
+  if (v["check-windows"]) { if (!forge.check) throw new Error("--check-windows needs a check command"); forge.check.windows = v["check-windows"]; }
+  if (v["check-ignore"].length) { if (!forge.check) throw new Error("--check-ignore needs a check command"); forge.check.ignore = [...new Set([...(forge.check.ignore ?? []), ...v["check-ignore"]])]; }
+  if (v["check-timeout"]) {
+    const s = Number(v["check-timeout"]);
+    if (!Number.isInteger(s) || s < 5 || s > 3600) throw new Error("--check-timeout must be 5 to 3600 seconds");
+    if (forge.check) forge.check.timeoutSeconds = s;
+  }
+  for (const f of v.format) {
+    const i = f.indexOf("=");
+    const command = f.slice(i + 1).trim();
+    if (i < 1 || !command.includes("{file}")) throw new Error(`--format needs the form "ext,ext=command {file}", got "${f}"`);
+    const ext = f.slice(0, i).split(",").map((x) => x.trim().replace(/^\./, "")).filter(Boolean);
+    // One formatter for each kind of file: a new one takes over from the old one.
+    forge.format = [...(forge.format ?? []).map((x) => ({ ...x, ext: x.ext.filter((e) => !ext.includes(e)) })).filter((x) => x.ext.length), { ext, command }];
+  }
+
+  // 2. Settings of Claude Code.
+  const files = { [SHARED]: readJson(path.join(dir, SHARED)), [LOCAL]: readJson(path.join(dir, LOCAL)) };
+  const target = personal ? LOCAL : SHARED;
+  const settings = (files[target] ??= {});
+  const active = { ...(personal ? before.shared : {}), ...forge };
+  if (!v.prepare) {
+    const wanted = active.check === false ? [] : [
+      ["SessionStart", "startup|clear", hook("forge-check.mjs", 60, "--baseline")],
+      ["Stop", null, hook("forge-check.mjs", (active.check?.timeoutSeconds ?? 600) + 60)],
+    ];
+    if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
+    const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
+    setHooks(settings, teamHasHooks ? [] : wanted);
+    if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
+    addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...v.deny]);
+    addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
+    addRules(settings, "ask", v.ask);
+    if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
+  }
+  for (const e of v.env) {
+    const i = e.indexOf("=");
+    if (i < 1) throw new Error(`--env needs NAME=value, got "${e}"`);
+    ((files[LOCAL] ??= {}).env ??= {})[e.slice(0, i)] = e.slice(i + 1);
+  }
+
+  // 3. Write.
+  const hidden = exclude(dir, personal, dry);
+  const report = [];
+  const warnings = [];
+  const write = (rel, content) => {
+    const old = readText(path.join(dir, rel));
+    report.push({ file: rel, change: old === null ? "create" : old === content ? "same" : "update" });
+    if (dry || old === content) return;
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content);
+  };
+  const forgeFile = personal ? ".claude/forge.local.json" : ".claude/forge.json";
+  write(forgeFile, format(forge, readText(path.join(dir, forgeFile))));
+  if (goingShared) { report.push({ file: ".claude/forge.local.json", change: "delete" }); if (!dry) fs.rmSync(path.join(dir, ".claude/forge.local.json"), { force: true }); }
+  for (const [rel, value] of Object.entries(files)) {
+    if (value && (Object.keys(value).length || exists(dir, rel))) write(rel, format(value, readText(path.join(dir, rel))));
+  }
+  if (!v.prepare) for (const f of HOOKS) {
+    const rel = `.claude/hooks/${f}`;
+    if (personal && git(dir, "ls-files", "--error-unmatch", "--", rel) !== null) continue; // the team's copy
+    write(rel, readText(path.join(TEMPLATES, f)));
+  }
+
+  if (!personal && hidden !== null && !dry) {
+    const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && ignored(dir, r.file)).map((r) => r.file);
+    if (lost.length) warnings.push(`git ignores ${lost.join(", ")}, so teammates do not get them. Allow them in .gitignore, for example with "!.claude/hooks/".`);
+    if (exists(dir, LOCAL) && !ignored(dir, LOCAL)) warnings.push(`${LOCAL} is personal. Add it to .gitignore.`);
+  }
+  print({ dryRun: dry, mode, files: report, hiddenFromGit: hidden ?? [], warnings, forge, settings });
+});

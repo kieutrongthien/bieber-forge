@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { ROOT, apply, commit, git, project, put, run, script, session, temp } from "./helpers.mjs";
+
+const FAILS_ON_BAD = "node -e \"process.exit(require('fs').existsSync('BAD') ? 1 : 0)\"";
+const read = (dir, f) => fs.readFileSync(path.join(dir, f), "utf8");
+const json = (dir, f) => JSON.parse(read(dir, f));
+const status = (dir) => git(dir, "status", "--porcelain", "-uall");
+const audit = (dir) => run(ROOT, script("audit.mjs"), [dir]).json();
+const codes = (dir, level) => audit(dir).findings.filter((f) => !level || f.level === level).map((f) => f.code);
+const scan = (dir) => run(ROOT, script("scan.mjs"), [dir]);
+const commands = (dir) => scan(dir).json().commands.local.map((c) => c.run);
+
+/* ---- apply ---- */
+
+test("apply merges, keeps what was there, and changes nothing the second time", () => {
+  const dir = project({ ".claude/settings.json": JSON.stringify({ model: "opus", permissions: { deny: ["Read(x)"] }, hooks: { Stop: [{ hooks: [{ type: "command", command: "mine" }] }] } }, null, 4) });
+  const args = ["--mode", "shared", "--check", "true", "--format", "ts,js=prettier --write {file}", "--ask", "Edit(./src/payments/**)", "--protect-branch", "main", "--no-attribution"];
+  apply(dir, ...args);
+  const first = read(dir, ".claude/settings.json");
+  assert.ok(apply(dir, ...args).files.every((f) => f.change === "same"));
+  assert.equal(read(dir, ".claude/settings.json"), first);
+  assert.match(first, /^ {4}"model"/m, "the indentation is kept");
+  const s = JSON.parse(first);
+  assert.equal(s.model, "opus"); assert.equal(s.hooks.Stop.length, 2); assert.equal(s.attribution.commit, "");
+  for (const r of ["Read(x)", "Read(**/.env)", "Bash(git push * --force)", "PowerShell(git push --force *)", "Bash(git push * main)", "Bash(git push * *:main)"]) assert.ok(s.permissions.deny.includes(r), r);
+  assert.deepEqual(s.permissions.ask, ["Edit(./src/payments/**)"]);
+});
+
+test("apply keeps line ends, and options that are not passed again", () => {
+  const dir = project({ ".claude/settings.json": '{\r\n\t"model": "opus"\r\n}\r\n' });
+  apply(dir, "--mode", "shared", "--check", "a", "--check-timeout", "90", "--check-ignore", "*.md", "--format", "ts,vue=prettier --write {file}");
+  assert.ok(!/[^\r]\n/.test(read(dir, ".claude/settings.json"))); assert.match(read(dir, ".claude/settings.json"), /\r\n\t"model"/);
+  apply(dir, "--check", "b", "--check-windows", "b.cmd", "--format", "ts=biome format --write {file}");
+  const f = json(dir, ".claude/forge.json");
+  assert.deepEqual(f.check, { timeoutSeconds: 90, command: "b", ignore: ["*.md"], windows: "b.cmd" });
+  assert.deepEqual(f.format, [{ ext: ["vue"], command: "prettier --write {file}" }, { ext: ["ts"], command: "biome format --write {file}" }]);
+});
+
+test("apply: dry run writes nothing, broken settings are left alone, the first run needs a mode", () => {
+  const dir = project({ "a.js": "" });
+  apply(dir, "--mode", "personal", "--check", "true", "--dry-run");
+  assert.ok(!fs.existsSync(path.join(dir, ".claude"))); assert.doesNotMatch(read(dir, ".git/info/exclude"), /bieber/);
+  assert.equal(run(dir, script("apply.mjs"), ["--dir", dir, "--check", "x"]).code, 1);
+  put(dir, { ".claude/settings.json": "{ broken" });
+  assert.equal(run(dir, script("apply.mjs"), ["--dir", dir, "--mode", "shared"]).code, 1);
+  assert.equal(read(dir, ".claude/settings.json"), "{ broken");
+});
+
+test("a personal setup never shows in git, from the first step on", () => {
+  const repo = project({ "app [x]/a.js": "", "b.js": "" });
+  for (const dir of [repo, path.join(repo, "app [x]")]) {
+    apply(dir, "--mode", "personal", "--prepare");
+    put(dir, { ".claude/project-brief.md": "x" }); assert.equal(status(repo), "");
+    apply(dir, "--check", "true", "--format", "js=x {file}", "--env", "CAVEMAN_DEFAULT_MODE=off");
+    put(dir, { "CLAUDE.local.md": "x", ".claude/skills/release/SKILL.md": "x", ".claude/rules/pay.md": "x" });
+    assert.equal(status(repo), "");
+  }
+  assert.equal(json(repo, ".claude/settings.local.json").env.CAVEMAN_DEFAULT_MODE, "off");
+});
+
+test("personal mode in a repository whose team uses the plugin changes no team file and follows it", () => {
+  const dir = project({ "a.js": "" }); apply(dir, "--mode", "shared", "--check", "team"); commit(dir);
+  apply(dir, "--mode", "personal", "--ask", "Bash(deploy *)");
+  assert.equal(status(dir), "");
+  assert.equal(json(dir, ".claude/settings.local.json").hooks, undefined, "the hook would run twice");
+  assert.equal(json(dir, ".claude/forge.local.json").check, undefined, "the team's check stays in charge");
+});
+
+test("going from personal to shared reaches teammates completely", () => {
+  const dir = project({ "a.js": "" }); apply(dir, "--mode", "personal", "--check", FAILS_ON_BAD);
+  assert.deepEqual(apply(dir, "--mode", "shared").warnings.filter((w) => /git ignores/.test(w)), []);
+  assert.equal(json(dir, ".claude/settings.local.json").hooks, undefined);
+  put(dir, { ".gitignore": ".claude/settings.local.json\n" }); commit(dir);
+  const clone = path.join(temp("c"), "clone"); git(dir, "clone", "-q", dir, clone);
+  const p = session(clone); p.start(); p.bad(); assert.equal(p.stop().code, 2);
+  assert.deepEqual(codes(clone).filter((c) => /hook/.test(c)), []);
+});
+
+test("shared files that git ignores are reported by apply and audit", () => {
+  const dir = project({ ".gitignore": ".claude/*\n!.claude/settings.json\n", "a.js": "" });
+  assert.match(apply(dir, "--mode", "shared", "--check", "true").warnings.join(), /git ignores .*forge-check\.mjs/);
+  assert.ok(codes(dir, "error").includes("hook-not-shared"));
+});
+
+test("apply denies reading env files that git does not track, wherever they are", () => {
+  const dir = project({ ".gitignore": ".env*\n" });
+  put(dir, { ".env.staging": "A=1", "services/java/app/.env.uat": "A=1", ".env.example": "A=" });
+  const deny = apply(dir, "--mode", "shared").settings.permissions.deny;
+  assert.ok(deny.includes("Read(./.env.staging)")); assert.ok(deny.includes("Read(./services/java/app/.env.uat)")); assert.ok(!deny.some((d) => /example/.test(d)));
+  assert.ok(!codes(dir).includes("secret-readable"));
+});
+
+/* ---- scan ---- */
+
+test("scan: empty folder, and a remote with a password", () => {
+  const s = scan(project({}, { repo: false })).json();
+  assert.equal(s.kind, "new"); assert.equal(s.git.isRepo, false);
+  const dir = project({ ".env": "TOKEN=hunter2" }); git(dir, "remote", "add", "origin", "https://user:secret@example.com/a.git");
+  assert.doesNotMatch(scan(dir).out, /hunter2|secret@/);
+});
+
+test("scan: pnpm monorepo, a broken manifest does not stop it", () => {
+  const dir = project({ "package.json": JSON.stringify({ scripts: { check: "turbo check" } }), "pnpm-lock.yaml": "", "apps/web/package.json": JSON.stringify({ scripts: { dev: "vite" }, dependencies: { vue: "3" }, devDependencies: { typescript: "5" } }), "apps/api/package.json": "<<<<<<< HEAD", "apps/web/a.ts": "" });
+  const s = scan(dir).json();
+  assert.deepEqual(s.brokenManifests, ["apps/api/package.json"]); assert.ok(["typescript", "vue", "web"].every((x) => s.stacks.includes(x)));
+  assert.deepEqual(s.commands.local.map((c) => c.run), ["pnpm run check", "cd apps/web && pnpm run dev"]);
+});
+
+test("scan: Laravel, Maven modules, Rust, Godot, separate backend and frontend", () => {
+  assert.ok(commands(project({ "composer.json": "{}", artisan: "", "app/a.php": "" })).includes("php artisan test"));
+  assert.deepEqual(commands(project({ "pom.xml": "", "shop-api/pom.xml": "", "shop-api/A.java": "" })), ["mvn test"]);
+  assert.deepEqual(commands(project({ "backend/pom.xml": "", "backend/mvnw": "", "frontend/package.json": '{"scripts":{"build":"x"}}', "frontend/yarn.lock": "", "backend/A.java": "" })), ["cd backend && ./mvnw test", "cd frontend && yarn run build"]);
+  assert.deepEqual(commands(project({ "Cargo.toml": "", "crates/a/Cargo.toml": "", "crates/a/src/lib.rs": "" })), ["cargo test --workspace"]);
+  const godot = scan(project({ "project.godot": "", "main.tscn": "" })).json(); assert.equal(godot.kind, "existing"); assert.ok(godot.stacks.includes("godot"));
+});
+
+test("scan: a repository made of submodules is an existing project", () => {
+  const lib = project({ "pom.xml": "", "src/A.java": "" }); const dir = project({ "README.md": "" });
+  git(dir, "submodule", "add", "-q", lib, "service"); commit(dir);
+  const s = scan(dir).json(); assert.equal(s.kind, "existing"); assert.ok(s.stacks.includes("java"));
+});
+
+test("scan: reads GitHub, GitLab and Jenkins commands", () => {
+  const dir = project({
+    ".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n      - run: npm ci\n      - name: x\n        run: |\n          npm test\n          npm run build\n      - uses: y\n",
+    ".gitlab-ci.yml": "test:\n  stage: t\n  script:\n    - mvn verify\n    - echo done\n  only: [main]\n",
+    Jenkinsfile: "steps { sh 'npm run lint'\n sh '''\n docker build .\n''' }",
+  });
+  assert.deepEqual(scan(dir).json().commands.ci.map((c) => c.run).sort(), ["docker build .", "echo done", "mvn verify", "npm ci", "npm run build", "npm run lint", "npm test"]);
+});
+
+test("scan: risk folders also from class names", () => {
+  const s = scan(project({ "app/Http/Controllers/PaymentController.php": "", "src/main/java/x/RefundService.java": "", "src/border.ts": "", "src/authors/list.ts": "", "database/migrations/1.php": "" })).json();
+  const folders = s.riskFolders.map((r) => r.folder);
+  for (const f of ["app/Http/Controllers", "src/main/java/x", "database/migrations"]) assert.ok(folders.includes(f), f);
+  assert.ok(!folders.includes("src"));
+});
+
+/* ---- audit ---- */
+
+test("audit: dead links and imports are errors, paths in code only when likely, and then warnings", () => {
+  const dir = project({ ".gitignore": "dist/\n", "src/app/main.ts": "", "docs/a.md": "", "CLAUDE.md": "@AGENTS.md\n",
+    "AGENTS.md": "[ok](docs/a.md) [web](https://x.y/z.md) `app/main.ts` `src/**/*.ts` `dist/out.js` `owner/repo` `api/users.json` `com/acme/Foo.java` `docs/NNN-x.md` {{ $t(\"key\") }} ${{ secrets.X }}\n`.agents/workflows/build.md` `docs/specs/login.md` [gone](docs/gone.md)\n```\n[x](fake.md)\n```\n" });
+  const dead = audit(dir).findings.filter((f) => f.code === "dead-reference").map((f) => `${f.level} ${f.message.match(/"(.+)"/)[1]}`).sort();
+  assert.deepEqual(dead, ["error docs/gone.md", "warn .agents/workflows/build.md", "warn docs/specs/login.md"]);
+  assert.ok(!codes(dir).includes("placeholder"));
+});
+
+test("audit: AGENTS.md that Claude Code does not load", () => {
+  const hidden = (files) => codes(project(files)).includes("agents-md-ignored");
+  assert.ok(hidden({ "AGENTS.md": "x", "CLAUDE.md": "See AGENTS.md" }));
+  assert.ok(hidden({ "AGENTS.md": "x", "CLAUDE.local.md": "mine" }));
+  assert.ok(hidden({ "AGENTS.md": "x", ".claude/CLAUDE.md": "@AGENTS.md" }), "the import starts from .claude/");
+  assert.ok(!hidden({ "AGENTS.md": "x", ".claude/CLAUDE.md": "@../AGENTS.md" }));
+  assert.ok(!hidden({ "AGENTS.md": "x", "CLAUDE.md": "@AGENTS.md\n" }));
+  assert.ok(!hidden({ "AGENTS.md": "x" }));
+  const parent = project({ "CLAUDE.md": "x", "sub/AGENTS.md": "x" });
+  assert.ok(codes(path.join(parent, "sub")).includes("agents-md-ignored"));
+});
+
+test("audit: size, skills outside .claude, open brief, placeholders, bad json", () => {
+  const c = codes(project({ "AGENTS.md": "x".repeat(33000), ".agents/skills/s/SKILL.md": "---\ndescription: d\n---", "docs/project-brief.md": "[OPEN] q [FILL: x]", ".claude/settings.json": "{,}", ".claude/skills/z/SKILL.md": "no front matter" }), "error");
+  for (const x of ["too-big-for-codex", "skills-not-loaded", "brief-open", "placeholder", "bad-json", "skill-no-description"]) assert.ok(c.includes(x), x);
+});
+
+test("audit: a tracked .env is an error, one that frameworks commit is not", () => {
+  const a = audit(project({ "deep/er/and/deeper/.env": "DB_PASSWORD=hunter2" })).findings.find((f) => f.code === "secret-tracked");
+  assert.equal(a.level, "error");
+  assert.ok(!codes(project({ ".env.development": "VITE_API_URL=https://x", ".env.testing": "DB_PASSWORD=" })).includes("secret-tracked"));
+  const b = run(ROOT, script("audit.mjs"), [project({ ".env.production": "API_KEY=abc123" })]);
+  const f = b.json().findings.find((x) => x.code === "secret-tracked");
+  assert.equal(f.level, "warn"); assert.match(f.message, /API_KEY/); assert.doesNotMatch(b.out, /abc123/);
+});
+
+test("audit: a password in Spring configuration", () => {
+  const r = run(ROOT, script("audit.mjs"), [project({ "src/main/resources/application-prod.yml": "spring:\n  datasource:\n    password: hunter2\n", "src/main/resources/application.yml": "    password: ${DB_PASSWORD}\n" })]);
+  assert.deepEqual(r.json().findings.filter((f) => f.code === "secret-in-config").map((f) => f.file), ["src/main/resources/application-prod.yml"]);
+  assert.doesNotMatch(r.out, /hunter2/);
+});
+
+test("audit: no git and no check are said", () => {
+  const c = codes(project({ "a.js": "" }, { repo: false })); assert.ok(c.includes("no-git")); assert.ok(c.includes("no-check"));
+  const dir = project(); apply(dir, "--mode", "shared"); assert.ok(!codes(dir).includes("no-check"), "the hook waits for the first code");
+  put(dir, { "a.js": "" }); assert.ok(codes(dir).includes("no-check"));
+});
+
+/* ---- templates, format hook, catalog ---- */
+
+test("an answered brief has no open question left, and a finished setup has no findings", () => {
+  const t = (f) => fs.readFileSync(path.join(ROOT, "templates/files", f), "utf8");
+  const answer = (s) => s.replace(/\[OPEN\]/g, "Answer:").replace(/\[FILL:[^\]]*\]/g, "text");
+  assert.ok(t("project-brief.md").match(/\[OPEN\]/g).length > 10);
+  const dir = project({ "a.js": "", "docs/project-brief.md": answer(t("project-brief.md")).replace("Status: draft", "Status: confirmed 2026-12-27"), "AGENTS.md": answer(t("AGENTS.md")), "CLAUDE.md": "@AGENTS.md\n" });
+  apply(dir, "--mode", "shared", "--check", "true");
+  const a = audit(dir); assert.deepEqual(a.findings, []); assert.equal(a.briefConfirmed, true); assert.equal(a.mode, "shared");
+});
+
+test("the format hook runs the project's own tool, never downloads, and leaves other files alone", () => {
+  const tool = "#!/usr/bin/env node\nconst fs=require('fs');const f=process.argv.at(-1);if(fs.readFileSync(f,'utf8')==='bad'){console.error('syntax');process.exit(1)}fs.writeFileSync(f,'formatted')";
+  const dir = project({ "node_modules/.bin/fmt": tool, "node_modules/.bin/fmt.cjs": tool, "node_modules/.bin/fmt.cmd": '@node "%~dp0\\fmt.cjs" %*\r\n' });
+  fs.chmodSync(path.join(dir, "node_modules/.bin/fmt"), 0o755);
+  apply(dir, "--mode", "shared", "--format", "js=npx --no fmt --write {file}", "--format", "ts=npx not-installed-anywhere {file}");
+  const hook = (file) => run(dir, path.join(dir, ".claude/hooks/forge-format.mjs"), [], { input: JSON.stringify({ tool_input: { file_path: file } }) });
+  const write = (name, body, where = dir) => { const f = path.join(where, name); fs.writeFileSync(f, body); return f; };
+  const odd = write("a $(touch pwned); b.js", "x"); assert.equal(hook(odd).code, 0); assert.equal(fs.readFileSync(odd, "utf8"), "formatted"); assert.ok(!fs.existsSync(path.join(dir, "pwned")));
+  const bad = hook(write("bad.js", "bad")); assert.equal(bad.code, 2); assert.match(bad.err, /syntax/);
+  for (const f of [write("a.txt", "x"), write("o.js", "x", temp("else")), write("b.ts", "x")]) { assert.equal(hook(f).code, 0); assert.equal(fs.readFileSync(f, "utf8"), "x"); }
+});
+
+test("the catalog is complete, and the hooks need nothing from this plugin", () => {
+  const c = JSON.parse(fs.readFileSync(path.join(ROOT, "companions.json"), "utf8"));
+  for (const p of c.plugins) { assert.ok(c.marketplaces[p.id.split("@")[1]], p.id); assert.ok(p.what && p.alwaysOn && p.advice, p.id); }
+  for (const f of fs.readdirSync(path.join(ROOT, "templates/hooks"))) {
+    for (const m of fs.readFileSync(path.join(ROOT, "templates/hooks", f), "utf8").matchAll(/from "([^"]+)"/g)) assert.match(m[1], /^(node:|\.\/forge-)/);
+  }
+});
+

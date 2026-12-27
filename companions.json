@@ -1,0 +1,152 @@
+{
+  "marketplaces": {
+    "claude-plugins-official": "anthropics/claude-plugins-official",
+    "ponytail": "DietrichGebert/ponytail",
+    "caveman": "JuliusBrussee/caveman"
+  },
+  "plugins": [
+    {
+      "id": "superpowers@claude-plugins-official",
+      "group": "core",
+      "what": "Process skills: brainstorm, plan, test first, review.",
+      "alwaysOn": "Injects a rule at session start that makes the agent look for a skill before every reply.",
+      "advice": "Install. Limit it to large or risky work through the task-size section of AGENTS.md, because the full process costs time and tokens on small jobs."
+    },
+    {
+      "id": "ponytail@ponytail",
+      "group": "core",
+      "what": "Pushes the agent to the smallest change that works.",
+      "alwaysOn": "Loads its rules at session start and tracks its mode on every prompt. Also writes a usage board to ~/.config/ponytail (option \"ledger\"), and can send it to a webhook, which is off by default.",
+      "modeEnv": "PONYTAIL_DEFAULT_MODE",
+      "modes": [
+        "off",
+        "lite",
+        "full",
+        "ultra"
+      ],
+      "advice": "Install. Leave it on for greenfield builds, where over-building is most common."
+    },
+    {
+      "id": "caveman@caveman",
+      "group": "core",
+      "what": "Shortens the prose of the agent's replies.",
+      "alwaysOn": "Loads its rules at session start and adds a reminder to every prompt.",
+      "modeEnv": "CAVEMAN_DEFAULT_MODE",
+      "modes": [
+        "off",
+        "caveman",
+        "ultracave",
+        "megacave"
+      ],
+      "advice": "Install, but start with mode off and call it when wanted. Its clipped style saves little in coding work and makes reports harder to read."
+    },
+    {
+      "id": "mattpocock-skills@claude-plugins-official",
+      "group": "optional",
+      "what": "Interview, spec, ticket, code review and retro skills by Matt Pocock.",
+      "alwaysOn": "Skill descriptions only.",
+      "advice": "Overlaps with Superpowers. Pick one of the two as the main process."
+    },
+    {
+      "id": "context7@claude-plugins-official",
+      "group": "optional",
+      "what": "Current library documentation through a hosted MCP server.",
+      "alwaysOn": "MCP tools. Library names and questions go to a third-party service.",
+      "advice": "Useful when the project uses fast-moving libraries."
+    },
+    {
+      "id": "security-guidance@claude-plugins-official",
+      "group": "optional",
+      "what": "Warns about risky patterns while the agent edits and reviews the diff when it stops.",
+      "alwaysOn": "Hooks on edits and on stop.",
+      "advice": "Useful for projects with login, money or personal data. Adds a second hook at the end of each turn."
+    },
+    {
+      "id": "playwright@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "web"
+      ],
+      "what": "Lets the agent open the app in a browser and check it.",
+      "alwaysOn": "MCP tools.",
+      "advice": "Recommended for web interfaces, because the verify skill can then look at the real page."
+    },
+    {
+      "id": "typescript-lsp@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "typescript"
+      ],
+      "needs": "typescript-language-server",
+      "what": "Type errors shown to the agent after each edit.",
+      "alwaysOn": "Language server process.",
+      "advice": "Recommended."
+    },
+    {
+      "id": "jdtls-lsp@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "java"
+      ],
+      "needs": "jdtls",
+      "what": "Java code intelligence.",
+      "alwaysOn": "Language server process.",
+      "advice": "Recommended for larger Java projects."
+    },
+    {
+      "id": "php-lsp@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "php"
+      ],
+      "needs": "intelephense",
+      "what": "PHP code intelligence.",
+      "alwaysOn": "Language server process.",
+      "advice": "Recommended."
+    },
+    {
+      "id": "laravel-boost@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "laravel"
+      ],
+      "what": "Laravel tools for the agent.",
+      "alwaysOn": "MCP tools.",
+      "advice": "Recommended for Laravel.",
+      "requires": "The Composer package laravel/boost in the project (composer require laravel/boost --dev), because it runs php artisan boost:mcp."
+    },
+    {
+      "id": "rust-analyzer-lsp@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "rust"
+      ],
+      "needs": "rust-analyzer",
+      "what": "Rust code intelligence.",
+      "alwaysOn": "Language server process.",
+      "advice": "Recommended."
+    },
+    {
+      "id": "gopls-lsp@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "go"
+      ],
+      "needs": "gopls",
+      "what": "Go code intelligence.",
+      "alwaysOn": "Language server process.",
+      "advice": "Recommended."
+    },
+    {
+      "id": "pyright-lsp@claude-plugins-official",
+      "group": "stack",
+      "stacks": [
+        "python"
+      ],
+      "needs": "pyright-langserver",
+      "what": "Python type checking.",
+      "alwaysOn": "Language server process.",
+      "advice": "Recommended."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "bieber-forge",
+  "displayName": "Bieber Forge",
+  "version": "0.1.0",
+  "description": "Prepare a new or half-finished project for coding agents: companion plugins, an interview until the goal is clear, then instructions, skills and hooks.",
+  "author": {
+    "name": "Bieber Kieu",
+    "email": "kieutrongthien@gmail.com",
+    "url": "https://github.com/kieutrongthien"
+  },
+  "homepage": "https://github.com/kieutrongthien/bieber-forge#readme",
+  "repository": "https://github.com/kieutrongthien/bieber-forge",
+  "license": "Apache-2.0",
+  "keywords": [
+    "setup",
+    "onboarding",
+    "agents-md",
+    "hooks",
+    "interview",
+    "harness"
+  ]
+}

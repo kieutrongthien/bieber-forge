@@ -1,0 +1,43 @@
+# Bieber Forge
+
+A Claude Code plugin that sets up a new or half-finished project: companion plugins, an interview until the goal is clear, then instructions, skills and hooks. The repository is the plugin and its own marketplace. Usage: [README.md](README.md).
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `npm test` | All tests. A hook runs it when you stop |
+| `npm run validate` | Checks the manifest and the skills |
+| `npm run check` | Both |
+| `claude --plugin-dir .` | A session with the working copy loaded |
+
+## Rules agents often break
+
+- Scripts and hooks: Node.js 22, no dependencies, and they must work on Linux, macOS and Windows.
+- `templates/hooks/` is copied into other projects and runs there without this plugin. Nothing in it may import from `scripts/`. After a change, run `node scripts/apply.mjs` to update the copy in `.claude/hooks/`.
+- The check hook never skips in silence. Every path that does not run the check either had nothing to check or tells the user.
+- `${CLAUDE_PLUGIN_ROOT}` is replaced only inside a `SKILL.md`. Reference files write `<plugin>` instead.
+- The three commands keep `disable-model-invocation: true`, so the plugin costs almost nothing in normal sessions.
+- `scripts/apply.mjs` merges and never removes what a project already has. `scripts/scan.mjs` and `scripts/audit.mjs` only read, and print names of keys but never values from env or config files.
+- A new rule in a skill or template needs a mistake that really happened, or a source. Prefer a check in `scripts/audit.mjs` over a sentence.
+- No `CLAUDE.md` in this folder: `claude plugin validate` warns about one, and Claude Code reads this file without it.
+- Everything in this repository is in English. Skills tell the agent to answer in the user's language.
+
+## Read when needed
+
+| Before you change | Read |
+| --- | --- |
+| A stage, a hook or an audit code | [docs/how-it-works.md](docs/how-it-works.md), and update it in the same change |
+| A limit, a default or a principle | [docs/design.md](docs/design.md) |
+| The companion catalog | [docs/customizing.md](docs/customizing.md) |
+
+## Done means
+
+- `npm run check` passes, seen in this session. Changed script behavior has a test.
+- `CHANGELOG.md` has a line under `Unreleased` if users will notice the change.
+- The version in `.claude-plugin/plugin.json` goes up when users should receive the change.
+
+## Commits
+
+- Conventional Commits in English. No `Co-Authored-By` or "Generated with" lines.
+- Do not push to or merge into `main`.
