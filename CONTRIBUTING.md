@@ -22,9 +22,26 @@ claude --plugin-dir .    # a session with your working copy
 ## Making a change
 
 - **Scripts and hooks:** write a test that fails without your change, in `tests/forge-check.test.mjs` for the check hook and in `tests/forge.test.mjs` for the rest.
-- **Skills and templates:** try them in a real or sample project, and describe in the pull request what the agent did before and after. The tests cannot judge wording.
-- **Companion plugins:** see [docs/customizing.md](docs/customizing.md#adding-a-companion-plugin). Say what the plugin adds to every session.
+- **Skills:** the tests only guard their size and links. For `work` and the reviewer, run the evals before and after, and put both results in the pull request. See [Evals](#evals).
+- **Templates and the interview:** try them in a real or sample project, and describe what the agent did before and after.
+- **Dependencies on other plugins** are not accepted.
 - Add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+
+## Evals
+
+`evals/` holds small projects with a task and graders. Each case runs with the plugin and without it.
+
+```sh
+claude plugin eval . --scaffold --allow-tools Write Edit Bash --max-cost-usd 20
+claude plugin eval . --scaffold --allow-tools Write Edit Bash --case refund-money --runs 5
+```
+
+- Every run is a real session on your account. `--max-cost-usd` sets a ceiling.
+- `--scaffold` runs the `fixture.sh` of each case on your machine.
+- `Bash` needs a sandbox. On Linux that is `bubblewrap` and `socat`. On some Ubuntu systems AppArmor blocks it: every command then fails with `apply-seccomp`. Check the first trace, and leave `Bash` out if that happens. The agent then cannot run anything, so step 4 of `work` is not measured.
+- The report is published to claude.ai as a private page unless you add `--no-publish`.
+- Three runs show large differences only. Do not read much into 0.1.
+- A new case comes from a mistake that really happened.
 
 ## Commits
 

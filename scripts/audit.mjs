@@ -12,6 +12,8 @@ import { exists, forgeConfig, git, listFiles, main, print, readJson, readText } 
 const CODEX_LIMIT = 32 * 1024;
 const LINE_LIMIT = 200;
 const TODO = /\[FILL:/;
+/** Plugins with their own process or style in every session. Matched against the part of the id before the @. */
+const PROCESS_PLUGINS = /^(superpowers|ponytail|caveman|mattpocock-skills|bmad[\w-]*|gsd|get-shit-done|compound-engineering|gstack|spec-kit)$/i;
 
 export function audit(dir) {
   const findings = [];
@@ -65,6 +67,9 @@ export function audit(dir) {
     try { settings[f] = readJson(path.join(dir, f)); } catch (e) { add("error", "bad-json", f, e.message, "Fix the syntax. Claude Code ignores the file until then."); }
   }
   const all = Object.values(settings).filter(Boolean);
+  for (const id of processPlugins([settings[".claude/settings.local.json"], settings[".claude/settings.json"]])) {
+    add("warn", "other-process-plugin", id, "This plugin brings its own process or style, so the agent follows two at once and pays for both.", `Ask the user. To switch it off for this project only: claude plugin disable ${id} --scope local`);
+  }
   const isRepo = git(dir, "rev-parse", "--git-dir") !== null;
   for (const [f, s] of Object.entries(settings)) {
     for (const ref of new Set(hookFiles(s))) {
@@ -100,6 +105,15 @@ export function audit(dir) {
 
   return { mode: forge.mode, brief, briefConfirmed: brief ? /^Status:\s*confirmed/m.test(text(brief)) : false, instructions, check: check?.command ?? null,
     errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warn").length, findings };
+}
+
+/** Enabled plugins that compete with this one. The project's settings win over the user's. */
+function processPlugins(project) {
+  let user = null;
+  try { user = readJson(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "settings.json")); } catch { /* not the project's problem */ }
+  const enabled = {};
+  for (const s of [user, ...project.toReversed()]) Object.assign(enabled, s?.enabledPlugins);
+  return Object.keys(enabled).filter((id) => enabled[id] && PROCESS_PLUGINS.test(id.split("@")[0]));
 }
 
 const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return false; } };

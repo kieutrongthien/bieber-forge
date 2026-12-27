@@ -23,11 +23,11 @@ Search for the existing way before you add code. If a second way seems necessary
 
 ## Process by task size
 
-This section wins over the process skills of any plugin.
+- **Small** (a fix, a text change, one or two files, no change to data or public behavior): do it, then run the check. No plan, no subagents.
+- **Medium** (a feature or bug inside one module): two to five acceptance checks in the chat, tests for the changed behavior, then the check.
+- **Large or risky** ([FILL: areas from the brief: money, login, data model, public API]): a file in `docs/work/` with acceptance checks, decisions and slices. Wait for the owner's yes, build slice by slice, then one review by an agent that did not write the code.
 
-- **Small** (a fix, a text change, one or two files, no change to data or public behavior): do it, then run the check. No design document, no plan, no subagents.
-- **Medium** (a feature inside one module): a short plan in the chat, tests for the changed behavior, then the check.
-- **Large or risky** ([FILL: areas from the brief: money, login, data model, public API]): a spec in `[FILL: specs folder]`, wait for the owner's yes, plan, tests first. Then a review by an agent that did not write the code (`bieber-forge:reviewer` if installed), and fix what it confirms. [FILL: Use the Superpowers skills here.]
+For medium and large tasks use the skill `bieber-forge:work` if it is installed. This section wins over the process skills of any other plugin.
 
 If a small task turns out to be a large one, stop and say so.
 

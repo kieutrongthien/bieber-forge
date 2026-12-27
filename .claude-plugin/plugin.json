@@ -1,8 +1,8 @@
 {
   "name": "bieber-forge",
   "displayName": "Bieber Forge",
-  "version": "0.1.0",
-  "description": "Prepare a new or half-finished project for coding agents: companion plugins, an interview until the goal is clear, then instructions, skills and hooks.",
+  "version": "0.2.0",
+  "description": "One plugin for the whole life of a software project: an interview until the goal is clear, work from acceptance checks to proof that it runs, releases with a way back, and hooks that stop broken work.",
   "author": {
     "name": "Bieber Kieu",
     "email": "kieutrongthien@gmail.com",
@@ -12,11 +12,12 @@
   "repository": "https://github.com/kieutrongthien/bieber-forge",
   "license": "Apache-2.0",
   "keywords": [
+    "workflow",
     "setup",
-    "onboarding",
+    "acceptance-checks",
     "agents-md",
     "hooks",
-    "interview",
-    "harness"
+    "review",
+    "release"
   ]
 }

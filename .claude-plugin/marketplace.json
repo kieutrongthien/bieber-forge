@@ -9,7 +9,7 @@
     {
       "name": "bieber-forge",
       "source": "./",
-      "description": "Prepare a new or half-finished project for coding agents."
+      "description": "One plugin for the whole life of a software project."
     }
   ]
 }

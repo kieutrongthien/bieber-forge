@@ -1,11 +1,19 @@
 # How it works
 
+| Phase of a project | Part of the plugin |
+| --- | --- |
+| Idea, requirements, technology, setup | `init` |
+| Design, building, testing, debugging, refactoring, review | `work` and the agent `reviewer` |
+| Release, rollback, incidents | `release` |
+| Upkeep of the rules and the setup | `learn` and `doctor` |
+| All the time, without the agent's cooperation | The check hook, the format hook and the permission rules |
+
 ## Stages of `init`
 
 | Stage | Reads or writes | Ends when |
 | --- | --- | --- |
 | 1. Look | Reads the project with `scripts/scan.mjs`, then the code | The agent can describe the project, or knows that it is empty |
-| 2. Ground rules | Shared or personal, `git init`, companion plugins you approve | The setup is hidden from git if it is personal, and plugins are installed, declined or reported as failed |
+| 2. Ground rules | Shared or personal, `git init`, competing plugins | The setup is hidden from git if it is personal, and you decided about plugins that bring a second process |
 | 3. Look around | New projects only: a few web searches | |
 | 4. Interview | Writes the project brief only | No `[OPEN]` is left and you confirmed the brief |
 | 5. Propose | Nothing | You approved the list of files, rules, hooks and skills |
@@ -15,6 +23,29 @@
 | 9. Hand over | Nothing | You know what is enforced, what is only written down and what is unknown |
 
 The brief is saved after each round of questions. If a session ends early, the next `init` finds the open points and continues there. On a finished setup, `init` offers to repair or change it and does not start over.
+
+## Stages of `work`
+
+| Stage | What happens |
+| --- | --- |
+| 1. Size | Small: the skill ends here, the change is made and checked. Medium and large go on |
+| 2. Checks | Two to five acceptance checks, at least one of them a failure. Large work: written to the work file, and you approve it |
+| 3. Slices | One usable path after the other, each with the project's check green |
+| 4. Proof | The agent uses the result as its user would, goes through the checks and tries to break it |
+| 5. Review | Large work only: the reviewer, once, without the opinion of the agent that wrote the code |
+| 6. Report | Each check with what was seen, assumptions, what is missing |
+
+The skill opens a reference only when the task calls for it: `contract` for large or unfinished work, `debug` for something broken, `existing-code` for refactors and code without tests, `risk` for money, login, data and outside input, `interface` for screens.
+
+If you say that you cannot answer, or that the agent should go on, that counts as your approval of the plan. It then writes down what it decided. It does not count for actions that cannot be undone.
+
+## The work file
+
+`docs/work/<name>.md` holds the reason, the acceptance checks, decisions, slices and the next step of one large piece of work. It replaces a separate spec, plan and task list. A check is ticked only after it was seen to work. A new session reads the file and runs the project's check before it trusts the ticks. When the work is done, lasting decisions move to the brief and the file can go.
+
+## `release`
+
+It follows the release procedure of the project if there is one. Before anything leaves your machine it shows the steps, the way back and how success will be visible, and waits for your yes. When production is broken, it stops the harm first and looks for the cause afterwards. Only you can start it.
 
 ## New and existing projects
 
@@ -36,6 +67,7 @@ An **existing** project is read before the first question. The interview then co
 | Instructions | `AGENTS.md`, `CLAUDE.md` | `CLAUDE.local.md` |
 | Settings | `.claude/settings.json`, `.claude/forge.json` | `.claude/settings.local.json`, `.claude/forge.local.json` |
 | Brief | `docs/project-brief.md` | `.claude/project-brief.md` |
+| Work files | `docs/work/` | `.claude/work/` |
 | In git | Yes | No. `.claude/` and `CLAUDE.local.md` are listed in `.git/info/exclude` |
 
 Files that the team already tracks stay tracked. In personal mode a new file under `.claude/` that you do want to commit needs `git add -f`. Running `apply.mjs --mode shared` later moves the setup to the shared files and ends the hiding.
@@ -107,7 +139,8 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `hook-missing`, `hook-not-shared` | error | A hook runs a file that does not exist, or that git keeps from teammates |
 | `check-not-wired`, `bad-json` | error | The settings are broken |
 | `too-long` | warning | An instruction file is over 200 lines or 20 kB |
-| `several-processes` | warning | Traces of more than one process system |
+| `several-processes` | warning | Traces of more than one process system in the files of the project |
+| `other-process-plugin` | warning | An enabled plugin brings its own process or style, for example Superpowers. Reads the names of enabled plugins in the project's and your own settings |
 | `no-check` | warning | Nothing makes the agent run the checks |
 | `no-git` | warning | The folder is not a git repository |
 | `secret-readable` | warning | The project settings let the agent read env files |

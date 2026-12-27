@@ -4,7 +4,29 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
-First version, 0.1.0.
+Version 0.2.0: one plugin for the whole life of a project.
+
+### Added
+
+- `work`: features, bugs, refactors and unfinished work, from acceptance checks to proof. It starts by itself when a task is more than a small edit.
+- `docs/work/`: one file for each large piece of work, so a later session can continue it.
+- `/bieber-forge:release`: releases with a way back, and what to do when production is broken.
+- The audit reports enabled plugins that bring a second process (`other-process-plugin`).
+- Token limits that the tests enforce, and eval cases that compare the plugin with plain Claude Code.
+
+### Changed
+
+- The reviewer compares with the acceptance checks, looks for unsafe code and for weakened tests, and is asked once.
+- Generated `AGENTS.md` files describe the process by task size without naming other plugins.
+
+### Removed
+
+- Companion plugins: `companions.json`, its installer, and the `--env` option of `apply.mjs` that only they needed. Plugins you installed with version 0.1 stay installed. `/bieber-forge:doctor` shows which ones compete.
+- An unused template for a `verify` skill.
+
+## [0.1.0]
+
+First version.
 
 ### Added
 

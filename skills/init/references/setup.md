@@ -14,7 +14,7 @@ Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never 
 
 - A line stays only if an agent would do the wrong thing without it. "Write clean code" does not pass. "Amounts are integers in VND, never floats" does.
 - "Rules agents often break" starts with rules from the brief. Do not invent rules to fill the section. Two real ones are better than ten guesses.
-- "Process by task size" keeps process plugins in proportion. Name only plugins that are installed.
+- "Process by task size" names the risk areas of this project. The skill `bieber-forge:work` reads them, and people without the plugin still get the short version.
 - `CLAUDE.md` holds `@AGENTS.md` and nothing else, unless something is only for Claude Code. Without this line Claude Code skips `AGENTS.md` whenever a `CLAUDE.md` exists.
 
 **Other tools,** only those the user or the team really uses. Codex reads `AGENTS.md`, up to 32 KiB. Gemini CLI reads `GEMINI.md` unless `.gemini/settings.json` says otherwise: `{ "context": { "fileName": ["AGENTS.md", "GEMINI.md"] } }`. The hooks work only in Claude Code, so for people with other tools CI is the guard.
@@ -67,10 +67,14 @@ Generated skills only help when they hold knowledge the model does not have.
 
 - **One skill per procedure** the user described in the interview, that comes back, and that has steps an outsider would miss: a release, a data import, a report. The user's steps, not your general knowledge.
 - **No skill for running or verifying the app.** Claude Code brings `/run` and `/verify`, and `/run-skill-generator` records the project's way to start.
-- No skill for general topics such as testing, API design or security reviews. The model knows them, and every description costs context.
+- No skill for general topics such as planning, testing, API design or security reviews. The model knows them or `bieber-forge:work` covers them, and every description costs context.
 - At most three at the start. A skill that only the user should start gets `disable-model-invocation: true`.
 - End each skill with a `Gotchas` section, even if it has one line. It grows with real failures.
 
-## Specs and plans
+## Work files
 
-Choose one home and write it into `AGENTS.md`. If the repository has one, use it. Otherwise `docs/specs/` and `docs/plans/`. If Superpowers is installed, say that this place replaces its default folder.
+Large work gets one file with its checks, decisions and progress: `docs/work/<name>.md`, or `.claude/work/<name>.md` in a personal setup. If the repository already has a home for specs and plans, use that instead and write it into `AGENTS.md`. Do not create the folder now: the first large task does.
+
+## Tools of the project
+
+The plugin installs nothing for the technology. If the project lacks a type check, a linter, a formatter or, for a web interface, a way to drive a browser, propose the usual one of its ecosystem as a development dependency of the project, so that teammates and CI have it too. Only what the check or the proof of the first tasks needs.

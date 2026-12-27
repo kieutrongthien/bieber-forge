@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: feature-reuse
+tags: [medium, feature]
+context:
+  scaffold_script: fixture.sh

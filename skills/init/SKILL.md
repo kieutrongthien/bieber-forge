@@ -1,9 +1,9 @@
 ---
 name: init
-description: Set up a new or half-finished project for agent work. Installs companion plugins, interviews the user until the goal is clear, then writes instructions, skills and hooks.
+description: Set up a new or half-finished project for agent work. Interviews the user until the goal is clear, then writes instructions, skills and hooks.
 disable-model-invocation: true
 argument-hint: "[what you want to build, or what you were asked to do here]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/companions.mjs" status *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
 ---
 
 # Set up this project
@@ -14,7 +14,7 @@ Input from the user, may be empty: $ARGUMENTS
 
 Plugin folder, written `<plugin>` in the reference files: `${CLAUDE_PLUGIN_ROOT}`
 
-Talk to the user in the language they write in, in full plain sentences, also when a plugin such as Caveman asks for a shorter style. Write files in English unless the project already uses another language or the user asks for one.
+Talk to the user in the language they write in, in full plain sentences, also when another plugin asks for a shorter style. Write files in English unless the project already uses another language or the user asks for one.
 
 Principles that decide every choice below:
 
@@ -42,18 +42,16 @@ Settle these in one round, each with your recommendation:
 
 1. **Shared or personal.** Shared: the setup is committed and teammates get it. Personal: everything stays out of git. Recommend personal when the repository belongs to someone else or several people work in it who have not agreed to this.
 2. **git**, only if `git.isRepo` is false: may you run `git init`? Recommend yes. Without git there is no way back from a bad change.
-3. **Companion plugins.** Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/companions.mjs" status --dir .` and name each one you offer: what it does, what it adds to every session (`alwaysOn`), your advice. Offer missing `core` plugins, fitting `stack` plugins, and `optional` ones only with a reason from this project. Mention `needsFound: false` (another program must be installed) and `requires`. They are other people's code and run on the user's machine, so install only what the user approved. A plugin that is disabled was probably switched off on purpose: ask before `claude plugin enable`.
-4. **Starting mode** of those with `modeEnv`: recommend Caveman off (called when wanted) and Ponytail on.
+3. **Other process plugins,** only if `setup.findings` has `other-process-plugin`: they bring their own way of planning, testing or writing, and the agent then follows two at once. Recommend to disable them for this project, with the command from the finding. It is the user's plugin, so it is their choice.
 
 Then, in this order:
 
 ```
 git init                                    # if agreed
-node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --mode <shared|personal> --prepare --env CAVEMAN_DEFAULT_MODE=off
-node "${CLAUDE_PLUGIN_ROOT}/scripts/companions.mjs" install <id>... --scope <scope> --dir .
+node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --mode <shared|personal> --prepare
 ```
 
-`--prepare` hides a personal setup from git before the first file is written. `--env` is the user's own taste and always stays on their machine. The scope is `project` for a shared setup, `local` for a personal one, `user` if the user wants a plugin everywhere. Report a failed install as it is and go on: nothing below needs a companion. The user can type `/reload-plugins` later.
+`--prepare` hides a personal setup from git before the first file is written.
 
 ## 3. A new project: look around first
 
@@ -63,7 +61,7 @@ Only for `kind: "new"`. If the idea is a known kind of product, spend a few sear
 
 Read [references/interview.md](references/interview.md) and follow it. It fills the project brief, which starts from `${CLAUDE_PLUGIN_ROOT}/templates/files/project-brief.md`. The brief goes to `docs/project-brief.md` in a shared setup and to `.claude/project-brief.md` in a personal one.
 
-If a companion plugin has its own interview or brainstorming skill, do not start it. This interview replaces it.
+If another plugin has its own interview or brainstorming skill, do not start it. This interview replaces it.
 
 Done when no `[OPEN]` is left in the brief **and** the user has said the brief is right. Your own feeling that you understand is not enough. Write no other project file before that.
 
@@ -108,6 +106,7 @@ If the user wants to do it later, say that the hook will ask for the check comma
 
 In a few lines: what now exists, what is enforced by a machine, what is only written down, what is still unknown, and the first task. Then tell the user what is theirs to do:
 
+- Just ask for features and fixes from now on. The skill `bieber-forge:work` starts by itself when a task is more than a small edit. `/bieber-forge:release` is for releases and for trouble in production, and only the user can start it.
 - Type `/run-skill-generator` once the project runs. Claude Code then records how to start it, and its own `/run` and `/verify` use that.
 - `/bieber-forge:learn` when the agent makes a mistake it should never repeat, `/bieber-forge:doctor` to check the setup now and then.
 

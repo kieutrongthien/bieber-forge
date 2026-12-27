@@ -4,37 +4,27 @@ Fork or clone the repository, change these files, and install from your copy.
 
 | To change | Edit |
 | --- | --- |
-| Which plugins `init` offers | [companions.json](../companions.json) |
 | Your defaults for every project: commits, language, branches | [skills/init/house-rules.md](../skills/init/house-rules.md) |
 | What the interview must cover | [skills/init/references/interview.md](../skills/init/references/interview.md) |
 | How facts are divided between hooks, instructions and skills | [skills/init/references/setup.md](../skills/init/references/setup.md) |
+| How work is sized, built and proven | [skills/work/SKILL.md](../skills/work/SKILL.md) and its [references](../skills/work/references/) |
+| How a release or a rollback goes | [skills/release/SKILL.md](../skills/release/SKILL.md). For one project, a release skill in its `.claude/skills/` wins |
+| Which plugins are reported as competing | `PROCESS_PLUGINS` in [scripts/audit.mjs](../scripts/audit.mjs) |
 | The generated files | [templates/files/](../templates/files/) |
 | The hooks | [templates/hooks/](../templates/hooks/) |
 | What the reviewer looks for | [agents/reviewer.md](../agents/reviewer.md) |
 
-## Adding a companion plugin
+## Without a fork
 
-Add an entry to `plugins` in `companions.json`:
+Most changes belong in the project, not in the plugin. `AGENTS.md` and the project brief win over the skill `work`:
 
-```json
-{
-  "id": "plugin-name@marketplace-name",
-  "group": "optional",
-  "what": "One sentence on what it does.",
-  "alwaysOn": "What it adds to every session.",
-  "advice": "When to install it, and what it overlaps with."
-}
-```
+- Other risk areas or sizes: the section "Process by task size" in `AGENTS.md`
+- Another home for work files: name the folder in `AGENTS.md`
+- No automatic start of `work`: write "Use `bieber-forge:work` only when I ask for it" into `AGENTS.md`
 
-| Field | Meaning |
-| --- | --- |
-| `group` | `core` is always offered. `stack` is offered when the project uses one of `stacks`. `optional` needs a reason from the project |
-| `stacks` | For `stack` entries, for example `["typescript"]`. `detectStacks` in [scripts/scan.mjs](../scripts/scan.mjs) has the names |
-| `needs` | A program that must be on the PATH, such as a language server |
-| `requires` | Something the project itself needs first, such as a package |
-| `modeEnv`, `modes` | The environment variable that sets the starting mode, and its values |
+## Token budget
 
-If the marketplace is new, add it under `marketplaces` with its GitHub `owner/repo`. The installer refuses anything that is not in this file.
+`npm test` fails when the skills grow past the limits in [design.md](design.md#token-budget). A longer text needs an eval that shows what it buys.
 
 ## After a change
 

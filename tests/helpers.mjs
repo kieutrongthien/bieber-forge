@@ -20,7 +20,7 @@ after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
 export const temp = (name = "p") => { const d = path.join(base, `${name}${++count}`); fs.mkdirSync(d); return d; };
 
 export function run(dir, file, args = [], { env, input = "" } = {}) {
-  const r = spawnSync("node", [file, ...args], { cwd: dir, encoding: "utf8", input, env: { ...process.env, CLAUDE_PROJECT_DIR: dir, ...env } });
+  const r = spawnSync("node", [file, ...args], { cwd: dir, encoding: "utf8", input, env: { ...process.env, CLAUDE_CONFIG_DIR: base, CLAUDE_PROJECT_DIR: dir, ...env } });
   return { code: r.status, out: r.stdout, err: r.stderr, json: () => JSON.parse(r.stdout) };
 }
 

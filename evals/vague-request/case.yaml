@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: vague-request
+tags: [large, vague]
+context:
+  scaffold_script: fixture.sh

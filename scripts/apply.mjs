@@ -13,7 +13,6 @@
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
 //     --protect-branch <name>         the agent does not push to it. Repeatable
-//     --env NAME=value                personal, written to settings.local.json. Repeatable
 //     --no-attribution  --dry-run
 import fs from "node:fs";
 import path from "node:path";
@@ -85,7 +84,7 @@ main(() => {
   const flag = { type: "boolean" };
   const { values: v } = parseArgs({ options: {
     dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-    format: many, deny: many, ask: many, "protect-branch": many, env: many, "no-attribution": flag, "dry-run": flag,
+    format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
   } });
   const dir = path.resolve(v.dir);
   const dry = Boolean(v["dry-run"]);
@@ -139,12 +138,6 @@ main(() => {
     addRules(settings, "ask", v.ask);
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
   }
-  for (const e of v.env) {
-    const i = e.indexOf("=");
-    if (i < 1) throw new Error(`--env needs NAME=value, got "${e}"`);
-    ((files[LOCAL] ??= {}).env ??= {})[e.slice(0, i)] = e.slice(i + 1);
-  }
-
   // 3. Write.
   const hidden = exclude(dir, personal, dry);
   const report = [];

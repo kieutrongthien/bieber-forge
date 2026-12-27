@@ -57,11 +57,10 @@ test("a personal setup never shows in git, from the first step on", () => {
   for (const dir of [repo, path.join(repo, "app [x]")]) {
     apply(dir, "--mode", "personal", "--prepare");
     put(dir, { ".claude/project-brief.md": "x" }); assert.equal(status(repo), "");
-    apply(dir, "--check", "true", "--format", "js=x {file}", "--env", "CAVEMAN_DEFAULT_MODE=off");
+    apply(dir, "--check", "true", "--format", "js=x {file}");
     put(dir, { "CLAUDE.local.md": "x", ".claude/skills/release/SKILL.md": "x", ".claude/rules/pay.md": "x" });
     assert.equal(status(repo), "");
   }
-  assert.equal(json(repo, ".claude/settings.local.json").env.CAVEMAN_DEFAULT_MODE, "off");
 });
 
 test("personal mode in a repository whose team uses the plugin changes no team file and follows it", () => {
@@ -190,7 +189,15 @@ test("audit: no git and no check are said", () => {
   put(dir, { "a.js": "" }); assert.ok(codes(dir).includes("no-check"));
 });
 
-/* ---- templates, format hook, catalog ---- */
+test("audit: another process plugin is named, unless the project switched it off", () => {
+  const home = temp("home"); put(home, { "settings.json": JSON.stringify({ enabledPlugins: { "superpowers@market": true, "figma@market": true, "caveman@caveman": false } }) });
+  const found = (dir) => run(ROOT, script("audit.mjs"), [dir], { env: { CLAUDE_CONFIG_DIR: home } }).json().findings.filter((f) => f.code === "other-process-plugin").map((f) => f.file);
+  assert.deepEqual(found(project({ "a.js": "" })), ["superpowers@market"]);
+  assert.deepEqual(found(project({ ".claude/settings.json": JSON.stringify({ enabledPlugins: { "superpowers@market": false } }) })), []);
+  assert.deepEqual(found(project({ ".claude/settings.json": '{"enabledPlugins":{"superpowers@market":false}}', ".claude/settings.local.json": '{"enabledPlugins":{"superpowers@market":true}}' })), ["superpowers@market"]);
+});
+
+/* ---- templates, format hook ---- */
 
 test("an answered brief has no open question left, and a finished setup has no findings", () => {
   const t = (f) => fs.readFileSync(path.join(ROOT, "templates/files", f), "utf8");
@@ -213,9 +220,7 @@ test("the format hook runs the project's own tool, never downloads, and leaves o
   for (const f of [write("a.txt", "x"), write("o.js", "x", temp("else")), write("b.ts", "x")]) { assert.equal(hook(f).code, 0); assert.equal(fs.readFileSync(f, "utf8"), "x"); }
 });
 
-test("the catalog is complete, and the hooks need nothing from this plugin", () => {
-  const c = JSON.parse(fs.readFileSync(path.join(ROOT, "companions.json"), "utf8"));
-  for (const p of c.plugins) { assert.ok(c.marketplaces[p.id.split("@")[1]], p.id); assert.ok(p.what && p.alwaysOn && p.advice, p.id); }
+test("the hooks need nothing from this plugin", () => {
   for (const f of fs.readdirSync(path.join(ROOT, "templates/hooks"))) {
     for (const m of fs.readFileSync(path.join(ROOT, "templates/hooks", f), "utf8").matchAll(/from "([^"]+)"/g)) assert.match(m[1], /^(node:|\.\/forge-)/);
   }
