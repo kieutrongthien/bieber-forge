@@ -1,6 +1,6 @@
 ---
 name: work
-description: Build a feature, fix a bug with an unclear cause, refactor, or continue unfinished work, from agreed acceptance checks to proof that it runs. Not for small edits, questions or reviews.
+description: Use before you change code for a bug, a feature, a refactor or duplication, a change to data, an API or money, or unfinished work. Agrees acceptance checks, finds every caller, proves it by running. Not for questions, reviews, or an edit whose exact result the user gave, such as a typo.
 argument-hint: "[what should be different, or the work to continue]"
 ---
 
@@ -12,17 +12,17 @@ Talk to the user in the language they write in. `AGENTS.md` and the project brie
 
 ## 1. Size it
 
+First find every caller of the code you will change.
+
 | Size | Means | Do |
 | --- | --- | --- |
-| Small | One or two files, cause and result are clear, no risk area | Make the change, run the check, report. Skip the rest of this file |
-| Medium | A feature or bug inside one part of the system | Steps 2 to 6, checks in the chat, no waiting |
+| Small | One or two files, the result is clear, nothing else calls the code you change, no risk area | Change, run the check, report. Skip steps 2 to 5 |
+| Medium | A feature or bug inside one part of the system, a refactor, or code that other code calls | Steps 2 to 6, checks in the chat, no waiting |
 | Large | Several parts, more than one session, a request that can be read in two ways, or a risk area: login, permissions, money, personal data, data model, public interface | Steps 2 to 6 with a work file and the user's yes. "Go on without asking" is a yes: write down what you decided |
 
 Say the size in one line. If it turns out larger, stop and say so.
 
-Read only what the task needs:
-
-| Task | Read first |
+| Task, whatever its size | Read first |
 | --- | --- |
 | Large, or `docs/work/` or `.claude/work/` has a file for it | [references/contract.md](references/contract.md) |
 | Something is broken | [references/debug.md](references/debug.md) |
@@ -34,7 +34,7 @@ Read only what the task needs:
 
 Write two to five acceptance checks before any code. Each one is something to do and what is then seen, and at least one is a failure: "Refund the same order twice: the second one is refused and no money moves."
 
-Answer from the code and the brief what they can answer. Ask only what changes the result and only the user can know, in one round, each with your recommendation. If nobody can answer now, take the safest reading and write it down as an assumption.
+If the request does not say what is wrong, name the concrete problems you find in the code, each with its place. Answer from the code and the brief what they can answer. Ask only what changes the result and only the user can know, in one round, each with your recommendation. If nobody can answer now, take the safest reading and write it down as an assumption.
 
 ## 3. Build in slices
 

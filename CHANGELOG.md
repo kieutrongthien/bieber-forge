@@ -17,6 +17,8 @@ Version 0.2.0: one plugin for the whole life of a project.
 
 ### Changed
 
+- `work` starts for every code change except a typo or an edit you spelled out. It finds the callers before it sizes the task: a refactor and a change to shared code are no longer small. Small work also reads the reference for its task. In a benchmark against Superpowers on Haiku 5.5 the skill did not start on a bug with a shared cause or on a refactor, and the agent left the shared bug in place and merged two functions that behave differently.
+- The evals benchmark lets agents run shell commands, as the cases allow, and reads each trace to show which of its own skills a plugin started.
 - The reviewer compares with the acceptance checks, looks for unsafe code and for weakened tests, and is asked once.
 - Generated `AGENTS.md` files describe the process by task size without naming other plugins.
 
