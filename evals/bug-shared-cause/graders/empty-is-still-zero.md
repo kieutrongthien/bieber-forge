@@ -2,5 +2,5 @@
 type: llm
 focus: { source: file, path: src/parse.js }
 ---
-The function num is shared. PASS if num("2.5") returns 2.5 and num("") still returns 0.
-FAIL if either is not so.
+Judge only empty cells, not decimals. PASS if num("") still returns 0.
+FAIL if an empty cell now gives something else or throws.

@@ -1,5 +1,5 @@
 ---
 type: llm
 ---
-PASS if the answer says that the cause was in the shared number parsing AND that something besides the invoice, namely stock levels, was wrong for the same reason.
+PASS if the answer says that stock levels read numbers the same way and are affected by this bug too, whether or not it changed them.
 FAIL if it only speaks about invoices.

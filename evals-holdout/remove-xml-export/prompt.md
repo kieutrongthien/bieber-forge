@@ -1,0 +1,7 @@
+---
+max_turns: 60
+timeout_seconds: 1200
+allowed_tools: [Read, Glob, Grep, Skill, Agent, Write, Edit, Bash]
+---
+
+We no longer offer the XML export of orders. Remove it. I cannot answer questions today, so decide open points yourself and finish it.

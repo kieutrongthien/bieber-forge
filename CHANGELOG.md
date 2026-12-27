@@ -13,6 +13,7 @@ Version 0.2.0: one plugin for the whole life of a project.
 - `/bieber-forge:release`: releases with a way back, and what to do when production is broken.
 - The audit reports enabled plugins that bring a second process (`other-process-plugin`).
 - Token limits that the tests enforce, and eval cases that compare the plugin with plain Claude Code.
+- `evals/compare.mjs`: compares plugins on the same cases. Runs that end in an error are left out, and `--fill` runs only what is missing.
 - CI that runs the tests on Linux, macOS and Windows with Node.js 22 and 24, and validates the plugin.
 
 ### Changed

@@ -36,7 +36,9 @@ claude plugin eval . --scaffold --allow-tools Write Edit Bash --max-cost-usd 20
 claude plugin eval . --scaffold --allow-tools Write Edit Bash --case refund-money --runs 5
 ```
 
-- Every run is a real session on your account. `--max-cost-usd` sets a ceiling.
+- Every run is a real session on your account. `--max-cost-usd` sets a ceiling. It also counts against your usage limits.
+- `node evals/compare.mjs` compares several plugins on the same cases. See the head of the file. `--fill` runs only what is missing, `--no-shell` is for a machine where the sandbox cannot start.
+- A change is designed on the cases in `evals/` and judged on those in `evals-holdout/` (`--set holdout`). To try a change without putting it in the plugin, put its files in `evals/variants/<name>/` and run `--plugin forge=.+evals/variants/<name>`.
 - `--scaffold` runs the `fixture.sh` of each case on your machine.
 - `Bash` needs a sandbox. On Linux that is `bubblewrap` and `socat`. On some Ubuntu systems AppArmor blocks it: every command then fails with `apply-seccomp`. Check the first trace, and leave `Bash` out if that happens. The agent then cannot run anything, so step 4 of `work` is not measured.
 - The report is published to claude.ai as a private page unless you add `--no-publish`.

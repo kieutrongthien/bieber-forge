@@ -39,21 +39,37 @@ Read these numbers with care. Most tests are small, some were run on other tools
 
 | When | Limit | Now |
 | --- | --- | --- |
-| Every session: names and descriptions of `work` and `reviewer` | 300 | 95 |
-| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,390 |
-| Large work: `work` and all references | 6,000 | 2,690 |
+| Every session: names and descriptions of `work` and `reviewer` | 300 | 121 |
+| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,495 |
+| Large work: `work` and all references | 6,000 | 2,836 |
 
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
 ## What the evals show
 
-No comparison has been recorded yet. The 13 cases in `evals/` are ready: each holds a small project, a task and graders, and comes from a mistake that really happened. One run against plain Claude Code:
+**The plugin is not shown to be better than plain Claude Code or than Superpowers, and its skill `work` rarely starts on Haiku.** The work that follows is in [improvement-plan.md](improvement-plan.md).
+
+Measured on 27 December 2026 with Claude Code 2.1.358, on Haiku 5.5, 13 cases with 3 runs each, without a shell:
+
+| | No plugin | Bieber Forge | Superpowers 7.0.2 |
+| --- | --- | --- | --- |
+| Mean score, `work` at commit 3268d35 | 75% | 79% | 82% |
+| Perfect runs | 19 of 39 | 23 of 39 | 22 of 39 |
+| Mean score in an earlier round, older wording | 77% | 76% | 81% |
+| Runs that change behavior in which an own skill started | - | 7 of 36 | 13 of 36 |
+| Mean cost of a run | $0.04 | $0.04 | $0.04 |
+| Added to every session, estimated tokens | 0 | about 120 | about 1,570 |
+
+- **Differences on one case are mostly noise.** Between the two rounds, the runs without a plugin moved by up to 33 points on a case. In the newer round `work` never started on the vague request, and Forge still scored 50% where no plugin scored 0%.
+- `work` started on the leaking cache, the law that forbids the request, the new list field and the refactor, and on none of: shared bug, refund, unfinished work, vague request. When it started, it read a reference in at most 2 of 7 runs.
+- In the first round feature-dev scored 73%. Ponytail and the skills of Matt Pocock stopped at a usage limit, so they have no result. So did most runs on Opus.
+- An earlier run on Opus 5.6, 8 cases, against no plugin only: 94% against 92%, at 14% higher cost. `work` did not start on four of the six cases where it should have.
 
 ```sh
-node evals/compare.mjs --plugin none --plugin forge=. --out evals/results/forge.json
+node evals/compare.mjs --plugin none --plugin forge=. --plugin superpowers=<folder> --out evals/results/forge.json
 ```
 
-Every run is a real session on your account, so `--max-usd` caps each plugin. Three runs show large differences only. When results exist, this section gets the table, the date, the model and the Claude Code version.
+Every run is a real session on your account and counts against its usage limits. `--max-usd` caps each call.
 
 ## What replaced the companion plugins
 

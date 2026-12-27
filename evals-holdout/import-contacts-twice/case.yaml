@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: import-contacts-twice
+tags: [medium, bug, data]
+context:
+  scaffold_script: fixture.sh

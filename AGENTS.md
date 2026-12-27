@@ -32,6 +32,7 @@ A Claude Code plugin for the whole life of a project: an interview until the goa
 | A stage, a hook or an audit code | [docs/how-it-works.md](docs/how-it-works.md), and update it in the same change |
 | The wording of `work`, a limit, a default or a principle | [docs/design.md](docs/design.md) |
 | Something users are told to change themselves | [docs/customizing.md](docs/customizing.md) |
+| What to improve next, and how a change is judged | [docs/improvement-plan.md](docs/improvement-plan.md) |
 
 ## Done means
 
