@@ -75,7 +75,7 @@ Only `work` can start by itself. The others run when you type them. The plugin a
 
 | Size | Example | What happens |
 | --- | --- | --- |
-| Small | A typo, a clear one-file fix | Change, check, done |
+| Small | A typo, a clear one-file fix that no other code calls | Change, check, done |
 | Medium | A feature or bug in one part | Two to five acceptance checks in the chat, build, use the result like its user does |
 | Large or risky | Several parts, a vague request, money, login, personal data | One file in `docs/work/` with checks, decisions and slices. You approve it. Build slice by slice, prove, one independent review |
 

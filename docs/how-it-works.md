@@ -28,14 +28,14 @@ The brief is saved after each round of questions. If a session ends early, the n
 
 | Stage | What happens |
 | --- | --- |
-| 1. Size | Small: the skill ends here, the change is made and checked. Medium and large go on |
+| 1. Size | The agent first finds every caller of the code it will change. Small (one or two files, nothing else calls the code, no risk area): the change is made and checked. A refactor or code that other code calls is at least medium. Medium and large go on |
 | 2. Checks | Two to five acceptance checks, at least one of them a failure. Large work: written to the work file, and you approve it |
 | 3. Slices | One usable path after the other, each with the project's check green |
 | 4. Proof | The agent uses the result as its user would, goes through the checks and tries to break it |
 | 5. Review | Large work only: the reviewer, once, without the opinion of the agent that wrote the code |
 | 6. Report | Each check with what was seen, assumptions, what is missing |
 
-The skill opens a reference only when the task calls for it: `contract` for large or unfinished work, `debug` for something broken, `existing-code` for refactors and code without tests, `risk` for money, login, data and outside input, `interface` for screens.
+The skill opens a reference only when the task calls for it, also for small work: `contract` for large or unfinished work, `debug` for something broken, `existing-code` for refactors and code without tests, `risk` for money, login, data and outside input, `interface` for screens.
 
 If you say that you cannot answer, or that the agent should go on, that counts as your approval of the plan. It then writes down what it decided. It does not count for actions that cannot be undone.
 

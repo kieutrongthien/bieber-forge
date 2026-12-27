@@ -6,7 +6,7 @@ The checks and the test cases must cover the lines that apply. Read the code tha
 | --- | --- |
 | Input from outside | Validated on the server. Never put together into SQL, a shell command, HTML or a file path by hand |
 | Permissions | Checked on the server for each object, not only for the page: user A asks for the record of user B by its id |
-| Login and secrets | The framework's own way, nothing self-made. No secret in code, logs, error messages or the client |
+| Login and secrets | The framework's own way, nothing self-made. Passwords only as a slow hash. No secret in code, logs, error messages or the client |
 | Money | Integers or decimals, never floats. One place that rounds. The same request twice has one effect. Two requests at once cannot both pass the balance check |
 | Personal data | Only what is needed, not in logs, and a way to delete it |
 | Data model | A migration that runs on a copy with real-looking data. The version that runs now must still work after it: add, fill, switch, and remove only in a later release |

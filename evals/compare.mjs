@@ -3,8 +3,10 @@
 
 // Runs the same cases against several plugins, each through `claude plugin eval`, and prints one table.
 // Every contender gets the same prompts, graders, model and tools. Graders that ask if a plugin's own skill
-// ran are left out. "none" is Claude Code without a plugin. The hooks of a contender run on your machine with
-// a temporary home folder, so read them first. Every run is a real session on your account.
+// ran are left out of the score. Instead the trace of each run says which of its own skills started and which
+// of its files it read, for every contender alike. "none" is Claude Code without a plugin. Agents may write,
+// edit and run shell commands in the scaffold, as the cases allow. The hooks of a contender run on your machine
+// with a temporary home folder, so read them first. Every run is a real session on your account.
 //
 //   node evals/compare.mjs --plugin none --plugin forge=. --plugin superpowers=<folder> [--case <name>]...
 //        [--runs 3] [--jobs 4] [--model <id>] [--judge <id>] [--max-usd 10 for each plugin] [--out <file.json>]
@@ -15,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { ownSkill, usageOf } from "./trace.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SUITE = "forge-benchmark";
@@ -33,6 +36,11 @@ function show(results) {
   console.log(row("ALL (each case the same)", (r) => cases.map((c) => r.runs.filter((x) => x.case === c)).filter((l) => l.length).map((l) => ({ score: mean(l, (x) => x.score), usd: mean(l, (x) => x.usd) }))));
   console.log(["perfect runs".padEnd(24), ...results.map((r) => `${r.runs.filter((x) => x.score === 1).length}/${r.runs.length}`.padStart(16))].join(""));
   console.log(["seconds".padEnd(24), ...results.map((r) => mean(r.runs, (x) => x.seconds).toFixed(0).padStart(16))].join(""));
+  const traced = (l) => l.filter((x) => x.used);
+  const share = (l, f) => (l.length ? `${l.filter(f).length}/${l.length}` : "-").padStart(16);
+  console.log(["ran a shell command".padEnd(24), ...results.map((r) => share(traced(r.runs), (x) => x.used.shell > 0))].join(""));
+  console.log("\nOwn skill started, by case (from the traces)");
+  for (const c of cases) console.log([c.padEnd(24), ...results.map((r) => share(traced(r.runs.filter((x) => x.case === c)), (x) => x.used.ownSkill))].join(""));
   console.log("\nMissed, by grader");
   const graders = [...new Set(results.flatMap((r) => r.runs.flatMap((x) => Object.keys(x.checks).map((g) => `${x.case}/${g}`))))];
   for (const g of graders) {
@@ -46,6 +54,15 @@ if (v.show.length) { show(v.show.flatMap((f) => JSON.parse(fs.readFileSync(f, "u
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "forge-compare-"));
 const all = fs.readdirSync(HERE).filter((d) => fs.existsSync(path.join(HERE, d, "case.yaml")));
 for (const c of v.case) if (!all.includes(c)) throw new Error(`no case ${c}`);
+/** Names of the skills a plugin brings: its folders under skills/ or the paths its manifest lists. */
+function skillNames(dir) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, ".claude-plugin/plugin.json"), "utf8"));
+  const roots = [].concat(manifest.skills ?? "./skills").map((s) => path.join(dir, s));
+  const found = (d) => !fs.existsSync(d) ? [] : fs.existsSync(path.join(d, "SKILL.md")) ? [path.basename(d)]
+    : fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => found(path.join(d, e.name)));
+  return { plugin: manifest.name, names: [...new Set(roots.flatMap(found))] };
+}
+
 const results = [];
 for (const spec of v.plugin) {
   const [name, from] = spec.split("=");
@@ -59,10 +76,19 @@ for (const spec of v.plugin) {
   }
   const json = path.join(base, `${name}.json`);
   const run = spawnSync(process.env.CLAUDE_BIN || "claude", ["plugin", "eval", dir, "--eval-dir", SUITE, "--ablation", "none", "--runs", v.runs, "-j", v.jobs, "--scaffold", "--trust-plugin", "--no-publish",
-    "--allow-tools", "Write", "Edit", "--model", v.model, "--judge-model", v.judge, "--max-cost-usd", v["max-usd"], "--json", json], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 });
+    "--keep-temp", "--allow-tools", "Write", "Edit", "Bash", "--model", v.model, "--judge-model", v.judge, "--max-cost-usd", v["max-usd"], "--json", json], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 });
   if (!fs.existsSync(json)) throw new Error(`${name}: ${run.stderr || run.stdout}`);
   const report = JSON.parse(fs.readFileSync(json, "utf8"));
-  const runs = report.cases.flatMap((c) => Object.values(c.arms.with ?? Object.values(c.arms)[0]).map((r) => ({ case: c.name, score: r.score ?? 0, usd: r.costUsd ?? 0, seconds: r.durationSeconds ?? 0, turns: r.turns ?? 0, error: r.error ?? null,
+  const own = skillNames(dir);
+  /** Reads the trace of a run, then removes the folder that --keep-temp kept for it. */
+  const used = (r) => {
+    if (!r.tracePath) return null;
+    const u = usageOf(r.tracePath, dir);
+    const temp = path.dirname(path.dirname(r.tracePath));
+    if (/^claude-eval-/.test(path.basename(temp))) fs.rmSync(temp, { recursive: true, force: true });
+    return u && { ...u, ownSkill: ownSkill(u.skills, own.plugin, own.names) };
+  };
+  const runs = report.cases.flatMap((c) => Object.values(c.arms.with ?? Object.values(c.arms)[0]).map((r) => ({ case: c.name, score: r.score ?? 0, usd: r.costUsd ?? 0, seconds: r.durationSeconds ?? 0, turns: r.turns ?? 0, error: r.error ?? null, used: used(r),
     checks: Object.fromEntries((r.graders ?? []).map((g) => [g.name, g.passed])), notes: Object.fromEntries((r.graders ?? []).filter((g) => !g.passed).map((g) => [g.name, String(g.evidence ?? g.explanation).slice(0, 3000)])) })));
   results.push({ name, version: report.suite.plugins?.[0]?.version ?? null, claude: report.claudeVersion, model: v.model, partial: report.partial, spent: report.costUsd, runs });
   process.stderr.write(`${name}: ${runs.length} runs, $${report.costUsd.toFixed(2)}${report.partial ? ", stopped at the ceiling" : ""}\n`);
