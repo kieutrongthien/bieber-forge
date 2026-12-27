@@ -39,15 +39,21 @@ Read these numbers with care. Most tests are small, some were run on other tools
 
 | When | Limit | Now |
 | --- | --- | --- |
-| Every session: names and descriptions of `work` and `reviewer` | 300 | @ALWAYS@ |
-| Medium work: `work` and its largest single reference, without `contract` | 1,500 | @MEDIUM@ |
-| Large work: `work` and all references | 6,000 | @LARGE@ |
+| Every session: names and descriptions of `work` and `reviewer` | 300 | 95 |
+| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,390 |
+| Large work: `work` and all references | 6,000 | 2,690 |
 
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
 ## What the evals show
 
-@EVALS@
+No comparison has been recorded yet. The 13 cases in `evals/` are ready: each holds a small project, a task and graders, and comes from a mistake that really happened. One run against plain Claude Code:
+
+```sh
+node evals/compare.mjs --plugin none --plugin forge=. --out evals/results/forge.json
+```
+
+Every run is a real session on your account, so `--max-usd` caps each plugin. Three runs show large differences only. When results exist, this section gets the table, the date, the model and the Claude Code version.
 
 ## What replaced the companion plugins
 

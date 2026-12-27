@@ -16,20 +16,28 @@ const skills = fs.readdirSync(path.join(ROOT, "skills")).map((name) => ({ name, 
 const references = fs.readdirSync(path.join(ROOT, "skills/work/references")).map((f) => ({ f, size: tokens(read(`skills/work/references/${f}`)) }));
 const work = tokens(read("skills/work/SKILL.md"));
 
+const auto = skills.filter((s) => field(s.text, "disable-model-invocation") !== "true");
+const agents = fs.readdirSync(path.join(ROOT, "agents")).map((f) => read(`agents/${f}`));
+const always = tokens([...auto.map((s) => s.text), ...agents].map((t) => `bieber-forge:${field(t, "name")} ${field(t, "description")}`).join("\n"));
+const medium = work + Math.max(...references.filter((r) => r.f !== "contract.md").map((r) => r.size));
+const large = work + references.reduce((sum, r) => sum + r.size, 0);
+
 test("budget: every session pays at most 300 tokens, and only the work skill starts by itself", () => {
-  const auto = skills.filter((s) => field(s.text, "disable-model-invocation") !== "true");
   assert.deepEqual(auto.map((s) => s.name), ["work"]);
-  const agents = fs.readdirSync(path.join(ROOT, "agents")).map((f) => read(`agents/${f}`));
-  const always = [...auto.map((s) => s.text), ...agents].map((t) => `bieber-forge:${field(t, "name")} ${field(t, "description")}`).join("\n");
-  assert.ok(tokens(always) <= 300, `${tokens(always)} tokens`);
+  assert.ok(always <= 300, `${always} tokens`);
   assert.ok(!fs.existsSync(path.join(ROOT, "hooks")), "a hook of the plugin itself would run in every project");
 });
 
 test("budget: medium work reads at most 1,500 tokens, large work at most 6,000", () => {
-  const largest = Math.max(...references.filter((r) => r.f !== "contract.md").map((r) => r.size));
-  assert.ok(work + largest <= 1500, `${work + largest} tokens with one reference`);
-  const all = work + references.reduce((sum, r) => sum + r.size, 0);
-  assert.ok(all <= 6000, `${all} tokens with every reference`);
+  assert.ok(medium <= 1500, `${medium} tokens with one reference`);
+  assert.ok(large <= 6000, `${large} tokens with every reference`);
+});
+
+test("budget: the Now column of docs/design.md shows today's sizes", () => {
+  const now = (row) => read("docs/design.md").match(new RegExp(`^\\| ${row}[^\\n]*\\| ([^|]+) \\|$`, "m"))?.[1];
+  const shown = { always: now("Every session"), medium: now("Medium work"), large: now("Large work") };
+  const wanted = Object.fromEntries(Object.entries({ always, medium, large }).map(([k, n]) => [k, n.toLocaleString("en-US")]));
+  assert.deepEqual(shown, wanted, "copy these numbers into the token budget table of docs/design.md");
 });
 
 test("every file a skill links to exists, and every reference is linked", () => {
