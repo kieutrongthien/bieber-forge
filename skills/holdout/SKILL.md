@@ -24,7 +24,9 @@ Holdout scenarios are black-box acceptance checks that the implementing agent (`
 ## Otherwise: author holdout scenarios with the PO
 
 1. Read `project-brief.md` (`REQ-xx`) and `roadmap.md` (`Milestones` and `Slices`).
-2. Confirm storage mode in `.claude/forge.json` (default: external outside the repo; if the PO wants shared repo mode, wire `--holdout-dir .forge-holdouts` via `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --holdout-dir .forge-holdouts` so deny rules protect it).
+2. Confirm storage mode in `.claude/forge.json`:
+   - **External mode (default):** run `node .claude/hooks/forge-holdout.mjs --print-dir --reveal` to get the exact hashed external directory (`~/.bieber-forge/holdouts/<project-id>/`).
+   - **Opt-in shared repo mode:** author the `.forge-holdouts/` files first (or edit them outside Claude Code), then run `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --holdout-dir .forge-holdouts` so `permissions.deny` rules lock the folder from builder sessions.
 3. For each critical `REQ-xx` or Milestone PO Demo criterion, design 1–3 black-box executable scenarios hitting the public interface (CLI command, exported module function, HTTP endpoint, or rendered page) with adversarial edge cases (duplicate request, unauthorized user, boundary value, empty/invalid input).
 4. Write the scenario scripts and `manifest.json` into the holdout directory:
    ```json

@@ -55,3 +55,34 @@ Status: approved 2026-12-28
   assert.equal(pick.milestone.id, "M1");
   assert.equal(nextSlice(r, "M2"), null, "completed milestone returns null");
 });
+
+test("parseRoadmap ignores Requirement coverage matrix and handles bold status, colon heading, and in-progress aliases (C1, I14)", () => {
+  const tpl = fs.readFileSync(path.join(ROOT, "templates/files/roadmap.md"), "utf8");
+  const parsedTpl = parseRoadmap(tpl);
+  const m2 = parsedTpl.milestones.find((m) => m.id === "M2");
+  assert.equal(m2.slices.length, 1, "coverage matrix rows must NOT bleed into M2.slices");
+
+  const quirky = `# Delivery Roadmap
+Status: **approved** 2026-12-28
+
+### M1: Core MVP
+
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| S1.1 | Auth | REQ-01 | medium | in-progress | Signs in |
+| S1.2 | Cart | REQ-02 | small | todo | Adds item |
+
+## Requirement coverage matrix
+
+| Requirement | Mapped Slice(s) | Verification |
+| --- | --- | --- |
+| REQ-01 | S1.1 | test |
+`;
+  const r = parseRoadmap(quirky);
+  assert.equal(r.status, "approved");
+  assert.equal(r.milestones.length, 1);
+  assert.equal(r.milestones[0].id, "M1");
+  assert.equal(r.milestones[0].slices.length, 2);
+  assert.equal(r.milestones[0].slices[0].status, "in_progress");
+  assert.equal(nextSlice(r, "M1").slice.id, "S1.1");
+});

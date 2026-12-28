@@ -198,3 +198,68 @@ test("factory-loop --dry-run plans slices without invoking runner or mutating fi
   assert.equal(called, 0);
   assert.equal(git(dir, "status", "--porcelain"), "");
 });
+
+test("factory-loop safety regressions: unknown milestone, NaN budget, reviewer budget cap & rollback, foreign CLAUDE_PROJECT_DIR, compact HANDOFF (C2, C4, I6, I7, I13)", async () => {
+  // I7: Unknown milestone must throw instead of silently declaring milestone_demo.
+  const unknownDir = project({ "a.js": "1\n", "docs/roadmap.md": APPROVED_ROADMAP });
+  apply(unknownDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(unknownDir);
+  await assert.rejects(() => runFactoryLoop({ dir: unknownDir, milestone: "M99", runner: {} }), /milestone.*M99/i);
+
+  // C4: Invalid numeric args (NaN) must throw.
+  await assert.rejects(() => runFactoryLoop({ dir: unknownDir, milestone: "M1", maxUsd: Number.NaN, runner: {} }), /maxUsd|number/i);
+
+  // C4: runReviewer must NOT run when spent >= maxUsd.
+  const revBudgetDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": APPROVED_ROADMAP.replace("| S1.1 | Basic cart | REQ-01 | medium | todo | Adds item to cart |\n", ""),
+  });
+  apply(revBudgetDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(revBudgetDir);
+  let reviewerCalled = 0;
+  const rRevCap = await runFactoryLoop({
+    dir: revBudgetDir,
+    milestone: "M1",
+    maxUsd: 2.0,
+    sliceMaxUsd: 2.0,
+    runner: {
+      runSlice: ({ slice }) => { markDone(revBudgetDir, slice.id); return { usd: 2.0, seconds: 2, error: null }; },
+      runReviewer: () => { reviewerCalled++; return { ready: true, findings: "", usd: 0.5, seconds: 1, error: null }; },
+    },
+  });
+  assert.equal(reviewerCalled, 0, "reviewer must NOT bypass --max-usd");
+  assert.equal(rRevCap.outcome, "budget_reached");
+
+  // I6: Reviewer rejection on final attempt must roll back slice status in roadmap.md from done -> in_progress.
+  const rollbackDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": APPROVED_ROADMAP.replace("| S1.1 | Basic cart | REQ-01 | medium | todo | Adds item to cart |\n", ""),
+  });
+  apply(rollbackDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(rollbackDir);
+  const rRollback = await runFactoryLoop({
+    dir: rollbackDir,
+    milestone: "M1",
+    maxRetries: 0,
+    runner: {
+      runSlice: ({ slice }) => { markDone(rollbackDir, slice.id); return { usd: 0.5, seconds: 2, error: null }; },
+      runReviewer: () => ({ ready: false, findings: "Missing auth check", usd: 0.2, seconds: 1, error: null }),
+    },
+  });
+  assert.equal(rRollback.outcome, "blocked");
+  assert.match(fs.readFileSync(path.join(rollbackDir, "docs/roadmap.md"), "utf8"), /\|\s*S1\.2\s*\|[^\n]*\|\s*in_progress\s*\|/, "rejected large slice must NOT stay marked done");
+
+  // I13: Huge check failure tail must NOT blow HANDOFF.md past 80 lines.
+  const longErrDir = project({ "a.js": "1\n", "docs/roadmap.md": APPROVED_ROADMAP });
+  apply(longErrDir, "--mode", "shared", "--check", "node -e \"console.error('## FakeHeading\\n'.repeat(120)); process.exit(1)\"", "--holdout", "off");
+  commit(longErrDir);
+  const rLong = await runFactoryLoop({
+    dir: longErrDir,
+    milestone: "M1",
+    maxRetries: 0,
+    runner: { runSlice: ({ slice }) => { markDone(longErrDir, slice.id); return { usd: 0.1, seconds: 1, error: null }; } },
+  });
+  assert.equal(rLong.outcome, "blocked");
+  const handoffLines = fs.readFileSync(path.join(longErrDir, ".claude/HANDOFF.md"), "utf8").split("\n").length;
+  assert.ok(handoffLines <= 80, `HANDOFF.md must stay <= 80 lines, got ${handoffLines}`);
+});

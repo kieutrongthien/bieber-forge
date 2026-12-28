@@ -36,7 +36,10 @@ const shells = (...patterns) => patterns.flatMap((p) => [`Bash(${p})`, `PowerShe
 const SECRET_RULES = ["Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)", "Read(**/.env.production)"];
 const PUSH_RULES = shells("git push --force *", "git push * --force", "git push * --force *", "git push -f *", "git push * -f", "git push * -f *", "git push * +*");
 const branchRules = (b) => shells(`git push * ${b}`, `git push * ${b} *`, `git push * *:${b}`, `git push * *:${b} *`);
-const holdoutRules = (d) => [`Read(./${d}/**)`, `Edit(./${d}/**)`, `Write(./${d}/**)`, ...shells(`* ${d}*`, `* ${d}/*`)];
+const holdoutRules = (d) => [
+  `Read(./${d}/**)`, `Edit(./${d}/**)`, `Write(./${d}/**)`,
+  ...shells(`* ${d}*`, `*${d}/*`, `*${d}\\*`, `*"${d}*`, `*'${d}*`, `*<${d}*`),
+];
 
 const hook = (file, timeout, ...args) => ({ type: "command", command: "node", args: [`\${CLAUDE_PROJECT_DIR}/.claude/hooks/${file}`, ...args], timeout });
 const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format|handoff)\.mjs$/.test(h.args?.[0] ?? "");
@@ -133,12 +136,16 @@ main(() => {
   if (v["holdout-dir"] !== undefined) {
     const raw = v["holdout-dir"].trim();
     if (!raw) throw new Error("--holdout-dir cannot be empty");
-    if (path.isAbsolute(raw)) {
-      forge.holdout = { mode: "external", dir: raw };
+    const target = path.resolve(dir, raw);
+    const rel = path.relative(dir, target);
+    const relPosix = rel.split(path.sep).join("/");
+    if (!rel) throw new Error(`--holdout-dir cannot point to the project root, got "${raw}"`);
+    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+      forge.holdout = { mode: "repo", dir: relPosix };
+    } else if (path.isAbsolute(raw)) {
+      forge.holdout = { mode: "external", dir: target };
     } else {
-      const clean = raw.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
-      if (!clean || clean.startsWith("..")) throw new Error(`--holdout-dir relative path must stay inside the repo, got "${raw}"`);
-      forge.holdout = { mode: "repo", dir: clean };
+      throw new Error(`--holdout-dir relative path must stay inside the repo, got "${raw}"`);
     }
   }
   for (const f of v.format) {

@@ -458,6 +458,49 @@ test("audit flags holdout-unprotected when repo holdout folder lacks deny rules,
   assert.ok(!codes(dir, "error").includes("holdout-unprotected"));
 });
 
+test("v0.5 review regressions: hardened holdout deny rules, --holdout-dir traversal/root rejection, nested rules, inline-code cache-buster (C3, I11, I12)", () => {
+  // I11: Reject path traversal and repo root "."; classify in-repo absolute path as repo mode.
+  const p = project({ "a.js": "1\n" });
+  assert.equal(run(ROOT, script("apply.mjs"), ["--dir", p, "--mode", "shared", "--check", "true", "--holdout-dir", "foo/../../outside"]).code, 1);
+  assert.equal(run(ROOT, script("apply.mjs"), ["--dir", p, "--mode", "shared", "--check", "true", "--holdout-dir", "."]).code, 1);
+  apply(p, "--mode", "shared", "--check", "true", "--holdout-dir", path.join(p, "secret-evals"));
+  assert.deepEqual(json(p, ".claude/forge.json").holdout, { mode: "repo", dir: "secret-evals" });
+  const deny = json(p, ".claude/settings.json").permissions.deny;
+  // C3: Must cover prefixless/quoted/slash shell variants, not just `* secret-evals*`.
+  assert.ok(deny.includes("Bash(*secret-evals/*)"), "must deny ./secret-evals/ and quoted paths in Bash");
+  assert.ok(deny.includes("PowerShell(*secret-evals\\*)"), "must deny .\\secret-evals\\ in PowerShell");
+
+  // C3 + I12: audit must fail holdout-unprotected when Write or Bash/PowerShell denies are missing,
+  // or when denies live only in settings.local.json in shared mode.
+  const weak = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".forge-holdouts/manifest.json": '{"version":1,"scenarios":[]}\n',
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", check: { command: "node -e 0" }, holdout: { mode: "repo", dir: ".forge-holdouts" } }),
+    ".claude/settings.json": JSON.stringify({ permissions: { deny: ["Read(./.forge-holdouts/**)", "Edit(./.forge-holdouts/**)"] } }),
+  });
+  assert.ok(codes(weak, "error").includes("holdout-unprotected"), "missing Write/Bash/PowerShell denies must trigger holdout-unprotected");
+
+  // I12: nested .claude/rules/sub/deep.md must be counted, and .claude/rules as a file must not crash.
+  const nested = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\nAvoid `2026-12-28T15:20` timestamps.\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules/sub/deep.md": "rule line ".repeat(900),
+  });
+  assert.ok(codes(nested, "warn").includes("unscoped-rules-bloat"), "nested unscoped rules must be detected");
+  assert.ok(!codes(nested, "warn").includes("cache-buster-in-instructions"), "inline code example timestamp must not false-positive");
+
+  const rulesFile = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules": "not a directory\n",
+  });
+  assert.doesNotThrow(() => audit(rulesFile));
+});
+
 test("holdoutDir resolves identical external path across git worktrees of the same repo", async () => {
   const { holdoutDir, locate } = await import("../templates/hooks/forge-common.mjs");
   const repo = project({ "a.js": "1\n" });

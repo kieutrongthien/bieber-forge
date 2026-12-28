@@ -186,11 +186,12 @@ export const snapshotStore = (root, place) => stateStore(root, place, ".handoff.
 export function holdoutDir(root, place, config = {}) {
   const h = config?.holdout;
   if (h === false) return null;
-  if (h?.mode === "repo") return path.resolve(root, h.dir || ".forge-holdouts");
+  const realRoot = real(root);
+  if (h?.mode === "repo") return path.resolve(realRoot, h.dir || ".forge-holdouts");
   if (h?.mode === "external" && h.dir) return path.resolve(h.dir);
-  const rel = place ? path.relative(place.top, root).split(path.sep).join("/") : "";
-  const identity = place ? `${place.common}::${rel}` : real(root);
-  const baseName = path.basename(place ? (rel ? root : path.dirname(place.common)) : root).replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+  const rel = place ? path.relative(place.top, realRoot).split(path.sep).join("/") : "";
+  const identity = place ? `${place.common}::${rel}` : realRoot;
+  const baseName = path.basename(place ? (rel ? realRoot : path.dirname(place.common)) : realRoot).replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
   const id = h?.projectId || `${baseName}-${crypto.createHash("sha1").update(identity).digest("hex").slice(0, 8)}`;
   const home = process.env.BIEBER_FORGE_HOLDOUT_HOME || path.join(os.homedir(), ".bieber-forge", "holdouts");
   return path.join(home, id);

@@ -94,3 +94,48 @@ test("forge-holdout returns status empty (exit 0) when missing and exit 1 on inv
   const bad = runHoldout(dir, ["--all", "--json"]);
   assert.equal(bad.code, 1);
 });
+
+test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, supports --print-dir --reveal, runs unscoped scenarios, and flags bad forge.json (C2, I9, I10)", () => {
+  const holdoutHome = temp("holdout-c2");
+  const otherRepo = project({ "other.js": "1\n" });
+  const dir = project({ "a.js": "1\n" });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  put(dir, {
+    ".forge-holdouts/manifest.json": JSON.stringify({
+      version: 1,
+      scenarios: [
+        { id: "H-UNSCOPED", req: "REQ-01", command: "node -e \"process.exit(1)\"", symptomOnFail: "Global invariant failed" },
+      ],
+    }),
+  });
+
+  // Foreign CLAUDE_PROJECT_DIR pointing at another repo must NOT silently skip this repo's holdout.
+  const foreign = runHoldout(dir, ["--slice", "S1.1", "--json"], {
+    BIEBER_FORGE_HOLDOUT_HOME: holdoutHome,
+    CLAUDE_PROJECT_DIR: otherRepo,
+  });
+  assert.equal(foreign.code, 2, "must run target repo holdout even when foreign CLAUDE_PROJECT_DIR is set");
+  assert.equal(foreign.json().results[0].id, "H-UNSCOPED");
+
+  // --print-dir requires --reveal so blind runs cannot probe paths.
+  const printBlind = runHoldout(dir, ["--print-dir"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
+  assert.equal(printBlind.code, 1);
+  const printReveal = runHoldout(dir, ["--print-dir", "--reveal"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
+  assert.equal(printReveal.code, 0, printReveal.err);
+  assert.equal(printReveal.out.trim(), path.join(dir, ".forge-holdouts"));
+
+  // Unreadable manifest (directory named manifest.json -> EISDIR) must NOT leak its path in blind mode.
+  const dir2 = project({ "a.js": "1\n" });
+  apply(dir2, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  fs.mkdirSync(path.join(dir2, ".forge-holdouts", "manifest.json"), { recursive: true });
+  const eisdir = runHoldout(dir2, ["--all", "--json"]);
+  assert.equal(eisdir.code, 1);
+  assert.doesNotMatch(eisdir.out + eisdir.err, /\.forge-holdouts/, "blind error must not leak holdout path");
+
+  // Corrupted forge.json must fail loudly (exit 1), never silently return status empty.
+  const badCfg = project({ "a.js": "1\n" });
+  apply(badCfg, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  put(badCfg, { ".claude/forge.json": "{broken-json" });
+  const badRes = runHoldout(badCfg, ["--all", "--json"]);
+  assert.equal(badRes.code, 1);
+});

@@ -8,8 +8,8 @@
 //
 //   node scripts/factory-loop.mjs --dir <project> [--milestone M1] [--max-slices 5]
 //        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--model sonnet]
-//        [--reviewer-model opus] [--allow-dirty] [--dry-run] [--json]
-import { spawnSync } from "node:child_process";
+//        [--reviewer-model opus] [--permission-mode acceptEdits] [--allow-dirty] [--dry-run] [--json]
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,19 +21,56 @@ import { nextSlice, parseRoadmap } from "./roadmap-lib.mjs";
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
 
-function runCheck(dir, checkConfig, env = {}) {
+async function runCheck(dir, checkConfig, env = {}) {
   if (!checkConfig || checkConfig === false || !checkConfig.command) return { ok: true, output: "" };
   const cmd = (WINDOWS && checkConfig.windows) || checkConfig.command;
-  const r = spawnSync(cmd, { cwd: dir, encoding: "utf8", shell: true, windowsHide: true, env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...env }, maxBuffer: 1 << 26 });
-  if (r.status === 0) return { ok: true, output: "" };
-  const tail = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.trim().slice(-2000);
-  return { ok: false, output: `Project check failed (${cmd}):\n${tail}` };
+  const limit = Math.max(5, Number(checkConfig.timeoutSeconds) || 600);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-loop-check-"));
+  const files = ["out", "err"].map((n) => path.join(tmpDir, n));
+  const handles = files.map((f) => fs.openSync(f, "w"));
+  const child = spawn(cmd, {
+    cwd: dir,
+    shell: true,
+    stdio: ["ignore", ...handles],
+    detached: !WINDOWS,
+    windowsHide: true,
+    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", CLAUDE_PROJECT_DIR: dir, ...env },
+  });
+  const kill = (sig) => {
+    if (!child.pid) return;
+    if (WINDOWS) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+    else try { process.kill(-child.pid, sig); } catch { /* gone */ }
+  };
+  try {
+    const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (c) => resolve(c ?? 1)); });
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve("late"), limit * 1000); });
+    let code = await Promise.race([exit, late]);
+    clearTimeout(timer);
+    if (code === "late") {
+      kill("SIGTERM");
+      await Promise.race([exit, new Promise((r) => setTimeout(r, 2000))]);
+      kill("SIGKILL");
+      return { ok: false, output: `Project check timed out after ${limit}s (${cmd})` };
+    }
+    if (code === 0) return { ok: true, output: "" };
+    const tail = files.map((f) => { try { return fs.readFileSync(f, "utf8").slice(-2000).trim(); } catch { return ""; } }).filter(Boolean).join("\n").slice(-2000);
+    return { ok: false, output: `Project check failed (${cmd}):\n${tail}` };
+  } finally {
+    for (const h of handles) { try { fs.closeSync(h); } catch { /* closed */ } }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
+  }
 }
 
 function runBlindHoldout(dir, flag, value, env = {}) {
   const script = path.join(dir, ".claude", "hooks", "forge-holdout.mjs");
   if (!fs.existsSync(script)) return { ok: true, symptoms: [] };
-  const r = spawnSync("node", [script, flag, value, "--json"], { cwd: dir, encoding: "utf8", windowsHide: true, env: { ...process.env, ...env } });
+  const r = spawnSync("node", [script, flag, value, "--json"], {
+    cwd: dir,
+    encoding: "utf8",
+    windowsHide: true,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, ...env },
+  });
   if (r.status === 0) return { ok: true, symptoms: [] };
   try {
     const data = JSON.parse(r.stdout);
@@ -50,13 +87,19 @@ function runBlindHoldout(dir, flag, value, env = {}) {
 function readHandoffState(dir) {
   const body = readText(path.join(dir, ".claude", "HANDOFF.md")) ?? "";
   const state = (body.match(/^State:\s*(\S+)/mi)?.[1] ?? "").toLowerCase();
-  return { state, body };
+  const blockersMatch = body.match(/^##\s+Open PO Questions \/ Blockers\s*\r?\n([\s\S]*?)(?=^##\s|\z)/mi);
+  const blockers = blockersMatch ? blockersMatch[1].trim().replace(/\r?\n/g, " ").slice(0, 280) : "";
+  return { state, body, blockers };
 }
+
+const oneLine = (text, cap = 280) =>
+  String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, cap);
 
 function writeHandoffStatus(dir, { state, milestone, slice, reason, branch }) {
   const file = path.join(dir, ".claude", "HANDOFF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const now = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const summary = oneLine(reason || "see loop run log", 280);
   const lines = [
     "# Handoff",
     "",
@@ -70,11 +113,11 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch }) {
     "",
     state === "milestone_demo"
       ? `- Review PO Milestone Demo for ${milestone} and approve moving to the next milestone.`
-      : `- Resolve blocker: ${reason || "see loop run log"}`,
+      : `- Resolve blocker and re-run factory-loop (details in .git/forge/loop-runs/).`,
     "",
     "## Open PO Questions / Blockers",
     "",
-    `- ${state === "milestone_demo" ? "PO sign-off for Milestone Demo" : (reason || "none")}`,
+    `- ${state === "milestone_demo" ? "PO sign-off for Milestone Demo" : summary}`,
     "",
   ];
   fs.writeFileSync(file, lines.join("\n"));
@@ -90,59 +133,100 @@ function writeRunLog(dir, payload) {
   return file;
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote }) {
+function findSlice(roadmap, milestoneId, sliceId) {
+  const m = roadmap.milestones.find((x) => x.id.toLowerCase() === milestoneId.toLowerCase());
+  return m?.slices.find((s) => s.id.toLowerCase() === sliceId.toLowerCase()) ?? null;
+}
+
+function revertSliceToInProgress(roadmapPath, sliceId) {
+  const text = readText(roadmapPath);
+  if (!text) return;
+  const escaped = sliceId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const next = text.replace(
+    new RegExp(`(\\|\\s*[\\\`*]*${escaped}[\\\`*]*\\s*\\|[^\\n]*\\|\\s*)(?:[\\\`*]*done[\\\`*]*)(\\s*\\|)`, "i"),
+    "$1in_progress$2",
+  );
+  if (next !== text) fs.writeFileSync(roadmapPath, next);
+}
+
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode }) {
+  const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const parts = [
     `Execute Slice ${slice.id} (${slice.goal}) in Milestone ${milestone.id} from ${roadmapRel}.`,
     `Requirements: ${slice.reqs.length ? slice.reqs.join(", ") : "see roadmap"}.`,
     `PO Demo Criteria: ${slice.demoCriteria || "see roadmap"}.`,
-    "Follow AGENTS.md, .claude/HANDOFF.md, and bieber-forge:work (fresh-context Ralph Loop iteration: complete ONLY this one slice, keep checks green, update roadmap status to done, update .claude/HANDOFF.md, and stop).",
+    `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (fresh-context Ralph Loop iteration: complete ONLY this one slice, keep checks green, update roadmap status to done, update .claude/HANDOFF.md, and stop).`,
     "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question and stop immediately.",
   ];
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
   return parts.join("\n\n");
 }
 
+function resolveClaudeBin() {
+  const bin = process.env.CLAUDE_BIN || "claude";
+  if (!WINDOWS) return { bin, useShell: false };
+  if (/\.(cmd|bat)$/i.test(bin)) return { bin, useShell: true };
+  if (path.isAbsolute(bin) || bin.includes("\\") || bin.includes("/")) return { bin, useShell: false };
+  const where = spawnSync("where", [bin], { encoding: "utf8", windowsHide: true });
+  const first = where.status === 0 ? where.stdout.split(/\r?\n/).find((l) => l.trim())?.trim() : null;
+  if (first && /\.(cmd|bat)$/i.test(first)) return { bin: first, useShell: true };
+  return { bin: first || bin, useShell: false };
+}
+
 /** Claude Code CLI RunnerAdapter (v0.5 primary runtime; interface ready for v0.6 adapters). */
-export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", pluginDir = PLUGIN_ROOT } = {}) {
-  const invoke = (cwd, prompt, targetModel, maxUsd) => {
+export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
+  const invoke = (cwd, prompt, targetModel, maxUsd, modeFlag) => {
     const started = Date.now();
-    const bin = process.env.CLAUDE_BIN || "claude";
+    const { bin, useShell } = resolveClaudeBin();
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
+    delete env.CLAUDECODE;
     const args = [
-      "-p", prompt,
+      "-p",
       "--output-format", "json",
       "--model", targetModel,
       "--max-budget-usd", String(maxUsd),
+      "--permission-mode", modeFlag,
       "--plugin-dir", pluginDir,
     ];
-    const r = spawnSync(bin, args, { cwd, encoding: "utf8", maxBuffer: 1 << 27 });
+    // Prompt is piped over stdin so quotes/newlines/long failure tails never hit cmd.exe argv limits.
+    const r = useShell
+      ? spawnSync([bin, ...args].map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" "), {
+        cwd, input: prompt, encoding: "utf8", shell: true, windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs, env,
+      })
+      : spawnSync(bin, args, {
+        cwd, input: prompt, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs, env,
+      });
     const seconds = (Date.now() - started) / 1000;
+    let parsed = null;
+    try { if (r.stdout?.trim()) parsed = JSON.parse(r.stdout); } catch { /* non-JSON output */ }
+    const usd = Number.isFinite(parsed?.total_cost_usd) ? parsed.total_cost_usd : 0;
     if (r.error || r.status !== 0) {
-      return { usd: 0, seconds, text: "", error: (r.error?.message || r.stderr || r.stdout || "claude failed").slice(0, 400) };
+      return { usd, seconds, text: String(parsed?.result ?? ""), error: (r.error?.message || parsed?.result || r.stderr || r.stdout || "claude failed").slice(0, 400) };
     }
-    try {
-      const parsed = JSON.parse(r.stdout);
-      return {
-        usd: parsed.total_cost_usd ?? 0,
-        seconds,
-        text: String(parsed.result ?? ""),
-        error: parsed.is_error ? String(parsed.result) : null,
-      };
-    } catch (e) {
-      return { usd: 0, seconds, text: "", error: `invalid claude JSON output: ${e.message}` };
-    }
+    if (!parsed) return { usd: 0, seconds, text: "", error: "invalid claude JSON output" };
+    return {
+      usd,
+      seconds,
+      text: String(parsed.result ?? ""),
+      error: parsed.is_error ? String(parsed.result) : null,
+    };
   };
 
   return {
-    runSlice: ({ dir, prompt, maxUsd }) => invoke(dir, prompt, model, maxUsd),
+    runSlice: ({ dir, prompt, maxUsd }) => invoke(dir, prompt, model, maxUsd, permissionMode),
     runReviewer: ({ dir, slice, baseCommit, maxUsd }) => {
       const prompt = `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer criteria. Do not modify files. End with one line: "ready" or "not ready: <findings>".`;
-      const res = invoke(dir, prompt, reviewerModel, maxUsd);
+      const res = invoke(dir, prompt, reviewerModel, maxUsd, "plan");
       if (res.error) return { ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
-      const lastLine = res.text.trim().split(/\r?\n/).at(-1) ?? "";
-      const ready = /^\s*ready\b/i.test(lastLine) && !/not\s+ready/i.test(lastLine);
+      const lastLine = (res.text.trim().split(/\r?\n/).at(-1) ?? "").replace(/[`*]/g, "").trim();
+      const ready = /^ready[.!]?$/i.test(lastLine);
       return { ready, findings: ready ? "" : res.text.slice(-2000), usd: res.usd, seconds: res.seconds, error: null };
     },
   };
+}
+
+function validateNumber(name, value, min) {
+  if (!Number.isFinite(value) || value < min) throw new Error(`${name} must be a finite number >= ${min}, got ${value}`);
 }
 
 export async function runFactoryLoop({
@@ -157,6 +241,11 @@ export async function runFactoryLoop({
   env = {},
   runner,
 } = {}) {
+  validateNumber("maxSlices", maxSlices, 1);
+  validateNumber("maxRetries", maxRetries, 0);
+  validateNumber("maxUsd", maxUsd, 0.01);
+  validateNumber("sliceMaxUsd", sliceMaxUsd, 0.01);
+
   const root = path.resolve(dir || ".");
   const { mode, config } = forgeConfig(root);
   const docRoot = mode === "personal" ? ".claude" : "docs";
@@ -167,6 +256,9 @@ export async function runFactoryLoop({
   const initialRoadmap = parseRoadmap(readText(roadmapPath));
   if (initialRoadmap.status !== "approved") {
     throw new Error(`${roadmapRel} has Status: ${initialRoadmap.status}. PO approval ("Status: approved") is required before running factory-loop.`);
+  }
+  if (milestone && !initialRoadmap.milestones.some((m) => m.id.toLowerCase() === milestone.toLowerCase())) {
+    throw new Error(`Milestone "${milestone}" was not found in ${roadmapRel}. Available: ${initialRoadmap.milestones.map((m) => m.id).join(", ") || "none"}`);
   }
 
   const isRepo = git(root, "rev-parse", "--git-dir") !== null;
@@ -194,7 +286,18 @@ export async function runFactoryLoop({
     const roadmap = parseRoadmap(readText(roadmapPath));
     const pick = nextSlice(roadmap, activeMilestoneId);
     if (!pick) {
-      const mId = activeMilestoneId || roadmap.milestones[0]?.id || "M1";
+      const targetM = activeMilestoneId
+        ? roadmap.milestones.find((m) => m.id.toLowerCase() === activeMilestoneId.toLowerCase())
+        : roadmap.milestones[0];
+      const mId = targetM?.id || activeMilestoneId || "M1";
+      const unfinished = (targetM?.slices ?? []).filter((s) => s.status !== "done");
+      if (unfinished.length) {
+        const reason = `Milestone ${mId} has unfinished non-runnable slice(s): ${unfinished.map((s) => `${s.id} (${s.status})`).join(", ")}`;
+        writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: unfinished[0].id, reason, branch });
+        const payload = { outcome: "blocked", milestone: mId, reason, spent, runs };
+        payload.logFile = writeRunLog(root, payload);
+        return payload;
+      }
       if (config.holdout !== false) {
         const mHoldout = runBlindHoldout(root, "--milestone", mId, env);
         if (!mHoldout.ok) {
@@ -205,8 +308,9 @@ export async function runFactoryLoop({
           return payload;
         }
       }
+      const demoSummary = (targetM?.slices ?? []).map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch });
-      const payload = { outcome: "milestone_demo", milestone: mId, spent, runs };
+      const payload = { outcome: "milestone_demo", milestone: mId, demoSummary, spent, runs };
       payload.logFile = writeRunLog(root, payload);
       return payload;
     }
@@ -232,7 +336,7 @@ export async function runFactoryLoop({
         return payload;
       }
 
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom });
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.1, maxUsd - spent));
       const res = await adapter.runSlice({ dir: root, milestone: pick.milestone, slice, prompt, maxUsd: attemptBudget, attempt });
       spent += res?.usd ?? 0;
@@ -246,12 +350,13 @@ export async function runFactoryLoop({
 
       const handoff = readHandoffState(root);
       if (handoff.state === "blocked") {
-        const payload = { outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: "Slice declared State: blocked in .claude/HANDOFF.md", spent, runs };
+        const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
+        const payload = { outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, spent, runs };
         payload.logFile = writeRunLog(root, payload);
         return payload;
       }
 
-      const chk = runCheck(root, config.check, env);
+      const chk = await runCheck(root, config.check, env);
       if (!chk.ok) {
         record.checkPassed = false;
         lastSymptom = chk.output;
@@ -271,19 +376,26 @@ export async function runFactoryLoop({
       }
 
       const updated = parseRoadmap(readText(roadmapPath));
-      const stillOpen = nextSlice(updated, activeMilestoneId)?.slice?.id === slice.id;
-      if (stillOpen) {
-        lastSymptom = `Checks passed, but ${roadmapRel} still does not mark Slice ${slice.id} as done.`;
+      const updatedSlice = findSlice(updated, activeMilestoneId, slice.id);
+      if (!updatedSlice || updatedSlice.status !== "done") {
+        lastSymptom = `Checks passed, but ${roadmapRel} marks Slice ${slice.id} as "${updatedSlice?.status ?? "missing"}" instead of "done".`;
         continue;
       }
 
       if (slice.risk === "large" && !reviewed && typeof adapter.runReviewer === "function") {
+        if (spent >= maxUsd) {
+          revertSliceToInProgress(roadmapPath, slice.id);
+          const payload = { outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs };
+          payload.logFile = writeRunLog(root, payload);
+          return payload;
+        }
         reviewed = true;
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.1, maxUsd - spent));
         const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget });
         spent += rev?.usd ?? 0;
         record.reviewReady = Boolean(rev?.ready);
         if (!rev?.ready) {
+          revertSliceToInProgress(roadmapPath, slice.id);
           lastSymptom = `Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`;
           continue;
         }
@@ -295,7 +407,7 @@ export async function runFactoryLoop({
 
     if (!sliceOk) {
       writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: lastSymptom || "retries exhausted", branch });
-      const payload = { outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: lastSymptom || "retries exhausted", spent, runs };
+      const payload = { outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(lastSymptom || "retries exhausted"), spent, runs };
       payload.logFile = writeRunLog(root, payload);
       return payload;
     }
@@ -316,10 +428,11 @@ async function runCli() {
     "max-slices": { ...text, default: "5" }, "max-retries": { ...text, default: "2" },
     "max-usd": { ...text, default: "10" }, "slice-max-usd": { ...text, default: "3" },
     model: { ...text, default: "sonnet" }, "reviewer-model": { ...text, default: "opus" },
+    "permission-mode": { ...text, default: "acceptEdits" },
     "allow-dirty": flag, "dry-run": flag, json: flag,
   } });
 
-  const runner = createClaudeAdapter({ model: v.model, reviewerModel: v["reviewer-model"] });
+  const runner = createClaudeAdapter({ model: v.model, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
   const result = await runFactoryLoop({
     dir: v.dir,
     milestone: v.milestone ?? null,
@@ -332,8 +445,13 @@ async function runCli() {
     runner,
   });
 
-  if (v.json) print(result);
-  else process.stdout.write(`bieber-forge factory-loop: ${result.outcome} (spent $${result.spent.toFixed(2)}, runs: ${result.runs.length})\n`);
+  if (v.json) {
+    print(result);
+  } else {
+    process.stdout.write(`bieber-forge factory-loop: ${result.outcome} (spent $${result.spent.toFixed(2)}, runs: ${result.runs.length})\n`);
+    if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
+    if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
+  }
   if (result.outcome === "blocked" || result.outcome === "budget_reached") process.exitCode = 3;
 }
 
