@@ -2,12 +2,14 @@
 
 | Phase of a project | Part of the plugin |
 | --- | --- |
-| Idea, requirements, technology, setup | `init` |
-| Design, building, testing, debugging, refactoring, review | `work` and the agent `reviewer` |
-| Release, rollback, incidents | `release` |
-| Upkeep of the rules and the setup | `learn` and `doctor` |
-| Every session, without `init` | The rules at the start |
-| All the time in a project that `init` prepared | The check hook, the format hook and the permission rules |
+| Discovery, PO requirements (`REQ-xx`), brownfield audit, setup | `init` |
+| System architecture (SOLID, DRY, patterns), anti-AI-slop UI design system & prototype, Milestone/Slice roadmap | `design` |
+| Slice execution, craft & UI checklists, debugging, refactoring, Milestone PO Demo, 5-dimension review | `work` and the agent `reviewer` |
+| Cross-session & cross-tool continuity (Claude Code, Codex, Antigravity) | `handoff`, `.claude/HANDOFF.md`, `hooks/start.mjs`, and `forge-handoff.mjs` |
+| Production readiness gate, release, rollback, incidents | `release` |
+| Upkeep of rules, setup, and factory hygiene | `learn` and `doctor` |
+| Every session, without `init` | The rules at the start (plus compact active handoff digest when present) |
+| All the time in a project that `init` prepared | The check hook, the format hook, the pre-compact handoff snapshot, and permission rules |
 
 ## The rules of every session
 
@@ -15,7 +17,9 @@ A hook of the plugin puts [hooks/rules.md](../hooks/rules.md) into each session 
 
 A skill has to be chosen by the model, and small models rarely do. This text is simply there. It says what to read before a change, to correct the wrong code itself and not only the place that was reported, how to answer an open request, which inputs to try, and what the report must name. For large or risky work it points to the skill `work`.
 
-[Customizing](customizing.md#without-a-fork) says how to switch it off.
+When a project has an active `.claude/HANDOFF.md` (`State:` other than `idle`), `hooks/start.mjs` also appends a deterministic compact digest (capped at 1,000 bytes, plus any `[STALE HANDOFF]` warning captured on `PreCompact`) so a fresh or compacted Claude Code session resumes immediately from `Exact Next Step`. When switching to **Codex** or **Antigravity**, the `Session boot & handoff` section of `AGENTS.md` directs the incoming agent to read `.claude/HANDOFF.md` first and pick up without re-auditing the repo.
+
+[Customizing](customizing.md#without-a-fork) says how to switch off the rules or handoff injection.
 
 ## Stages of `init`
 
@@ -27,34 +31,42 @@ A skill has to be chosen by the model, and small models rarely do. This text is 
 | 4. Interview | Writes the project brief only | No `[OPEN]` is left and you confirmed the brief |
 | 5. Propose | Nothing | You approved the list of files, rules, hooks and skills |
 | 6. Write and wire | Instruction files, settings and hooks, through `scripts/apply.mjs` | |
-| 7. Prove | Breaks something on purpose and restores it | The audit has no errors in the files `init` wrote, and the hook has fired |
-| 8. First version | New projects, if you want it: the smallest version that runs, with its check | The check passes and is wired |
-| 9. Hand over | Nothing | You know what is enforced, what is only written down and what is unknown |
+| 7. Prove | Breaks something on purpose and restores it (brownfield / when check is wired) | The audit has no errors in the files `init` wrote, and the hook has fired when wired |
+| 8. Next stage | Routes to `/bieber-forge:design` (fast-track first version only for tiny scripts) | PO knows the next step is architecture, UI prototype, and roadmap |
+| 9. Hand over | Nothing | You know what is enforced, what is only written down, and what is unknown |
 
 The brief is saved after each round of questions. If a session ends early, the next `init` finds the open points and continues there. On a finished setup, `init` offers to repair or change it and does not start over.
+
+## Stages of `design`
+
+`/bieber-forge:design` turns a confirmed brief (`REQ-xx` requirements) into three living engineering artifacts before production coding starts:
+
+1. **`docs/architecture.md`** (`.claude/architecture.md` in personal mode): layer boundaries and dependency direction (SOLID), single source of truth & Rule of Three (pragmatic DRY), intentional Design Patterns justified by `REQ-xx`, brownfield strangler seams, and concise ADRs.
+2. **`docs/design-system.md` + standalone HTML/CSS prototype** *(UI projects only)*: intentional domain-fit aesthetic direction, signature anchor, typography pairing, constrained 4–6 semantic color tokens, Anti-AI-Slop ban list, 7 mandatory states, WCAG AA floor, and one standalone interactive HTML/CSS prototype (`docs/prototypes/key-screen.html`) opened in a browser for PO visual sign-off before scaffolding.
+3. **`docs/roadmap.md`**: ordered Milestones (`M0` Stabilization for brownfield, `M1` Core MVP where greenfield `S1.1` scaffolds the stack and proves `forge-check.mjs`, through Launch Hardening) broken into vertical Slices with 100% `REQ-xx` coverage and PO Demo Criteria.
+
+`design` links the new files into `AGENTS.md` (or `CLAUDE.local.md`), initializes `.claude/HANDOFF.md`, and waits for PO approval.
 
 ## Stages of `work`
 
 | Stage | What happens |
 | --- | --- |
-| 1. Size | The agent first finds every caller of the code it will change. Small (one or two files, nothing else calls the code, no risk area): the change is made and checked. A refactor or code that other code calls is at least medium. Medium and large go on |
-| 2. Checks | Two to five acceptance checks, at least one of them a failure. Large work: written to the work file, and you approve it |
-| 3. Slices | One usable path after the other, each with the project's check green |
-| 4. Proof | The agent uses the result as its user would, goes through the checks and tries to break it |
-| 5. Review | Large work only: the reviewer, once, without the opinion of the agent that wrote the code |
-| 6. Report | Each check with what was seen, assumptions, what is missing |
+| 1. Size | The agent first finds every caller of the code it will change. Small (one or two files, nothing else calls the code, no risk area): the change is made and checked. A refactor, shared code, or roadmap slice is at least medium |
+| 2. Checks | Two to five acceptance checks (citing `REQ-xx`), at least one a failure. Approved roadmap slices run **autonomously** through the Milestone (pausing only on `[OPEN]` ambiguity, Red Zones, blockers, or Milestone PO Demo). Ad-hoc large work waits for PO approval on the work file |
+| 3. Slices | One vertical slice after another, each with the project's check green and `.claude/HANDOFF.md` updated |
+| 4. Proof | The agent uses the result as its user does, checks all 7 UI states with screenshots when UI changed, and tries to break it |
+| 5. Review | Large or risky work: `bieber-forge:reviewer` runs once across 5 dimensions (Goal Fidelity, Safety, SOLID/DRY/Patterns, UI Craft, Proof Integrity) |
+| 6. Report / Demo | Each check with what was seen, assumptions, what is missing. At the end of a Milestone: a plain-language PO Milestone Demo Report with `REQ-xx` coverage |
 
-The skill opens a reference only when the task calls for it, also for small work: `contract` for large or unfinished work, `debug` for something broken, `existing-code` for refactors and code without tests, `risk` for money, login, data and outside input, `interface` for screens.
+The skill opens a reference only when the task calls for it: `contract` for roadmap slices, active handoffs, and large work; `craft` for SOLID/DRY/patterns; `debug` for failures; `existing-code` for refactors and untested code; `risk` for money, login, data, and outside input; `interface` for UI screens.
 
-If you say that you cannot answer, or that the agent should go on, that counts as your approval of the plan. It then writes down what it decided. It does not count for actions that cannot be undone.
+## Cross-session & cross-tool handoff (`handoff`)
 
-## The work file
-
-`docs/work/<name>.md` holds the reason, the acceptance checks, decisions, slices and the next step of one large piece of work. It replaces a separate spec, plan and task list. A check is ticked only after it was seen to work. A new session reads the file and runs the project's check before it trusts the ticks. When the work is done, lasting decisions move to the brief and the file can go.
+`.claude/HANDOFF.md` is a compact (`<= 80` lines), **local and git-excluded** baton in both shared and personal modes. `/bieber-forge:handoff` saves current Milestone/Slice, check status, `Exact Next Step`, and `Dead Ends Tried` so a fresh Claude Code session, **Codex**, or **Antigravity** resumes immediately without re-auditing the repo. `forge-handoff.mjs --precompact` captures a non-blocking mechanical working-tree snapshot into `.git/forge/` before context compaction, and `node .claude/hooks/forge-handoff.mjs --status` prints combined status from any tool.
 
 ## `release`
 
-It follows the release procedure of the project if there is one. Before anything leaves your machine it shows the steps, the way back and how success will be visible, and waits for your yes. When production is broken, it stops the harm first and looks for the cause afterwards. Only you can start it.
+Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`audit.mjs`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
 
 ## New and existing projects
 
@@ -73,11 +85,12 @@ An **existing** project is read before the first question. The interview then co
 | | Shared | Personal |
 | --- | --- | --- |
 | For | Your own repository, or a team that agreed | A repository that belongs to someone else |
-| Instructions | `AGENTS.md`, `CLAUDE.md` | `CLAUDE.local.md` |
+| Instructions | `AGENTS.md`, `CLAUDE.md` | `CLAUDE.local.md` (and excluded `AGENTS.override.md` for Codex if untracked) |
 | Settings | `.claude/settings.json`, `.claude/forge.json` | `.claude/settings.local.json`, `.claude/forge.local.json` |
-| Brief | `docs/project-brief.md` | `.claude/project-brief.md` |
+| Living factory docs | `docs/project-brief.md`, `docs/architecture.md`, `docs/design-system.md`, `docs/roadmap.md` | `.claude/project-brief.md`, `.claude/architecture.md`, `.claude/design-system.md`, `.claude/roadmap.md` |
 | Work files | `docs/work/` | `.claude/work/` |
-| In git | Yes | No. `.claude/` and `CLAUDE.local.md` are listed in `.git/info/exclude` |
+| Handoff baton | `.claude/HANDOFF.md` (local & git-excluded via `.git/info/exclude`) | `.claude/HANDOFF.md` (local & git-excluded) |
+| In git | Yes (except `.claude/HANDOFF.md`) | No. `.claude/`, `CLAUDE.local.md`, and untracked `AGENTS.override.md` are listed in `.git/info/exclude` |
 
 Files that the team already tracks stay tracked. In personal mode a new file under `.claude/` that you do want to commit needs `git add -f`. Running `apply.mjs --mode shared` later moves the setup to the shared files and ends the hiding.
 
@@ -154,5 +167,10 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `no-git` | warning | The folder is not a git repository |
 | `secret-readable` | warning | The project settings let the agent read env files |
 | `secret-in-config` | warning | A Spring configuration file holds a literal password or key |
+| `handoff-stale` | warning | `.claude/HANDOFF.md` is `active` for a Slice already marked `done` in `roadmap.md`, or code changed after it was written |
+| `handoff-too-long` | warning | `.claude/HANDOFF.md` is over 100 lines |
+| `roadmap-req-orphan` | warning | A `REQ-xx` in `project-brief.md` is not mapped in `roadmap.md` |
+| `factory-doc-unlinked` | warning | `architecture.md`, `design-system.md`, or `roadmap.md` exists on disk but is not linked in `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) |
+| `work-file-stale` | warning | A file in `docs/work/` (or `.claude/work/`) belongs to completed work |
 
 It names keys, never values. Run it by hand with `node scripts/audit.mjs <project>`. The exit code is 2 when there is an error.

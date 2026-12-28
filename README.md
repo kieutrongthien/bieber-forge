@@ -64,13 +64,15 @@ Then ask for features and fixes as usual. The text after the command is optional
 
 | Command | Use it | What it does |
 | --- | --- | --- |
-| `/bieber-forge:init` | Once per project | Scans, interviews you, then writes and tests the setup |
-| `/bieber-forge:work` | For features, bugs, refactors and unfinished work. Starts by itself, or type it | Sizes the task, agrees on checks, builds in slices, proves the result |
-| `/bieber-forge:release` | To release, or when production is broken | Prepares the way back first, releases step by step, or stops the harm |
-| `/bieber-forge:learn` | When the agent makes a mistake it should never repeat | Finds the cause and turns it into the strongest guard that fits |
-| `/bieber-forge:doctor` | Now and then, and after a model upgrade | Finds dead references, files the agent never sees, missing checks, competing plugins and readable secrets |
+| `/bieber-forge:init` | Once per project | Scans (with brownfield deep audit), interviews the PO (`REQ-xx`), writes and wires the setup |
+| `/bieber-forge:design` | After `init` (or before a major epic) | Produces `architecture.md` (SOLID, DRY, patterns), `design-system.md` + standalone HTML/CSS visual prototype (if UI), and `roadmap.md` traced to `REQ-xx` |
+| `/bieber-forge:work` | For roadmap slices, features, bugs, refactors. Starts by itself, or type it | Runs approved roadmap slices autonomously through Milestone PO Demo, enforces SOLID/UI craft, proves behavior, and runs independent review |
+| `/bieber-forge:handoff` | Before ending a session or switching to Codex / Antigravity (`handoff status` to inspect) | Saves a compact (`<= 80` lines), local git-excluded `.claude/HANDOFF.md` baton so the next session or tool resumes immediately |
+| `/bieber-forge:release` | To release, or when production is broken | Runs a 5-part Production Readiness Gate with PO Go/No-Go and tested rollback, or stops production harm first |
+| `/bieber-forge:learn` | When the agent makes a mistake it should never repeat | Finds the cause and turns it into the strongest guard that fits (test, lint/boundary rule, deny rule, ADR) |
+| `/bieber-forge:doctor` | Now and then, and after a model upgrade | Audits dead references, stale handoffs, unmapped `REQ-xx` requirements, unlinked factory docs, missing checks, competing plugins, and readable secrets |
 
-Only `work` can start by itself. The others run when you type them. Without any command, the [rules of every session](docs/how-it-works.md#the-rules-of-every-session) work in every project. The plugin also brings one agent, `bieber-forge:reviewer`, which reviews large or risky changes once, without having seen how they were made.
+Only `work` can start by itself. The others run when you type them. Without any command, the [rules of every session](docs/how-it-works.md#the-rules-of-every-session) work in every project (plus an automatic compact handoff digest when `.claude/HANDOFF.md` is active). The plugin also brings `bieber-forge:reviewer`, which audits large or risky work once across 5 dimensions (Goal Fidelity, Safety, SOLID/DRY/Patterns, UI Craft, Proof Integrity).
 
 ## How work gets done
 
@@ -101,15 +103,17 @@ It asks for your approval when the brief is complete, before it writes the setup
 
 | File | Purpose |
 | --- | --- |
-| `docs/project-brief.md` | Goal, users, success checks, scope, domain rules, risks, unknowns |
-| `AGENTS.md`, `CLAUDE.md` | What every session needs, and how much process each size of task gets |
-| `docs/work/` | One file for each large piece of work while it is open. Comes with the first large task |
-| `.claude/skills/` | Only procedures of your own that come back, such as a release |
-| `.claude/rules/` | Rules that load only for one part of the code, for example payments |
-| `.claude/settings.json` | Permission rules and hooks |
-| `.claude/hooks/`, `.claude/forge.json` | The hook scripts and the commands they run |
+| `docs/project-brief.md` | PO goal, users, numbered requirements (`REQ-xx`), scope, domain rules, risks, unknowns |
+| `docs/architecture.md` | System boundaries (SOLID), pragmatic DRY rules, Design Patterns with exemplar paths, ADRs |
+| `docs/design-system.md` | Domain-fit aesthetic direction, semantic tokens, Anti-AI-Slop ban list, 7 states, PO prototype status (UI projects) |
+| `docs/roadmap.md` | Milestones (`M0` brownfield stabilization -> `M1` MVP -> Launch) split into vertical Slices traced to `REQ-xx` |
+| `.claude/HANDOFF.md` | Compact (`<= 80` lines), local git-excluded baton read by Claude Code, Codex, and Antigravity |
+| `AGENTS.md`, `CLAUDE.md` | Universal cross-tool boot protocol, living doc map, and task-size process |
+| `docs/work/` | One contract per large/roadmap Slice while in flight (deleted when `done`) |
+| `.claude/skills/`, `.claude/rules/` | Project procedures and path-scoped rules |
+| `.claude/settings.json`, `.claude/hooks/`, `.claude/forge.json` | Permission rules, check hook, format hook, and non-blocking `PreCompact` handoff snapshot |
 
-A personal setup uses `CLAUDE.local.md`, `.claude/settings.local.json`, `.claude/forge.local.json` and `.claude/work/` instead.
+A personal setup hides everything under `.claude/`, `CLAUDE.local.md`, and untracked `AGENTS.override.md` (for Codex) via `.git/info/exclude`.
 
 The hooks are copied into the project, so they keep working for people who do not have this plugin. [How it works](docs/how-it-works.md) explains each of them.
 
@@ -119,7 +123,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.3 is early. The scripts and hooks have automated tests. The skills are instructions for the model, so they are measured with [evals](docs/design.md#what-the-evals-show). Expect wording and generated files to change.
+Version 0.4 is early. The scripts, hooks, and factory hygiene checks have automated tests. The v0.3 single-task rules are measured with [evals](docs/design.md#what-the-evals-show); the new v0.4 `evals-factory/` suite (continuity, multi-requirement fidelity, SOLID architecture, brownfield, UI craft) has not yet been run on paid models. Expect wording and generated files to change.
 
 On 34 small tasks that it was not designed on, all with Haiku 5.5:
 

@@ -22,16 +22,17 @@
 | A method that checks results against expectations | Three versions built or simulated, none better on unseen cases. See [what was tried](design.md#what-was-tried-on-the-way) |
 | More unseen cases | 16 new ones, 80 checks. The rules were not changed after them |
 | Where the hook lives | In the plugin, so it works in every project at once |
+| Veteran Software Factory v0.4 architecture | Added `/bieber-forge:design` (SOLID/DRY/patterns, anti-AI-slop UI + HTML prototype, `REQ-xx` roadmap), `/bieber-forge:handoff` + `PreCompact` snapshot + `SessionStart` digest for Claude Code/Codex/Antigravity continuity, `craft.md`, rebuilt `interface.md`, autonomous Milestone slice loop + PO Demo Gate, 5-dimension `reviewer`, Production Readiness Gate in `release`, 5 factory hygiene checks in `audit.mjs`, and two-layer `evals-factory/` suite (not yet benchmarked on paid models) |
 
 ## Next
 
-1. **Repeat the comparison with `claude plugin eval`** on a machine that is signed in and where the sandbox starts. The last one ran in subagents.
+1. **Run the factory benchmark (`evals-factory/`) and holdout comparison** on a signed-in machine after user approval:
+   `node evals/compare.mjs --set factory --plugin none --plugin forge=. --plugin superpowers=<folder> --runs 3 --model claude-sonnet-4-6 --out evals/results/factory.json`
    `node evals/compare.mjs --set holdout --plugin none --plugin forge=. --plugin superpowers=<folder> --runs 5 --model claude-haiku-5-5 --out evals/results/holdout.json`
-2. **Harder and larger cases.** Sonnet without a plugin passes all 80 checks of the holdout set, and plain Haiku about 90%. These cases cannot show whether a plugin helps a larger model. Needed: work over several parts and sessions, where a plan, a work file and a review could matter.
-3. **Larger models.** Superpowers [lowered the solve rate of the strongest model](https://www.randalolson.com/2026/12/12/superpowers-plugin-coding-agent/) in another test. Check that our rules do not do the same on Sonnet and Opus.
+2. **Two-session live continuity runs** with `evals/session-chain.mjs` comparing Forge vs plain Claude Code and competitors across write-then-resume handoff loops.
+3. **Larger models.** Check that v0.4 factory rules and `contract.md` improve Sonnet and Opus on multi-requirement / continuity / architecture work without lowering single-task solve rate.
 4. **Shorten.** Take out one sentence of `hooks/rules.md` at a time, and leave it out when nothing changes. The rules cost time: Forge took 65 seconds where no plugin took 47.
-5. **What still goes wrong on Haiku.** A word of the request that is read too narrowly ("takes out of the stock" without changing the stock), a second function with the same fault, two records that disagree, and data that the old version left behind. More text did not help here. A larger model did.
-6. **Real cases** from real repositories in place of written ones.
+5. **Real-world dogfooding** from greenfield `init` -> `design` -> `work` -> `handoff` (Claude Code ↔ Codex ↔ Antigravity) -> `release` on a full product.
 
 ## The gate
 
