@@ -45,7 +45,8 @@ test("session-chain: executes session 1 then session 2 in the same workspace, ch
   assert.equal(Math.round(res.usd * 100), 20);
   assert.equal(res.seconds, 18);
   assert.equal(res.score, 1);
-  assert.deepEqual(res.checks, { handoffWritten: true, part1: true, part2: true });
+  assert.equal(res.handoffWritten, true);
+  assert.deepEqual(res.checks, { part1: true, part2: true });
   assert.equal(fs.existsSync(seenWorkspaces[0].workspace), false, "temp workspace must be cleaned up");
 });
 
