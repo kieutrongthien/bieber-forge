@@ -17,6 +17,16 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { exists, forgeConfig, git, print, readText } from "./lib.mjs";
 import { nextSlice, parseRoadmap } from "./roadmap-lib.mjs";
+import {
+  createClaudeAdapter,
+  createCodexAdapter,
+  createFailoverAdapter,
+  parseClaudeResult,
+  pickWindowsBin,
+} from "./runner-adapters.mjs";
+
+export { createClaudeAdapter, createCodexAdapter, createFailoverAdapter, parseClaudeResult };
+export const pickWindowsClaudeBin = (lines, fallback = "claude") => pickWindowsBin(lines, fallback);
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
@@ -62,9 +72,33 @@ async function runCheck(dir, checkConfig, env = {}) {
   }
 }
 
+function runArchCheck(dir, archConfig, env = {}) {
+  if (!archConfig || archConfig === false) return { ok: true, violations: [] };
+  const localScript = path.join(dir, ".claude", "hooks", "forge-arch.mjs");
+  const script = fs.existsSync(localScript) ? localScript : path.join(PLUGIN_ROOT, "templates", "hooks", "forge-arch.mjs");
+  const args = [script, "--json", ...(script === localScript ? [] : ["--dir", dir])];
+  const r = spawnSync("node", args, {
+    cwd: dir,
+    encoding: "utf8",
+    windowsHide: true,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, ...env },
+  });
+  if (r.status === 0) return { ok: true, violations: [] };
+  try {
+    const data = JSON.parse(r.stdout);
+    if (data.status === "fail") {
+      const msgs = (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`);
+      return { ok: false, violations: msgs };
+    }
+    return { ok: false, violations: [data.error || "Architecture fitness check failed"] };
+  } catch {
+    return { ok: false, violations: ["Architecture fitness check failed with unreadable output"] };
+  }
+}
+
 function runBlindHoldout(dir, flag, value, env = {}) {
-  const script = path.join(dir, ".claude", "hooks", "forge-holdout.mjs");
-  if (!fs.existsSync(script)) return { ok: true, symptoms: [] };
+  const localScript = path.join(dir, ".claude", "hooks", "forge-holdout.mjs");
+  const script = fs.existsSync(localScript) ? localScript : path.join(PLUGIN_ROOT, "templates", "hooks", "forge-holdout.mjs");
   const r = spawnSync("node", [script, flag, value, "--json"], {
     cwd: dir,
     encoding: "utf8",
@@ -181,81 +215,6 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode }) {
   ];
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
   return parts.join("\n\n");
-}
-
-/** Picks the executable Windows binary from `where` output, skipping extensionless POSIX npm shims. */
-export function pickWindowsClaudeBin(lines, fallback = "claude") {
-  const clean = (lines ?? []).map((l) => l.trim()).filter(Boolean);
-  const exe = clean.find((l) => /\.(exe|com)$/i.test(l));
-  if (exe) return { bin: exe, useShell: false };
-  const cmd = clean.find((l) => /\.(cmd|bat)$/i.test(l));
-  if (cmd) return { bin: cmd, useShell: true };
-  return { bin: fallback, useShell: false };
-}
-
-function resolveClaudeBin() {
-  const bin = process.env.CLAUDE_BIN || "claude";
-  if (!WINDOWS) return { bin, useShell: false };
-  if (/\.(cmd|bat)$/i.test(bin)) return { bin, useShell: true };
-  if (path.isAbsolute(bin) || bin.includes("\\") || bin.includes("/")) return { bin, useShell: false };
-  const where = spawnSync("where", [bin], { encoding: "utf8", windowsHide: true });
-  return where.status === 0 ? pickWindowsClaudeBin(where.stdout.split(/\r?\n/), bin) : { bin, useShell: false };
-}
-
-/** Parses `claude -p --output-format json` spawn output while preserving cost on error exits. */
-export function parseClaudeResult(r, seconds) {
-  let parsed = null;
-  try { if (r.stdout?.trim()) parsed = JSON.parse(r.stdout); } catch { /* non-JSON output */ }
-  const usd = Number.isFinite(parsed?.total_cost_usd) ? parsed.total_cost_usd : 0;
-  if (r.error || r.status !== 0) {
-    return { usd, seconds, text: String(parsed?.result ?? ""), error: (r.error?.message || parsed?.result || parsed?.subtype || r.stderr || r.stdout || "claude failed").slice(0, 400) };
-  }
-  if (!parsed) return { usd: 0, seconds, text: "", error: "invalid claude JSON output" };
-  return {
-    usd,
-    seconds,
-    text: String(parsed.result ?? ""),
-    error: parsed.is_error ? (String(parsed.result || "").trim() || parsed.subtype || "claude session error") : null,
-  };
-}
-
-/** Claude Code CLI RunnerAdapter (v0.5 primary runtime; interface ready for v0.6 adapters). */
-export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
-  const invoke = (cwd, prompt, targetModel, maxUsd, modeFlag) => {
-    const started = Date.now();
-    const { bin, useShell } = resolveClaudeBin();
-    const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
-    delete env.CLAUDECODE;
-    const args = [
-      "-p",
-      "--output-format", "json",
-      "--model", targetModel,
-      "--max-budget-usd", String(maxUsd),
-      "--permission-mode", modeFlag,
-      "--plugin-dir", pluginDir,
-    ];
-    // Prompt is piped over stdin so quotes/newlines/long failure tails never hit cmd.exe argv limits.
-    const r = useShell
-      ? spawnSync([bin, ...args].map((a) => (/[\s"&|<>^,;=()%]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" "), {
-        cwd, input: prompt, encoding: "utf8", shell: true, windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs, env,
-      })
-      : spawnSync(bin, args, {
-        cwd, input: prompt, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs, env,
-      });
-    return parseClaudeResult(r, (Date.now() - started) / 1000);
-  };
-
-  return {
-    runSlice: ({ dir, prompt, maxUsd }) => invoke(dir, prompt, model, maxUsd, permissionMode),
-    runReviewer: ({ dir, slice, baseCommit, maxUsd }) => {
-      const prompt = `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer criteria. Do not modify files. End with one line: "ready" or "not ready: <findings>".`;
-      const res = invoke(dir, prompt, reviewerModel, maxUsd, "plan");
-      if (res.error) return { ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
-      const lastLine = (res.text.trim().split(/\r?\n/).at(-1) ?? "").replace(/[`*]/g, "").trim();
-      const ready = /^ready[.!]?$/i.test(lastLine);
-      return { ready, findings: ready ? "" : res.text.slice(-2000), usd: res.usd, seconds: res.seconds, error: null };
-    },
-  };
 }
 
 function validateNumber(name, value, min) {
@@ -390,7 +349,16 @@ export async function runFactoryLoop({
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
       const res = await adapter.runSlice({ dir: root, milestone: pick.milestone, slice, prompt, maxUsd: attemptBudget, attempt });
       spent += res?.usd ?? 0;
-      const record = { milestone: activeMilestoneId, slice: slice.id, attempt, usd: res?.usd ?? 0, seconds: res?.seconds ?? 0, error: res?.error ?? null };
+      const record = {
+        milestone: activeMilestoneId,
+        slice: slice.id,
+        attempt,
+        usd: res?.usd ?? 0,
+        seconds: res?.seconds ?? 0,
+        runtime: res?.runtime ?? adapter.name ?? "claude",
+        ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
+        error: res?.error ?? null,
+      };
       runs.push(record);
 
       if (res?.error) {
@@ -416,6 +384,18 @@ export async function runFactoryLoop({
         continue;
       }
       record.checkPassed = true;
+
+      if (config.arch && config.arch !== false) {
+        const arch = runArchCheck(root, config.arch, env);
+        if (!arch.ok) {
+          revertSliceToInProgress(roadmapPath, slice.id);
+          record.archPassed = false;
+          record.archViolations = arch.violations.slice(0, 15);
+          lastSymptom = `Architecture fitness check failed:\n- ${arch.violations.slice(0, 15).join("\n- ")}`;
+          continue;
+        }
+        record.archPassed = true;
+      }
 
       if (config.holdout !== false) {
         const hold = runBlindHoldout(root, "--slice", slice.id, env);
@@ -482,12 +462,28 @@ async function runCli() {
     dir: { ...text, default: "." }, milestone: text,
     "max-slices": { ...text, default: "5" }, "max-retries": { ...text, default: "2" },
     "max-usd": { ...text, default: "10" }, "slice-max-usd": { ...text, default: "3" },
+    runner: { ...text, default: "claude" }, fallback: { ...text, default: "none" },
+    "reviewer-runner": { ...text, default: "same" },
     model: { ...text, default: "sonnet" }, "reviewer-model": { ...text, default: "opus" },
+    "codex-model": text,
     "permission-mode": { ...text, default: "acceptEdits" },
     "allow-dirty": flag, "dry-run": flag, json: flag,
   } });
 
-  const runner = createClaudeAdapter({ model: v.model, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
+  const makeAdapter = (name) => name === "codex"
+    ? createCodexAdapter({ model: v["codex-model"] ?? null, reviewerModel: v["codex-model"] ?? null })
+    : createClaudeAdapter({ model: v.model, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
+  if (!["claude", "codex"].includes(v.runner)) throw new Error(`--runner must be claude or codex, got "${v.runner}"`);
+  if (!["none", "claude", "codex"].includes(v.fallback)) throw new Error(`--fallback must be none, claude, or codex, got "${v.fallback}"`);
+  if (!["same", "claude", "codex"].includes(v["reviewer-runner"])) throw new Error(`--reviewer-runner must be same, claude, or codex, got "${v["reviewer-runner"]}"`);
+
+  const primary = makeAdapter(v.runner);
+  const fallback = v.fallback === "none" || v.fallback === v.runner ? null : makeAdapter(v.fallback);
+  const reviewerPrimary = v["reviewer-runner"] === "same" ? primary : makeAdapter(v["reviewer-runner"]);
+  const runner = (fallback || reviewerPrimary !== primary)
+    ? createFailoverAdapter({ primary, fallback, reviewerPrimary })
+    : primary;
+
   const result = await runFactoryLoop({
     dir: v.dir,
     milestone: v.milestone ?? null,

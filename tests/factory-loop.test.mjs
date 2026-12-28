@@ -349,3 +349,49 @@ test("factory-loop double-check regressions: blocker extraction, Windows shim se
   assert.ok(parsedErr.error, "is_error with empty result must be treated as an error");
   assert.equal(parsedErr.usd, 1.23);
 });
+
+test("factory-loop enforces forge-arch backpressure on retry and records failover runtime telemetry (Task 3)", async () => {
+  const dir = project({
+    "src/domain/cart.js": 'import { db } from "../infra/db.js";\nexport const x = () => db();\n',
+    "src/infra/db.js": "export const db = () => 1;\n",
+    "docs/roadmap.md": APPROVED_ROADMAP,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "node -e 0" },
+      holdout: false,
+      arch: { layers: [{ from: "src/domain/**", forbid: ["src/infra/**"] }] },
+    }),
+  });
+  commit(dir);
+
+  const prompts = [];
+  let attempt = 0;
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxSlices: 1,
+    maxRetries: 2,
+    runner: {
+      runSlice: ({ slice, prompt }) => {
+        prompts.push(prompt);
+        attempt++;
+        if (attempt === 2) put(dir, { "src/domain/cart.js": "export const x = () => 1;\n" });
+        markDone(dir, slice.id);
+        return { usd: 0.25, seconds: 3, runtime: attempt === 1 ? "codex" : "claude", failoverFrom: attempt === 1 ? "claude" : undefined, failoverTo: attempt === 1 ? "codex" : undefined, error: null };
+      },
+      runReviewer: () => ({ ready: true, findings: "", usd: 0.1, seconds: 1, error: null }),
+    },
+  });
+
+  assert.equal(attempt, 2, "arch violation on attempt 1 must trigger retry");
+  assert.match(prompts[1], /layer-violation|src\/domain\/cart\.js/);
+  assert.equal(res.outcome, "max_slices_reached");
+  assert.equal(res.runs[0].archPassed, false);
+  assert.equal(res.runs[0].failoverFrom, "claude");
+  assert.equal(res.runs[0].failoverTo, "codex");
+  assert.equal(res.runs[1].archPassed, true);
+});
