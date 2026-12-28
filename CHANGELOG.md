@@ -11,7 +11,7 @@ Version 0.4.0: Veteran Software Factory — full lifecycle from zero or brownfie
 - `/bieber-forge:design` skill with on-demand references for SOLID/DRY/Design Pattern architecture (`docs/architecture.md`), anti-AI-slop UI design systems with a standalone HTML/CSS PO prototype gate (`docs/design-system.md`), and Milestone/Slice roadmapping traced to `REQ-xx` IDs (`docs/roadmap.md`).
 - `/bieber-forge:handoff` skill, local git-excluded `.claude/HANDOFF.md` baton (in both shared and personal modes), universal cross-tool Session Boot Protocol in `AGENTS.md` (and excluded `AGENTS.override.md` in personal mode for Codex), non-blocking `PreCompact` mechanical snapshot + `--status` CLI (`templates/hooks/forge-handoff.mjs`), and automatic `SessionStart` handoff digest injection (`<= 1,000` bytes) in `hooks/start.mjs`.
 - `skills/work/references/craft.md` (SOLID, pragmatic DRY, Design Patterns), rebuilt `skills/work/references/interface.md` (anti-AI-slop execution checklist, 7 states, visual proof), autonomous Milestone slice loop + PO Milestone Demo Gate in `skills/work/references/contract.md`.
-- 5 deterministic factory hygiene checks in `scripts/audit.mjs`: `handoff-stale`, `handoff-too-long`, `roadmap-req-orphan`, `factory-doc-unlinked`, `work-file-stale`.
+- 6 deterministic factory hygiene checks in `scripts/audit.mjs`: `handoff-tracked`, `handoff-stale`, `handoff-too-long`, `roadmap-req-orphan`, `factory-doc-unlinked`, `work-file-stale`.
 - Two-layer `evals-factory/` suite (5 multi-pillar factory cases via `evals/compare.mjs --set factory` + live two-session continuity runner `evals/session-chain.mjs`).
 
 ### Changed

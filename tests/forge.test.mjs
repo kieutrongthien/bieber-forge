@@ -150,6 +150,15 @@ test("apply handles CRLF .git/info/exclude idempotently, warns when shared .giti
   commit(dir);
   apply(dir, "--mode", "personal", "--handoff", "on");
   assert.equal(json(dir, ".claude/forge.local.json").handoff, true);
+
+  // Negated !.claude/HANDOFF.md in .gitignore must STILL warn; non-ASCII subfolder .gitignore must NOT false-warn.
+  const neg = project({ "a.js": "", ".gitignore": ".claude/*\n!.claude/HANDOFF.md\n" });
+  const rNeg = apply(neg, "--mode", "shared", "--check", "true");
+  assert.ok(rNeg.warnings.some((w) => /\.claude\/HANDOFF\.md/.test(w)), "negated !.claude/HANDOFF.md must warn");
+
+  const uni = project({ "thử app/a.js": "", "thử app/.gitignore": ".claude/HANDOFF.md\n" });
+  const rUni = apply(path.join(uni, "thử app"), "--mode", "shared", "--check", "true");
+  assert.ok(!rUni.warnings.some((w) => /\.claude\/HANDOFF\.md/.test(w)), "non-ASCII subfolder .gitignore must not false-warn");
 });
 
 /* ---- scan ---- */
@@ -346,6 +355,16 @@ test("audit: hardened factory checks (exact 100 lines, backticked/prefix Slice I
   assert.equal(byCode("work-file-stale").length, 1, "# Slice S1.1: Core must match done S1.1");
   assert.ok(byCode("factory-doc-unlinked").some((f) => f.file === "docs/roadmap.md"), "HTML comment mention must NOT satisfy factory-doc-unlinked");
   assert.ok(byCode("placeholder").some((f) => f.file === "docs/architecture.md"), "[FILL:] in architecture.md must be caught");
+
+  // Prefix-collision check: S1.1 (todo) must NOT match S1.1-hotfix (done).
+  const prefixDir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "[roadmap](docs/roadmap.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/roadmap.md": "| S1.1 | Core | REQ-01 | large | todo | demo |\n| S1.1-hotfix | Fix | REQ-01 | small | done | demo |\n",
+    "docs/work/s1-1.md": "# Slice S1.1: Core\nStatus: approved 2026-12-28\n",
+  });
+  assert.equal(audit(prefixDir).findings.filter((f) => f.code === "work-file-stale").length, 0, "S1.1-hotfix done must not mark S1.1 stale");
 });
 
 test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {

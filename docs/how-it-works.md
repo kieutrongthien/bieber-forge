@@ -89,7 +89,7 @@ An **existing** project is read before the first question. The interview then co
 | Settings | `.claude/settings.json`, `.claude/forge.json` | `.claude/settings.local.json`, `.claude/forge.local.json` |
 | Living factory docs | `docs/project-brief.md`, `docs/architecture.md`, `docs/design-system.md`, `docs/roadmap.md` | `.claude/project-brief.md`, `.claude/architecture.md`, `.claude/design-system.md`, `.claude/roadmap.md` |
 | Work files | `docs/work/` | `.claude/work/` |
-| Handoff baton | `.claude/HANDOFF.md` (local & git-excluded via `.git/info/exclude`) | `.claude/HANDOFF.md` (local & git-excluded) |
+| Handoff baton | `.claude/HANDOFF.md` (local; excluded via `.git/info/exclude` and recommended in `.gitignore` for clones) | `.claude/HANDOFF.md` (local & git-excluded) |
 | In git | Yes (except `.claude/HANDOFF.md`) | No. `.claude/`, `CLAUDE.local.md`, and untracked `AGENTS.override.md` are listed in `.git/info/exclude` |
 
 Files that the team already tracks stay tracked. In personal mode a new file under `.claude/` that you do want to commit needs `git add -f`. Running `apply.mjs --mode shared` later moves the setup to the shared files and ends the hiding.

@@ -178,8 +178,8 @@ main(() => {
     const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && ignored(dir, r.file)).map((r) => r.file);
     if (lost.length) warnings.push(`git ignores ${lost.join(", ")}, so teammates do not get them. Allow them in .gitignore, for example with "!.claude/hooks/".`);
     if (exists(dir, LOCAL) && !ignored(dir, LOCAL)) warnings.push(`${LOCAL} is personal. Add it to .gitignore.`);
-    const handoffIgnore = git(dir, "check-ignore", "-v", "--", ".claude/HANDOFF.md") ?? "";
-    if (!/\.gitignore:\d+:/.test(handoffIgnore)) warnings.push(".claude/HANDOFF.md is local. Add it to .gitignore so fresh clones and teammates keep it untracked.");
+    const handoffIgnore = git(dir, "-c", "core.quotePath=false", "check-ignore", "-v", "--", ".claude/HANDOFF.md") ?? "";
+    if (!/^(?:.*\/)?\.gitignore:\d+:(?!!)/.test(handoffIgnore)) warnings.push(".claude/HANDOFF.md is local. Add it to .gitignore so fresh clones and teammates keep it untracked.");
   }
   print({ dryRun: dry, mode, files: report, hiddenFromGit: hidden ?? [], warnings, forge, settings });
 });

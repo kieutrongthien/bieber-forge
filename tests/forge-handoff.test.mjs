@@ -145,9 +145,23 @@ test("forge-handoff handles detached HEAD, subdirectory --status, monorepo sibli
   assert.match(detMd.out, /Git: detached/);
   assert.doesNotMatch(detMd.out, /no-git/);
 
-  // Simulated v0.3 forge-common.mjs without snapshotStore export must NOT crash ESM linking!
+  // Simulated v0.3 forge-common.mjs without snapshotStore export must NOT crash ESM linking AND must write snapshot!
   const v03 = fs.readFileSync(path.join(appA, ".claude/hooks/forge-common.mjs"), "utf8").replace(/export const snapshotStore[\s\S]*$/, "");
   fs.writeFileSync(path.join(appA, ".claude/hooks/forge-common.mjs"), v03);
+  fs.rmSync(path.join(repo, ".git", "forge"), { recursive: true, force: true });
   const compat = hook(appA, ["--precompact"], { input: JSON.stringify({ cwd: appA }) });
   assert.equal(compat.code, 0, compat.err);
+  assert.ok(snapshotFile(repo), "v0.3 fallback must still write .handoff.json");
+
+  // Secondary git worktree with CLAUDE_PROJECT_DIR pinned to main worktree must report feature worktree's branch & handoff!
+  const wt = path.join(path.dirname(repo), "wt-feat");
+  git(repo, "checkout", "-q", "main");
+  git(repo, "worktree", "add", "-q", "-b", "feat/x", wt);
+  put(path.join(wt, "app-a"), { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: FEAT-SLICE\n" });
+  const wtRun = run(path.join(wt, "app-a"), path.join(wt, "app-a/.claude/hooks/forge-handoff.mjs"), ["--status", "--json"], {
+    env: { CLAUDE_PROJECT_DIR: appA },
+  });
+  assert.equal(wtRun.code, 0, wtRun.err);
+  assert.equal(wtRun.json().branch, "feat/x");
+  assert.equal(wtRun.json().slice, "FEAT-SLICE");
 });

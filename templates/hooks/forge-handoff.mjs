@@ -56,12 +56,12 @@ function porcelainEntries(root) {
 }
 
 function inferStatusRoot() {
-  if (process.env.CLAUDE_PROJECT_DIR) return projectRoot(undefined);
+  if (process.env.CLAUDE_PROJECT_DIR) return projectRoot(process.cwd());
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   if (path.basename(scriptDir) === "hooks" && path.basename(path.dirname(scriptDir)) === ".claude") {
     return path.resolve(scriptDir, "../..");
   }
-  return projectRoot(undefined);
+  return projectRoot(process.cwd());
 }
 
 function collect(root, place) {
@@ -73,7 +73,7 @@ function collect(root, place) {
     handoffMtime = fs.statSync(handoffPath).mtimeMs;
   } catch { /* no handoff file yet */ }
 
-  const head = place ? (git(root, ["log", "-1", "--oneline", "--", "."]) ?? git(root, ["log", "-1", "--oneline"]) ?? "").trim() || null : null;
+  const head = place ? (git(root, ["log", "-1", "--oneline", "--", "."])?.trim() || git(root, ["log", "-1", "--oneline"])?.trim() || null) : null;
   const rawBranch = place ? (git(root, ["branch", "--show-current"]) ?? "").trim() : "";
   const branch = place ? (rawBranch || (head ? "detached" : "unborn")) : null;
   const headTimeSec = place ? Number((git(root, ["log", "-1", "--format=%ct", "--", "."]) ?? "").trim() || 0) : 0;

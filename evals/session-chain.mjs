@@ -17,14 +17,17 @@ import { casesOf, discard, overlayPlugin } from "./compare.mjs";
 const readIf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : null);
 
 /** Resolves a POSIX shell executable, falling back to Git's bundled sh.exe on Windows. */
-function findShell() {
+export function findShell() {
   if (process.platform !== "win32") return "sh";
   const direct = spawnSync("sh", ["--version"], { encoding: "utf8" });
   if (!direct.error && direct.status === 0) return "sh";
   const gitExec = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
   if (gitExec.status === 0) {
-    const candidate = path.resolve(gitExec.stdout.trim(), "..", "..", "bin", "sh.exe");
-    if (fs.existsSync(candidate)) return candidate;
+    const execPath = gitExec.stdout.trim();
+    for (const rel of [["..", "..", "..", "bin", "sh.exe"], ["..", "..", "..", "usr", "bin", "sh.exe"], ["..", "..", "bin", "sh.exe"]]) {
+      const candidate = path.resolve(execPath, ...rel);
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return "sh";
 }

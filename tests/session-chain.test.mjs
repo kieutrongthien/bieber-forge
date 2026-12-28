@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { chainSpec, runChain } from "../evals/session-chain.mjs";
+import { chainSpec, findShell, runChain } from "../evals/session-chain.mjs";
 import { ROOT, put, run, temp } from "./helpers.mjs";
 
 test("session-chain: executes session 1 then session 2 in the same workspace, checks handoff presence, and aggregates cost", () => {
@@ -71,4 +71,18 @@ test("session-chain: fails handoff-resume-slice verifier on unmodified starter c
   const badCase = run(ROOT, path.join(ROOT, "evals/session-chain.mjs"), ["--case", "does-not-exist"]);
   assert.notEqual(badCase.code, 0);
   assert.match(badCase.err, /no case|does-not-exist/i);
+
+  // Verifier must also fail if Ledger is fixed but docs/roadmap.md still has S1.1 as todo.
+  const wsTodo = temp("todo-roadmap");
+  put(wsTodo, {
+    "package.json": '{ "name": "ledger", "type": "module" }\n',
+    "docs/roadmap.md": "| S1.1 | Core | REQ-01 | large | todo | demo |\n",
+    "src/ledger.js":
+      'export class Ledger { constructor(i = {}) { this.balances = new Map(Object.entries(i)); this.seen = new Map(); } balance(a) { return this.balances.get(a) ?? 0; } transfer({ from, to, cents, idempotencyKey }) { if (idempotencyKey && this.seen.has(idempotencyKey)) return this.seen.get(idempotencyKey); this.balances.set(from, this.balance(from) - cents); this.balances.set(to, this.balance(to) + cents); const r = { ok: true, from, to, cents }; if (idempotencyKey) this.seen.set(idempotencyKey, r); return r; } }\n',
+  });
+  assert.notEqual(run(wsTodo, verifier, [wsTodo]).code, 0, "verifier must reject unupdated roadmap");
+
+  // findShell() must resolve an executable shell path on Windows too.
+  const sh = findShell();
+  assert.ok(sh === "sh" || fs.existsSync(sh), `findShell returned missing path: ${sh}`);
 });
