@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: player-gifts
+tags: [feature, games]
+context:
+  scaffold_script: fixture.sh

@@ -11,7 +11,8 @@ Fork or clone the repository, change these files, and install from your copy.
 | How a release or a rollback goes | [skills/release/SKILL.md](../skills/release/SKILL.md). For one project, a release skill in its `.claude/skills/` wins |
 | Which plugins are reported as competing | `PROCESS_PLUGINS` in [scripts/audit.mjs](../scripts/audit.mjs) |
 | The generated files | [templates/files/](../templates/files/) |
-| The hooks | [templates/hooks/](../templates/hooks/) |
+| The rules that every session gets | [hooks/rules.md](../hooks/rules.md) |
+| The hooks that `init` puts into a project | [templates/hooks/](../templates/hooks/) |
 | What the reviewer looks for | [agents/reviewer.md](../agents/reviewer.md) |
 
 ## Without a fork
@@ -20,6 +21,7 @@ Most changes belong in the project, not in the plugin. `AGENTS.md` and the proje
 
 - Other risk areas or sizes: the section "Process by task size" in `AGENTS.md`
 - Another home for work files: name the folder in `AGENTS.md`
+- No rules at the start of a session: `"rules": false` in `.claude/forge.json`, or in `.claude/forge.local.json` for you alone. On one machine: the environment variable `BIEBER_FORGE=off`
 - No automatic start of `work`: write "Use `bieber-forge:work` only when I ask for it" into `AGENTS.md`
 
 ## Token budget

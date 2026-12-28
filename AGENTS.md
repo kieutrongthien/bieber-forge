@@ -18,6 +18,7 @@ A Claude Code plugin for the whole life of a project: an interview until the goa
 - `templates/hooks/` is copied into other projects and runs there without this plugin. Nothing in it may import from `scripts/`. After a change, run `node scripts/apply.mjs` to update the copy in `.claude/hooks/`.
 - The check hook never skips in silence. Every path that does not run the check either had nothing to check or tells the user.
 - `${CLAUDE_PLUGIN_ROOT}` is replaced only inside a `SKILL.md`. Reference files write `<plugin>` instead.
+- `hooks/` runs in every session of every project: no output beyond the rules, exit code 0 whatever happens, and nothing written into the project. The benchmark measured the wording of `hooks/rules.md`. Do not reword it without measuring again.
 - Only `work` may start by itself. Every other skill keeps `disable-model-invocation: true`. `tests/budget.test.mjs` holds the token limits: shorten the text, do not raise the limit.
 - No dependency on another plugin, and no skill that tells the user to install one.
 - `scripts/apply.mjs` merges and never removes what a project already has. `scripts/scan.mjs` and `scripts/audit.mjs` only read, and print names of keys but never values from env or config files.

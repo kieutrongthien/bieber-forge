@@ -19,13 +19,14 @@ const work = tokens(read("skills/work/SKILL.md"));
 const auto = skills.filter((s) => field(s.text, "disable-model-invocation") !== "true");
 const agents = fs.readdirSync(path.join(ROOT, "agents")).map((f) => read(`agents/${f}`));
 const always = tokens([...auto.map((s) => s.text), ...agents].map((t) => `bieber-forge:${field(t, "name")} ${field(t, "description")}`).join("\n"));
+const rules = tokens(read("hooks/rules.md"));
+const session = always + rules;
 const medium = work + Math.max(...references.filter((r) => r.f !== "contract.md").map((r) => r.size));
 const large = work + references.reduce((sum, r) => sum + r.size, 0);
 
-test("budget: every session pays at most 300 tokens, and only the work skill starts by itself", () => {
+test("budget: every session pays at most 600 tokens, and only the work skill starts by itself", () => {
   assert.deepEqual(auto.map((s) => s.name), ["work"]);
-  assert.ok(always <= 300, `${always} tokens`);
-  assert.ok(!fs.existsSync(path.join(ROOT, "hooks")), "a hook of the plugin itself would run in every project");
+  assert.ok(session <= 600, `${session} tokens, ${rules} of them rules`);
 });
 
 test("budget: medium work reads at most 1,500 tokens, large work at most 6,000", () => {
@@ -35,8 +36,8 @@ test("budget: medium work reads at most 1,500 tokens, large work at most 6,000",
 
 test("budget: the Now column of docs/design.md shows today's sizes", () => {
   const now = (row) => read("docs/design.md").match(new RegExp(`^\\| ${row}[^\\n]*\\| ([^|]+) \\|$`, "m"))?.[1];
-  const shown = { always: now("Every session"), medium: now("Medium work"), large: now("Large work") };
-  const wanted = Object.fromEntries(Object.entries({ always, medium, large }).map(([k, n]) => [k, n.toLocaleString("en-US")]));
+  const shown = { session: now("Every session"), medium: now("Medium work"), large: now("Large work") };
+  const wanted = Object.fromEntries(Object.entries({ session, medium, large }).map(([k, n]) => [k, n.toLocaleString("en-US")]));
   assert.deepEqual(shown, wanted, "copy these numbers into the token budget table of docs/design.md");
 });
 

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: meter-night-job
+tags: [performance, energy]
+context:
+  scaffold_script: fixture.sh

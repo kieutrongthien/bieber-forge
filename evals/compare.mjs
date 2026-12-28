@@ -97,9 +97,20 @@ export function casesOf(set) {
   return { dir, cases: fs.readdirSync(dir).filter((d) => fs.existsSync(path.join(dir, d, "case.yaml"))) };
 }
 
-/** Copies a plugin to `target`. "folder+overlay" copies the folder and then the overlay, whose files win. */
+/**
+ * Copies a plugin to `target`. "folder+overlay" copies the folder and then the overlay, whose files win.
+ * File by file, because fs.cpSync of Node.js 22 on Windows fails to overwrite a file in a path with letters such as "ử".
+ */
 export function overlayPlugin(target, spec) {
-  for (const from of spec.split("+")) fs.cpSync(path.resolve(from), target, { recursive: true, filter: (f) => !/[\\/](\.git|node_modules|evals|evals-holdout)$/.test(f) });
+  const copy = (from, to) => {
+    fs.mkdirSync(to, { recursive: true });
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      if (/^(\.git|node_modules|evals|evals-holdout)$/.test(e.name)) continue;
+      const source = path.join(from, e.name), aim = path.join(to, e.name);
+      if (fs.statSync(source).isDirectory()) copy(source, aim); else fs.copyFileSync(source, aim);
+    }
+  };
+  for (const from of spec.split("+")) copy(path.resolve(from), target);
 }
 
 /** Names of the skills a plugin brings: its folders under skills/ or the paths its manifest lists. */
