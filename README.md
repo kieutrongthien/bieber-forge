@@ -123,7 +123,10 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.6 is early. The scripts, hooks, architecture fitness checker, blind holdout runner, Claude/Codex failover Ralph Loop with worktree isolation, loop telemetry reporter, and factory/cache/MCP hygiene checks have automated tests (`npm test`). The v0.3 single-task rules are measured on 34 unseen cases below; initial v0.4 `evals-factory/` runs on Haiku 5.5 (`--no-shell`, 5 known cases) scored **90%** (7/10 perfect) vs **80%** (4/10) for no plugin at the same mean cost (\$0.07), while unseen factory holdout cases, live multi-slice Ralph Loop trials, and Sonnet/Opus benchmarks remain to be run. Expect wording and generated files to change.
+Version 0.6 is early. The scripts, hooks, architecture fitness checker, blind holdout runner, Claude/Codex failover Ralph Loop with worktree isolation, loop telemetry reporter, and factory/cache/MCP hygiene checks have automated tests (`npm test`).
+
+- **34 unseen small tasks (Haiku 5.5):** Bieber Forge **91.2%** (45/68 perfect) vs No plugin **89.2%** (31/52) vs Superpowers 7.1.0 **86.2%** (29/60).
+- **3 unseen hard multi-constraint factory cases (`evals-factory-hard/`, Sonnet, `--no-shell`, 18 runs):** Bieber Forge 0.6.0 **96%** (5/6 perfect, **0/20 code-bug misses**, \$0.28) vs No plugin **96%** (5/6, 1/20 code-bug miss, \$0.23) vs Superpowers 7.1.0 **42%** (2/6, \$0.17 — stalled in `brainstorming` on approved specs). Full tables and Layer 2 full-Bash 2-session continuity numbers are in [docs/design.md](docs/design.md#hard-multi-constraint-factory-benchmark-on-sonnet-v060).
 
 On 34 small tasks that it was not designed on, all with Haiku 5.5:
 

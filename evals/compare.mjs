@@ -28,7 +28,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SUITE = "forge-benchmark";
 const text = { type: "string" };
 const many = { type: "string", multiple: true, default: [] };
-const SETS = { dev: HERE, holdout: path.join(HERE, "..", "evals-holdout"), factory: path.join(HERE, "..", "evals-factory") };
+const SETS = { dev: HERE, holdout: path.join(HERE, "..", "evals-holdout"), factory: path.join(HERE, "..", "evals-factory"), "factory-hard": path.join(HERE, "..", "evals-factory-hard") };
 const { values: v } = parseArgs({ options: { plugin: many, case: many, set: { ...text, default: "dev" }, runs: { ...text, default: "3" }, jobs: { ...text, default: "4" }, model: { ...text, default: "opus" },
   judge: { ...text, default: "sonnet" }, "max-usd": { ...text, default: "10" }, out: text, show: many, fill: { type: "boolean" }, "no-shell": { type: "boolean" } } });
 
@@ -105,7 +105,7 @@ export function overlayPlugin(target, spec) {
   const copy = (from, to) => {
     fs.mkdirSync(to, { recursive: true });
     for (const e of fs.readdirSync(from, { withFileTypes: true })) {
-      if (/^(\.git|node_modules|evals|evals-holdout|evals-factory)$/.test(e.name)) continue;
+      if (/^(\.git|node_modules|evals|evals-holdout|evals-factory|evals-factory-hard)$/.test(e.name)) continue;
       const source = path.join(from, e.name), aim = path.join(to, e.name);
       if (fs.statSync(source).isDirectory()) copy(source, aim); else fs.copyFileSync(source, aim);
     }
@@ -146,7 +146,8 @@ function run() {
         for (const g of fs.readdirSync(graders)) if (/^arm: with-only$/m.test(fs.readFileSync(path.join(graders, g), "utf8"))) fs.rmSync(path.join(graders, g));
       }
       const json = path.join(base, `${name}-${n}.json`);
-      const done = spawnSync(process.env.CLAUDE_BIN || "claude", ["plugin", "eval", dir, "--eval-dir", SUITE, "--ablation", "none", "--runs", String(n), "-j", v.jobs, "--scaffold", "--trust-plugin", "--no-publish",
+      const evalDir = process.platform === "win32" ? dir.replace(/\\/g, "/") : dir;
+      const done = spawnSync(process.env.CLAUDE_BIN || "claude", ["plugin", "eval", evalDir, "--eval-dir", SUITE, "--ablation", "none", "--runs", String(n), "-j", v.jobs, "--scaffold", "--trust-plugin", "--no-publish",
         "--keep-temp", "--allow-tools", "Write", "Edit", ...(v["no-shell"] ? [] : ["Bash"]), "--model", v.model, "--judge-model", v.judge, "--max-cost-usd", v["max-usd"], "--json", json], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 });
       if (!fs.existsSync(json)) throw new Error(`${name}: ${done.stderr || done.stdout}`);
       const report = JSON.parse(fs.readFileSync(json, "utf8"));

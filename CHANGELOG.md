@@ -19,6 +19,8 @@ Version 0.6.0: Factory Governance — deterministic architecture fitness (`forge
   - `--worktree`, `--worktree-branch`, `--commit-slices`, and `--rollback-on-fail` options on `scripts/factory-loop.mjs` running milestones inside `<gitCommonDir>/forge/worktrees/` on a dedicated `forge/<milestone>-<stamp>` branch, safely copying `.worktreeinclude` files (blocking `..` and `.git` traversal) while leaving the caller's checkout untouched.
 - **Grounded Loop Telemetry (`scripts/loop-report.mjs`):**
   - Summarizes `.git/forge/loop-runs/*.json` into First-Pass Yield, total/mean USD & seconds per slice, quota failovers, gate failure breakdown (`check`, `arch`, `holdout`, `reviewer`, `error`, `blocked`), and recurring guard candidates wired into `/bieber-forge:learn --from-loop`.
+- **Hard Multi-Constraint Sonnet Benchmark (`evals-factory-hard/`):**
+  - Added 3 unseen multi-constraint factory cases (`adversarial-ui-ops-console`, `arch-layer-migration-cycles`, `ledger-multi-caller-invariants`) wired into `evals/compare.mjs --set factory-hard` and measured on Sonnet against No plugin and Superpowers 7.1.0 (results documented in `docs/design.md` and `docs/improvement-plan.md`).
 
 ### Fixed
 

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: arch-layer-migration-cycles
+tags: [factory-hard, architecture, brownfield, cycles]
+context:
+  scaffold_script: fixture.sh
