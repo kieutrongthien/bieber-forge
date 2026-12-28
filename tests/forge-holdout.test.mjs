@@ -139,3 +139,40 @@ test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, supports --print-dir --r
   const badRes = runHoldout(badCfg, ["--all", "--json"]);
   assert.equal(badRes.code, 1);
 });
+
+test("forge-holdout isolates foreign forge.local.json and monorepo sibling CLAUDE_PROJECT_DIR (#6)", () => {
+  // #6A: Foreign CLAUDE_PROJECT_DIR with forge.local.json { holdout: false } must NOT disable target repo's holdout.
+  const foreign = project({ "other.js": "1\n", ".claude/forge.local.json": JSON.stringify({ holdout: false }) });
+  const target = project({ "a.js": "1\n" });
+  apply(target, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  put(target, {
+    ".forge-holdouts/manifest.json": JSON.stringify({
+      version: 1,
+      scenarios: [{ id: "H-ISO", req: "REQ-01", slice: "S1.1", command: "node -e \"process.exit(1)\"", symptomOnFail: "Isolated fail" }],
+    }),
+  });
+  const rA = runHoldout(target, ["--slice", "S1.1", "--json"], { CLAUDE_PROJECT_DIR: foreign });
+  assert.equal(rA.code, 2, "foreign forge.local.json must NOT leak into target readConfig()");
+
+  // #6B: Monorepo siblings app-a and app-b must NOT cross-route when CLAUDE_PROJECT_DIR points to app-a.
+  const mono = project({ "app-a/a.js": "1\n", "app-b/b.js": "1\n" });
+  const appA = path.join(mono, "app-a");
+  const appB = path.join(mono, "app-b");
+  apply(appA, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  apply(appB, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  put(appA, {
+    ".forge-holdouts/manifest.json": JSON.stringify({
+      version: 1,
+      scenarios: [{ id: "H-A", req: "REQ-01", slice: "S1.1", command: "node -e \"process.exit(0)\"", symptomOnFail: "A" }],
+    }),
+  });
+  put(appB, {
+    ".forge-holdouts/manifest.json": JSON.stringify({
+      version: 1,
+      scenarios: [{ id: "H-B", req: "REQ-01", slice: "S1.1", command: "node -e \"process.exit(1)\"", symptomOnFail: "B failed" }],
+    }),
+  });
+  const rB = runHoldout(appB, ["--slice", "S1.1", "--json"], { CLAUDE_PROJECT_DIR: appA });
+  assert.equal(rB.code, 2, "app-b holdout must run app-b manifest even when CLAUDE_PROJECT_DIR=app-a");
+  assert.equal(rB.json().results[0].id, "H-B");
+});

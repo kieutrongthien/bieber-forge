@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { covered, envFiles, springSecrets } from "./env-files.mjs";
-import { exists, forgeConfig, git, listFiles, main, print, readJson, readText } from "./lib.mjs";
+import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 
 const CODEX_LIMIT = 32 * 1024;
 const LINE_LIMIT = 200;
