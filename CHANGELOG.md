@@ -16,6 +16,10 @@ Version 0.3.0: the rules are in every session.
 - Node.js has to be on the `PATH` in every session, not only in projects that `init` prepared.
 - The limit for what every session pays went from 300 to 600 estimated tokens.
 
+### Fixed
+
+- The benchmark copies a plugin over another on Windows with Node.js 22, also when the path has letters such as "ử".
+
 ### Removed
 
 - The benchmark variant `remind`. The rules replace it.
