@@ -61,6 +61,7 @@ test("start hook: appends compact handoff digest only when .claude/HANDOFF.md is
   assert.ok(Buffer.byteLength(extra, "utf8") <= 1000, `extra was ${Buffer.byteLength(extra, "utf8")} bytes`);
   assert.match(extra, /S1\.2/);
   assert.match(extra, /Implement payment adapter/);
+  assert.match(extra, /docs\/roadmap\.md/);
 });
 
 test("start hook: skips handoff injection when State is idle or handoff is disabled in forge.json", () => {

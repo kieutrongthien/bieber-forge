@@ -42,7 +42,7 @@ function handoffDigest(root, input) {
   const lines = [
     "",
     "---",
-    "Active Bieber Forge handoff found (.claude/HANDOFF.md). Resume from Exact Next Step after verifying git status.",
+    "Active Bieber Forge handoff found (.claude/HANDOFF.md). Resume from Exact Next Step after verifying git status. Before finishing, update docs/roadmap.md (mark completed Slice done) and .claude/HANDOFF.md.",
   ];
   for (const key of ["State", "Milestone", "Slice", "Requirements", "Check Status"]) {
     const val = parseField(text, key);

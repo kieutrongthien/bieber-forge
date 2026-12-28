@@ -71,7 +71,16 @@ function runCli() {
         },
         runner: ({ workspace, prompt }) => {
           const started = Date.now();
-          const args = ["-p", prompt, "--output-format", "json", "--model", v.model, "--max-budget-usd", v["max-usd"], "--allowedTools", "Write,Edit,Bash,Read,Grep,Glob"];
+          const args = [
+            "-p", prompt,
+            "--output-format", "json",
+            "--model", v.model,
+            "--max-budget-usd", v["max-usd"],
+            "--permission-mode", "bypassPermissions",
+            "--allow-dangerously-skip-permissions",
+            "--settings", '{"enabledPlugins":{}}',
+            "--allowedTools", "Write", "Edit", "Bash", "Read", "Grep", "Glob",
+          ];
           if (pluginDir) args.push("--plugin-dir", pluginDir);
           const done = spawnSync(process.env.CLAUDE_BIN || "claude", args, { cwd: workspace, encoding: "utf8", maxBuffer: 1 << 27 });
           const seconds = (Date.now() - started) / 1000;
