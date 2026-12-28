@@ -1,0 +1,67 @@
+---
+name: design
+description: Turn a confirmed project brief into a clean system architecture (SOLID, DRY, patterns), an anti-AI-slop UI design system with a PO-approved visual prototype, and a milestone/slice roadmap traced to REQ-xx IDs.
+disable-model-invocation: true
+argument-hint: "[optional focus, e.g. milestone or redesign area]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+---
+
+# Architect, design system, and roadmap
+
+Input: $ARGUMENTS
+
+Plugin folder, written `<plugin>` in the reference files: `${CLAUDE_PLUGIN_ROOT}`
+
+Talk to the user (the Product Owner) in the language they write in, using clear product language—explain engineering trade-offs by what they mean for accuracy, speed, cost, and future changes. Write repository files in English unless the project uses another language.
+
+## 1. Prerequisite gate
+
+1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` to determine `mode` (`shared` or `personal`) and locate the brief (`docs/project-brief.md` in shared mode, `.claude/project-brief.md` in personal mode).
+2. Read the brief completely. If no brief exists, stop and ask the PO to run `/bieber-forge:init`.
+3. If `briefConfirmed` is false or any `[OPEN]` remains, stop and resolve those open questions with the PO before designing. Never design over guessed business rules.
+4. Check that core requirements have stable IDs (`REQ-01`, `REQ-02`, ...). If an older brief lacks IDs, assign them cleanly and confirm with the PO.
+
+Destination paths:
+- Shared mode: `docs/architecture.md`, `docs/design-system.md` (UI only), `docs/roadmap.md`, `docs/prototypes/key-screen.html` (UI prototype), `AGENTS.md`.
+- Personal mode: `.claude/architecture.md`, `.claude/design-system.md`, `.claude/roadmap.md`, `.claude/prototypes/key-screen.html`, `CLAUDE.local.md` (and `AGENTS.override.md` if present).
+
+## 2. System architecture
+
+Read [references/architecture.md](references/architecture.md) and write `architecture.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/architecture.md`.
+
+- Search current official documentation before choosing frameworks or libraries; cite primary links in ADRs.
+- Define strict layer boundaries and dependency direction (SOLID), authoritative domain truth (pragmatic DRY), and only the Design Patterns justified by concrete `REQ-xx` items.
+- For existing (brownfield) projects, read the real codebase first and document current hotspots vs target incremental boundaries.
+
+## 3. UI design system & PO visual prototype (skip if headless/API/CLI)
+
+If the project has a user interface:
+
+1. Read [references/ui-craft.md](references/ui-craft.md) and write `design-system.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/design-system.md`.
+2. Build **one standalone interactive HTML/CSS visual prototype** (`docs/prototypes/key-screen.html`, or `.claude/prototypes/key-screen.html` in personal mode) of the most representative screen using real domain content (zero Lorem Ipsum, zero build-system lock-in).
+3. Open it in a browser or inspect a rendered screenshot at desktop and mobile widths if browser tools are available; fix visual flaws first.
+4. Present the aesthetic direction and prototype to the PO for visual approval. Iterate until the PO approves the look before proceeding to coding. (Mark `Status: approved <date>` in `design-system.md` once accepted.)
+
+## 4. Delivery roadmap
+
+Read [references/roadmap.md](references/roadmap.md) and write `roadmap.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/roadmap.md`.
+
+- Break work into Milestones (`M0` Stabilization for brownfield when tests/build are unhealthy; `M1` Core MVP where greenfield `S1.1` scaffolds the stack, CI, and proves `forge-check.mjs`; subsequent Milestones through Launch Hardening).
+- Verify 100% `REQ-xx` coverage: every requirement in `project-brief.md` must map to at least one Slice or be explicitly listed as deferred/out-of-scope.
+
+## 5. Wire links & initialize handoff
+
+1. Link the new living docs (`architecture.md`, `design-system.md` if created, `roadmap.md`) inside the `Read when needed` table of `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) so Claude Code, Codex, and Antigravity all discover them automatically.
+2. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` and fix any error or `factory-doc-unlinked` / `roadmap-req-orphan` warning.
+3. Initialize `.claude/HANDOFF.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`).
+
+## 6. PO approval gate
+
+Show the Product Owner a concise plain-language summary (at most 18 lines):
+- Key architectural choices and trade-offs in business terms
+- Visual direction & prototype status (if UI)
+- Milestone order, first Slice, and confirmation that all `REQ-xx` items are covered
+
+Ask one question: **Is this design and roadmap approved to begin autonomous slice execution?**
+
+Set `Status: approved <date>` on `architecture.md`, `design-system.md` (if present), and `roadmap.md` only after a clear yes. Do not start writing production application code before approval.

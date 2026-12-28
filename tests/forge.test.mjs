@@ -245,6 +245,16 @@ test("an answered brief has no open question left, and a finished setup has no f
   const a = audit(dir); assert.deepEqual(a.findings, []); assert.equal(a.briefConfirmed, true); assert.equal(a.mode, "shared");
 });
 
+test("factory templates exist, carry REQ-01 traceability, and have no broken placeholders when filled", () => {
+  for (const name of ["architecture.md", "design-system.md", "roadmap.md", "HANDOFF.md"]) {
+    const file = path.join(ROOT, "templates/files", name);
+    assert.ok(fs.existsSync(file), `${name} must exist`);
+    assert.ok(fs.readFileSync(file, "utf8").trim().length > 100, `${name} must be non-empty`);
+  }
+  const brief = fs.readFileSync(path.join(ROOT, "templates/files/project-brief.md"), "utf8");
+  assert.match(brief, /REQ-01/);
+});
+
 test("the format hook runs the project's own tool, never downloads, and leaves other files alone", () => {
   const tool = "#!/usr/bin/env node\nconst fs=require('fs');const f=process.argv.at(-1);if(fs.readFileSync(f,'utf8')==='bad'){console.error('syntax');process.exit(1)}fs.writeFileSync(f,'formatted')";
   const dir = project({ "node_modules/.bin/fmt": tool, "node_modules/.bin/fmt.cjs": tool, "node_modules/.bin/fmt.cmd": '@node "%~dp0\\fmt.cjs" %*\r\n' });

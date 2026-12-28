@@ -21,9 +21,13 @@ Kind: [FILL: new project | joined an existing project]
 
 [OPEN] A product that shows the level wanted, and what is not acceptable.
 
-## First version
+## Requirements (First version)
 
-[OPEN] What it does.
+<!-- Number every requirement (REQ-01, REQ-02, ...) so roadmap slices, tests, and PO demos trace back to it. -->
+
+| ID | Requirement | Priority | Acceptance signal |
+| --- | --- | --- | --- |
+| REQ-01 | [OPEN] Core capability of the first version | must | [OPEN] What the user does and sees |
 
 Left out on purpose: [OPEN]
 
@@ -43,11 +47,9 @@ Left out on purpose: [OPEN]
 
 [OPEN] What must never happen? What needs the owner's approval?
 
-## Technology
+## Technology constraints
 
-[OPEN] Fixed choices with the reason, proposals for the rest with a link to the source.
-
-One way to do each thing: [OPEN] layout, errors, validation, interface components, tests.
+[OPEN] PO-fixed platform, hosting, or stack choices with the reason. (Stack architecture and code patterns are settled in `docs/architecture.md` during `/bieber-forge:design`.)
 
 ## Running it
 
