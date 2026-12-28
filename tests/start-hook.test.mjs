@@ -170,3 +170,15 @@ test("start hook: caps verbose Exact Next Step so Dead Ends Tried survives 1,000
   assert.ok(Buffer.byteLength(extra, "utf8") <= 1000);
   assert.match(extra, /NEVER_USE_GLOBAL_SET/);
 });
+
+test("start hook: output is byte-identical across repeated calls for prompt-cache stability", () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, {
+    "docs/roadmap.md": "| S1.1 | Core | REQ-01 | medium | in_progress | demo |\n",
+    ".claude/HANDOFF.md": "# Handoff\n\nUpdated: 2026-12-28 15:00 UTC\nState: active\nMilestone: M1\nSlice: S1.1\n\n## Exact Next Step\n\n- Implement parser\n",
+  });
+  const r1 = start(dir).additionalContext;
+  const r2 = start(dir).additionalContext;
+  assert.equal(r1, r2);
+  assert.doesNotMatch(r1, /2026-12-28 15:00/, "volatile Updated timestamp must never be injected into prefix");
+});
