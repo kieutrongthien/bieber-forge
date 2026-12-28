@@ -4,7 +4,8 @@
 | --- | --- |
 | Discovery, PO requirements (`REQ-xx`), brownfield audit, setup | `init` |
 | System architecture (SOLID, DRY, patterns), anti-AI-slop UI design system & prototype, Milestone/Slice roadmap | `design` |
-| Slice execution, craft & UI checklists, debugging, refactoring, Milestone PO Demo, 5-dimension review | `work` and the agent `reviewer` |
+| PO hidden holdout scenarios (external or denied repo store) | `holdout` and `forge-holdout.mjs` |
+| Slice execution, craft & UI checklists, debugging, refactoring, Milestone PO Demo, 5-dimension review | `work`, `scripts/factory-loop.mjs`, and the agent `reviewer` |
 | Cross-session & cross-tool continuity (Claude Code, Codex, Antigravity) | `handoff`, `.claude/HANDOFF.md`, `hooks/start.mjs`, and `forge-handoff.mjs` |
 | Production readiness gate, release, rollback, incidents | `release` |
 | Upkeep of rules, setup, and factory hygiene | `learn` and `doctor` |
@@ -64,9 +65,25 @@ The skill opens a reference only when the task calls for it: `contract` for road
 
 `.claude/HANDOFF.md` is a compact (`<= 80` lines), **local and git-excluded** baton in both shared and personal modes. `/bieber-forge:handoff` saves current Milestone/Slice, check status, `Exact Next Step`, and `Dead Ends Tried` so a fresh Claude Code session, **Codex**, or **Antigravity** resumes immediately without re-auditing the repo. `forge-handoff.mjs --precompact` captures a non-blocking mechanical working-tree snapshot into `.git/forge/` before context compaction, and `node .claude/hooks/forge-handoff.mjs --status` prints combined status from any tool.
 
+## Hidden PO holdouts (`holdout` & `forge-holdout.mjs`)
+
+Visible unit tests live in the repository where the implementing agent can read or overfit to them. `/bieber-forge:holdout` helps the Product Owner author black-box holdout scenarios traced to `REQ-xx`, slices, and milestones.
+
+- **Default external mode:** Holdouts live outside the repository at `~/.bieber-forge/holdouts/<project-id>/` (overrideable via `BIEBER_FORGE_HOLDOUT_HOME`), where `<project-id>` is derived from the common git directory so multiple git worktrees share the same holdout suite while staying physically outside the agent's workspace.
+- **Opt-in repo mode (`apply.mjs --holdout-dir .forge-holdouts`):** Stores holdouts in a repo folder for team sharing while `apply.mjs` adds `permissions.deny` rules (`Read`, `Edit`, `Write`, `Bash`, `PowerShell`) in `.claude/settings.json` and `audit.mjs` raises `holdout-unprotected` if those deny rules are missing.
+- **Blind symptom-only runner (`templates/hooks/forge-holdout.mjs`):** Runs scenarios for `--slice <id>`, `--milestone <id>`, or `--all`. In default blind mode it outputs **only** each failing scenario's `symptomOnFail` (never raw stdout, stderr, or holdout file paths). Pass `--reveal` when debugging as the PO.
+
+## Autonomous fresh-context Ralph Loop (`scripts/factory-loop.mjs`)
+
+For multi-slice milestones where a single long session would accumulate context rot, `scripts/factory-loop.mjs` executes an approved `roadmap.md` **one Slice per fresh `claude -p` session** (Claude Code CLI in v0.5, with a pluggable `RunnerAdapter` ready for additional tools in v0.6):
+
+- **Hard preconditions:** Refuses `Status: draft` roadmaps and dirty git working trees (unless `--allow-dirty`).
+- **Deterministic backpressure:** After each slice session, runs the project check (`forge.json`), blind `forge-holdout.mjs --slice <id>`, verifies `roadmap.md` marks the slice `done`, and for `large` slices runs **1 independent `reviewer` pass**. Failures feed only the failure symptom into the next fresh retry prompt up to `--max-retries`.
+- **Safety rails:** Stops immediately (`exit 3`) on `State: blocked` in `.claude/HANDOFF.md` (Red Zones / open PO questions), stops before launching a slice when `--max-usd` is reached, writes JSON run logs to `.git/forge/loop-runs/`, and halts cleanly at `State: milestone_demo` after `--milestone` holdouts pass.
+
 ## `release`
 
-Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`audit.mjs`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
+Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`audit.mjs` + `forge-holdout.mjs --all`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
 
 ## New and existing projects
 
@@ -173,5 +190,9 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `roadmap-req-orphan` | warning | A `REQ-xx` in `project-brief.md` is not mapped in `roadmap.md` |
 | `factory-doc-unlinked` | warning | `architecture.md`, `design-system.md`, or `roadmap.md` exists on disk but is not linked in `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) |
 | `work-file-stale` | warning | A file in `docs/work/` (or `.claude/work/`) belongs to completed work |
+| `holdout-unprotected` | error | Repo-mode holdout directory (`holdout.mode === "repo"` or `.forge-holdouts/`) is missing `permissions.deny` rules in `.claude/settings.json` |
+| `mcp-bloat` | warning | Five or more active MCP servers are enabled, or an MCP server duplicates built-in local CLI tools (`git`, `github`, `filesystem`, `fs`, `shell`, `terminal`, `bash`, `command`). Reads server names only, never env values |
+| `cache-buster-in-instructions` | warning | Always-loaded instruction files (`AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`) contain volatile timestamps, current-commit headers, or `## Current Status` / `## Now` sections that bust prompt prefix caches |
+| `unscoped-rules-bloat` | warning | `.claude/rules/*.md` files without `paths:` frontmatter exceed 2,000 estimated tokens |
 
 It names keys, never values. Run it by hand with `node scripts/audit.mjs <project>`. The exit code is 2 when there is an error.

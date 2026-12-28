@@ -10,6 +10,8 @@ Fork or clone the repository, change these files, and install from your copy.
 | Architecture (SOLID/DRY/patterns), anti-AI-slop UI craft, and roadmapping | [skills/design/SKILL.md](../skills/design/SKILL.md) and its [references](../skills/design/references/) |
 | How work is sized, built, crafted, and proven | [skills/work/SKILL.md](../skills/work/SKILL.md) and its [references](../skills/work/references/) |
 | Cross-session and cross-tool handoff baton | [skills/handoff/SKILL.md](../skills/handoff/SKILL.md) and [templates/hooks/forge-handoff.mjs](../templates/hooks/forge-handoff.mjs) |
+| Hidden PO holdouts & blind verification runner | [skills/holdout/SKILL.md](../skills/holdout/SKILL.md) and [templates/hooks/forge-holdout.mjs](../templates/hooks/forge-holdout.mjs) |
+| Fresh-context Ralph Loop orchestrator | [scripts/factory-loop.mjs](../scripts/factory-loop.mjs) and [scripts/roadmap-lib.mjs](../scripts/roadmap-lib.mjs) |
 | How a release or a rollback goes | [skills/release/SKILL.md](../skills/release/SKILL.md). For one project, a release skill in its `.claude/skills/` wins |
 | Which plugins are reported as competing | `PROCESS_PLUGINS` in [scripts/audit.mjs](../scripts/audit.mjs) |
 | The generated files | [templates/files/](../templates/files/) |
@@ -25,6 +27,8 @@ Most changes belong in the project, not in the plugin. `AGENTS.md` and the proje
 - Another home for work files: name the folder in `AGENTS.md`
 - No rules at the start of a session: `"rules": false` in `.claude/forge.json`, or in `.claude/forge.local.json` for you alone. On one machine: the environment variable `BIEBER_FORGE=off`
 - No automatic handoff digest or `PreCompact` snapshot: `"handoff": false` in `.claude/forge.json` (or `apply.mjs --handoff off`)
+- Hidden holdout storage: external `~/.bieber-forge/holdouts/<project-id>/` by default (override root with `BIEBER_FORGE_HOLDOUT_HOME`), team-shared repo mode via `apply.mjs --holdout-dir .forge-holdouts`, or disable via `"holdout": false` (`apply.mjs --holdout off`)
+- Autonomous Ralph Loop: `node scripts/factory-loop.mjs --dir <project> --milestone M1 --max-slices 5 --max-retries 2 --max-usd 10 --slice-max-usd 3` (`--dry-run` previews planned slices without running Claude)
 - No automatic start of `work`: write "Use `bieber-forge:work` only when I ask for it" into `AGENTS.md`
 
 ## Token budget
