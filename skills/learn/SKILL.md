@@ -2,15 +2,15 @@
 name: learn
 description: Turn a mistake the agent made, or a correction the user keeps repeating, into a permanent guard for this project.
 disable-model-invocation: true
-argument-hint: "[what went wrong]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+argument-hint: "[what went wrong | --from-loop]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/loop-report.mjs" *)
 ---
 
 # Make sure it never happens again
 
 The user is unhappy with something the agent did: $ARGUMENTS
 
-If that is empty, look for it in this conversation: a correction by the user, a check that failed, work that was thrown away, an architecture/SOLID breach, goal drift from `REQ-xx`, or a UI design-system violation. Name it in one sentence and ask if that is the one.
+If that is empty, look for it in this conversation: a correction by the user, a check that failed, work that was thrown away, an architecture/SOLID breach, goal drift from `REQ-xx`, or a UI design-system violation. If input is `--from-loop`, run `node "${CLAUDE_PLUGIN_ROOT}/scripts/loop-report.mjs" --dir . --all` to inspect recurring Ralph Loop failures and propose the top guard candidate. Name it in one sentence and ask if that is the one.
 
 Talk to the user in the language they write in.
 

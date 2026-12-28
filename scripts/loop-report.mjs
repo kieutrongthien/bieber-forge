@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+// Grounded telemetry reporter for .git/forge/loop-runs/*.json.
+// Computes First-Pass Yield, cost/latency per slice, gate failure breakdown, quota failovers,
+// and recurring failure candidates for /bieber-forge:learn. Zero dependencies.
+//
+//   node scripts/loop-report.mjs --dir <project> [--all] [--json]
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { git, main, print } from "./lib.mjs";
+
+function resolveLogDir(dir) {
+  const root = path.resolve(dir || ".");
+  const common = git(root, "rev-parse", "--git-common-dir");
+  if (!common) return null;
+  const candidate = path.resolve(root, common, "forge", "loop-runs");
+  if (fs.existsSync(candidate)) return candidate;
+  const gitDir = git(root, "rev-parse", "--git-dir");
+  return gitDir ? path.resolve(root, gitDir, "forge", "loop-runs") : null;
+}
+
+function normalizeArchPattern(line) {
+  const rule = line.match(/^\[([^\]]+)\]/)?.[1] ?? "arch";
+  return rule;
+}
+
+function normalizeHoldoutPattern(line) {
+  return line.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+export function analyzeLoopRuns(dir, { all = false } = {}) {
+  const logDir = resolveLogDir(dir);
+  const empty = {
+    runsAnalyzed: 0,
+    corruptedLogs: 0,
+    slicesAttempted: 0,
+    slicesFirstPass: 0,
+    firstPassYield: 0,
+    totalUsd: 0,
+    meanUsdPerSlice: 0,
+    totalSeconds: 0,
+    failovers: 0,
+    gateFailures: { check: 0, arch: 0, holdout: 0, reviewer: 0, error: 0, blocked: 0 },
+    recurringGuards: [],
+  };
+  if (!logDir || !fs.existsSync(logDir)) return empty;
+
+  const files = fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort();
+  if (!files.length) return empty;
+  const targets = all ? files : [files[files.length - 1]];
+
+  let runsAnalyzed = 0;
+  let corruptedLogs = 0;
+  let totalUsd = 0;
+  let totalSeconds = 0;
+  let failovers = 0;
+  const gateFailures = { check: 0, arch: 0, holdout: 0, reviewer: 0, error: 0, blocked: 0 };
+  const sliceMap = new Map(); // key: runIdx::milestone::slice -> { attempts, passedFirst }
+  const symptomCounts = new Map(); // key: source::pattern -> { source, pattern, count }
+
+  const bumpSymptom = (source, pattern) => {
+    const key = `${source}::${pattern}`;
+    const prev = symptomCounts.get(key) ?? { source, pattern, count: 0 };
+    prev.count++;
+    symptomCounts.set(key, prev);
+  };
+
+  for (const [idx, name] of targets.entries()) {
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8"));
+      if (!data || typeof data !== "object" || !Array.isArray(data.runs)) throw new Error("not a loop run log");
+    } catch {
+      corruptedLogs++;
+      continue;
+    }
+    runsAnalyzed++;
+    if (data.outcome === "blocked") gateFailures.blocked++;
+    const logSpent = Number.isFinite(data.spent) ? data.spent : 0;
+    let attemptUsdSum = 0;
+
+    for (const r of data.runs) {
+      if (!r || typeof r !== "object") continue;
+      const key = `${idx}::${r.milestone ?? ""}::${r.slice ?? ""}`;
+      const st = sliceMap.get(key) ?? { attempts: 0, firstAttemptOk: false };
+      st.attempts++;
+      attemptUsdSum += Number.isFinite(r.usd) ? r.usd : 0;
+      totalSeconds += Number.isFinite(r.seconds) ? r.seconds : 0;
+      if (r.failoverFrom && r.failoverTo) failovers++;
+
+      let failedGate = false;
+      if (r.error) {
+        gateFailures.error++;
+        failedGate = true;
+      }
+      if (r.checkPassed === false) {
+        gateFailures.check++;
+        failedGate = true;
+        bumpSymptom("check", "project check failure");
+      }
+      if (r.archPassed === false) {
+        gateFailures.arch++;
+        failedGate = true;
+        for (const v of (r.archViolations ?? ["[arch] violation"])) bumpSymptom("arch", normalizeArchPattern(v));
+      }
+      if (r.holdoutPassed === false) {
+        gateFailures.holdout++;
+        failedGate = true;
+        for (const s of (r.holdoutSymptoms ?? ["holdout failure"])) bumpSymptom("holdout", normalizeHoldoutPattern(s));
+      }
+      if (r.reviewReady === false) {
+        gateFailures.reviewer++;
+        failedGate = true;
+        bumpSymptom("reviewer", "independent reviewer not_ready");
+      }
+      if (r.attempt === 1 && !failedGate) st.firstAttemptOk = true;
+      sliceMap.set(key, st);
+    }
+
+    totalUsd += logSpent > 0 ? logSpent : attemptUsdSum;
+  }
+
+  const slicesAttempted = sliceMap.size;
+  const slicesFirstPass = [...sliceMap.values()].filter((s) => s.attempts === 1 && s.firstAttemptOk).length;
+  const firstPassYield = slicesAttempted ? Math.round((slicesFirstPass / slicesAttempted) * 100) : 0;
+  const meanUsdPerSlice = slicesAttempted ? Number((totalUsd / slicesAttempted).toFixed(4)) : 0;
+
+  const suggest = (source, pattern) => {
+    if (source === "arch") return `Strengthen architecture boundary guidance / exemplar in architecture.md or path-scoped .claude/rules/ for recurring [${pattern}] violations.`;
+    if (source === "holdout") return `Add a targeted unit/integration test or domain rule in AGENTS.md preventing: ${pattern}`;
+    if (source === "check") return "Inspect recurring check failures and add a fast pre-check or clearer command hint in AGENTS.md.";
+    return "Convert recurring independent-review findings into a deterministic check or architecture rule.";
+  };
+
+  const recurringGuards = [...symptomCounts.values()]
+    .filter((x) => x.count >= 2)
+    .sort((a, b) => b.count - a.count)
+    .map((x) => ({ ...x, suggestion: suggest(x.source, x.pattern) }));
+
+  return {
+    runsAnalyzed,
+    corruptedLogs,
+    slicesAttempted,
+    slicesFirstPass,
+    firstPassYield,
+    totalUsd: Number(totalUsd.toFixed(4)),
+    meanUsdPerSlice,
+    totalSeconds: Number(totalSeconds.toFixed(1)),
+    failovers,
+    gateFailures,
+    recurringGuards,
+  };
+}
+
+function formatMarkdown(r) {
+  if (!r.runsAnalyzed) return "bieber-forge loop-report: no loop runs recorded under .git/forge/loop-runs/.\n";
+  const lines = [
+    `Loop telemetry (${r.runsAnalyzed} run${r.runsAnalyzed === 1 ? "" : "s"}${r.corruptedLogs ? `, ${r.corruptedLogs} corrupted skipped` : ""}):`,
+    `- Slices: ${r.slicesFirstPass}/${r.slicesAttempted} first-pass (${r.firstPassYield}% First-Pass Yield)`,
+    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice), ${r.totalSeconds}s total, ${r.failovers} quota failover(s)`,
+    `- Gate failures: check=${r.gateFailures.check}, arch=${r.gateFailures.arch}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
+  ];
+  if (r.recurringGuards.length) {
+    lines.push("- Recurring guard candidates for /bieber-forge:learn:");
+    for (const g of r.recurringGuards) lines.push(`  * [${g.source} x${g.count}] ${g.pattern} -> ${g.suggestion}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(() => {
+    const { values: v } = parseArgs({ options: { dir: { type: "string", default: "." }, all: { type: "boolean" }, json: { type: "boolean" } } });
+    const report = analyzeLoopRuns(v.dir, { all: Boolean(v.all) });
+    if (v.json) print(report);
+    else process.stdout.write(formatMarkdown(report));
+  });
+}
