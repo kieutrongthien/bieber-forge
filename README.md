@@ -119,12 +119,22 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.3 is early. The scripts and hooks have automated tests. The skills are instructions for the model, so they are measured with [evals](docs/design.md#what-the-evals-show), which are still few and do not yet show a sure lead over plain Claude Code. Expect wording and generated files to change.
+Version 0.3 is early. The scripts and hooks have automated tests. The skills are instructions for the model, so they are measured with [evals](docs/design.md#what-the-evals-show). Expect wording and generated files to change.
+
+On 34 small tasks that it was not designed on, all with Haiku 5.5:
+
+| | Mean score | Perfect runs |
+| --- | --- | --- |
+| Bieber Forge | 91.2% | 45 of 68 |
+| No plugin | 89.2% | 31 of 52 |
+| Superpowers 7.1.0 | 86.2% | 29 of 60 |
+
+The lead over Superpowers is larger than the noise. The lead over no plugin is not. Sonnet without any plugin passed every check on the 16 tasks it was given: where a mistake is expensive, a larger model helps more than a plugin.
 
 Known limits:
 
 - The interview, `work` and `release` have not been used in a real project yet.
-- The automated tests run on Linux. macOS and Windows are covered by the CI matrix, which has not run yet.
+- It has not been compared on Sonnet or Opus, or on work that takes several sessions.
 - Permission rules match the text of a command. They stop slips, not a determined workaround. Protect `main` on the server.
 - The check hook is only as good as the check command of the project, and it works only in Claude Code. For people with other tools, CI is the guard.
 

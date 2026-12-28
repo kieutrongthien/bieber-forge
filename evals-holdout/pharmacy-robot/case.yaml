@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: pharmacy-robot
+tags: [large, feature]
+context:
+  scaffold_script: fixture.sh

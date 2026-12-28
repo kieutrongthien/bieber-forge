@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: auction-winner
+tags: [large, bug]
+context:
+  scaffold_script: fixture.sh
