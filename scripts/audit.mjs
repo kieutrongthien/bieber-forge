@@ -103,6 +103,61 @@ export function audit(dir) {
   if (questions) add("error", "brief-open", brief, `${questions} question(s) still marked [OPEN].`, "Finish the interview.");
   if (brief && TODO.test(text(brief))) add("error", "placeholder", brief, "A template placeholder [FILL: ...] was left in the file.", "Fill it in or delete the line.");
 
+  const docRoot = forge.mode === "personal" ? ".claude" : "docs";
+  const roadmap = exists(dir, docRoot, "roadmap.md") ? `${docRoot}/roadmap.md` : ["docs/roadmap.md", ".claude/roadmap.md"].find((f) => exists(dir, f)) ?? null;
+  const roadmapText = roadmap ? (text(roadmap) ?? "") : "";
+  const isSliceDone = (id) => Boolean(id && roadmapText && new RegExp(`^\\|\\s*${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[^\\n]*\\|\\s*done\\s*\\|`, "mi").test(roadmapText));
+
+  if (exists(dir, ".claude/HANDOFF.md")) {
+    const handoffText = text(".claude/HANDOFF.md") ?? "";
+    const handoffLines = handoffText.split(/\r?\n/).length;
+    if (handoffLines > 100) add("warn", "handoff-too-long", ".claude/HANDOFF.md", `${handoffLines} lines. Keep .claude/HANDOFF.md under 80 lines so any agent can boot fast.`, "Run /bieber-forge:handoff to compact it.");
+    const state = (handoffText.match(/^State:\s*(\S+)/mi)?.[1] ?? "").toLowerCase();
+    if (state === "active") {
+      const sliceId = handoffText.match(/^Slice:\s*([A-Za-z0-9._-]+)/mi)?.[1] ?? null;
+      let staleReason = isSliceDone(sliceId) ? `Points to Slice ${sliceId}, which is already marked done in ${roadmap}.` : null;
+      if (!staleReason && isRepo) {
+        try {
+          const handoffMtime = fs.statSync(path.join(dir, ".claude/HANDOFF.md")).mtimeMs;
+          const dirty = (git(dir, "status", "--porcelain", "--", ".") ?? "").split(/\r?\n/).filter(Boolean);
+          const newer = dirty.map((l) => l.slice(3).trim().split(" -> ").at(-1).replace(/^"|"$/g, "")).filter((f) => {
+            if (!f || f.endsWith(".claude/HANDOFF.md")) return false;
+            try { return fs.statSync(path.join(dir, f)).mtimeMs > handoffMtime; } catch { return true; }
+          });
+          if (newer.length) staleReason = `Code changed since .claude/HANDOFF.md was updated (${newer.slice(0, 3).join(", ")}).`;
+        } catch { /* ignore stat errors */ }
+      }
+      if (staleReason) add("warn", "handoff-stale", ".claude/HANDOFF.md", staleReason, "Run /bieber-forge:handoff to refresh it.");
+    }
+  }
+
+  if (brief && roadmap) {
+    const reqs = [...new Set(text(brief).match(/\bREQ-\d+\b/g) ?? [])];
+    const missingReqs = reqs.filter((id) => !new RegExp(`\\b${id}\\b`).test(roadmapText));
+    if (missingReqs.length) add("warn", "roadmap-req-orphan", roadmap, `Brief requirement(s) not mapped in ${roadmap}: ${missingReqs.join(", ")}.`, `Map each requirement to a Slice or mark it deferred in ${roadmap}.`);
+  }
+
+  const indexFile = forge.mode === "personal" ? (exists(dir, "CLAUDE.local.md") ? "CLAUDE.local.md" : null) : (exists(dir, "AGENTS.md") ? "AGENTS.md" : null);
+  if (indexFile) {
+    const indexBody = text(indexFile) ?? "";
+    for (const name of ["architecture.md", "design-system.md", "roadmap.md"]) {
+      const rel = `${docRoot}/${name}`;
+      if (exists(dir, rel) && !indexBody.includes(rel) && !indexBody.includes(name)) {
+        add("warn", "factory-doc-unlinked", rel, `${rel} exists, but ${indexFile} does not link to it.`, `Add ${rel} to "Read when needed" in ${indexFile}.`);
+      }
+    }
+  }
+
+  const workDir = path.join(dir, docRoot, "work");
+  for (const name of fs.existsSync(workDir) ? fs.readdirSync(workDir).filter((f) => f.endsWith(".md")) : []) {
+    const rel = `${docRoot}/work/${name}`;
+    const body = text(rel) ?? "";
+    const headingId = body.match(/^#\s+([A-Za-z0-9._-]+)/m)?.[1] ?? null;
+    if (/^Status:\s*done\b/mi.test(body) || isSliceDone(headingId)) {
+      add("warn", "work-file-stale", rel, "This work file belongs to completed work and can mislead later sessions.", "Move lasting decisions to architecture.md or project-brief.md and delete it.");
+    }
+  }
+
   return { mode: forge.mode, brief, briefConfirmed: brief ? /^Status:\s*confirmed/m.test(text(brief)) : false, instructions, check: check?.command ?? null,
     errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warn").length, findings };
 }

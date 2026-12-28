@@ -234,6 +234,69 @@ test("audit: another process plugin is named, unless the project switched it off
   assert.deepEqual(found(project({ ".claude/settings.json": '{"enabledPlugins":{"superpowers@market":false}}', ".claude/settings.local.json": '{"enabledPlugins":{"superpowers@market":true}}' })), ["superpowers@market"]);
 });
 
+test("audit: mentioning .claude/HANDOFF.md in AGENTS.md is never a dead-reference when absent", () => {
+  const dir = project({ "a.js": "", "AGENTS.md": "Read `.claude/HANDOFF.md` first.\n", "CLAUDE.md": "@AGENTS.md\n" });
+  assert.ok(!codes(dir).includes("dead-reference"));
+});
+
+test("audit: reports handoff-too-long and handoff-stale accurately", () => {
+  const longBody = ["State: active", "Slice: S1.1", ...Array.from({ length: 105 }, (_, i) => `- line ${i}`)].join("\n");
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "[roadmap](docs/roadmap.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/roadmap.md": "| S1.1 | Core | REQ-01 | medium | done | demo |\n",
+  });
+  put(dir, { ".claude/HANDOFF.md": longBody });
+  const c = codes(dir, "warn");
+  assert.ok(c.includes("handoff-too-long"));
+  assert.ok(c.includes("handoff-stale"));
+
+  put(dir, { ".claude/HANDOFF.md": "State: idle\nSlice: none\n" });
+  const cIdle = codes(dir, "warn");
+  assert.ok(!cIdle.includes("handoff-stale"));
+  assert.ok(!cIdle.includes("handoff-too-long"));
+});
+
+test("audit: reports roadmap-req-orphan and work-file-stale", () => {
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "[brief](docs/project-brief.md) [roadmap](docs/roadmap.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/project-brief.md": "Status: confirmed 2026-12-28\n| REQ-01 | Login | must | ok |\n| REQ-02 | Billing | must | ok |\n",
+    "docs/roadmap.md": "| S1.1 | Login | REQ-01 | medium | todo | demo |\n",
+    "docs/work/s1-0.md": "# S1.0\nStatus: done\n",
+  });
+  const res = audit(dir);
+  const orphan = res.findings.find((f) => f.code === "roadmap-req-orphan");
+  assert.ok(orphan, "expected roadmap-req-orphan");
+  assert.match(orphan.message, /REQ-02/);
+  assert.ok(res.findings.some((f) => f.code === "work-file-stale"));
+});
+
+test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {
+  const shared = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/architecture.md": "# Arch\n",
+  });
+  apply(shared, "--mode", "shared", "--check", "true");
+  assert.ok(codes(shared, "warn").includes("factory-doc-unlinked"));
+  put(shared, { "AGENTS.md": "# App\nSee [arch](docs/architecture.md)\n" });
+  assert.ok(!codes(shared, "warn").includes("factory-doc-unlinked"));
+
+  const personal = project({ "a.js": "1\n" });
+  apply(personal, "--mode", "personal", "--check", "true");
+  put(personal, {
+    "CLAUDE.local.md": "# Local\nSee [.claude/architecture.md](.claude/architecture.md)\n",
+    ".claude/architecture.md": "# Arch\n",
+  });
+  assert.ok(!codes(personal, "warn").includes("factory-doc-unlinked"));
+  put(personal, { "CLAUDE.local.md": "# Local\n" });
+  assert.ok(codes(personal, "warn").includes("factory-doc-unlinked"));
+});
+
 /* ---- templates, format hook ---- */
 
 test("an answered brief has no open question left, and a finished setup has no findings", () => {
