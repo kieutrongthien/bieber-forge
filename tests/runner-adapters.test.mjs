@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   REVIEW_SCHEMA,
   createFailoverAdapter,
+  escapeCmdArg,
   isQuotaError,
   parseClaudeResult,
   parseCodexJsonl,
@@ -118,4 +119,63 @@ test("createFailoverAdapter switches primary -> fallback on quota error and supp
   }, 5);
   assert.equal(parsed.usd, 0.42);
   assert.equal(parsed.structuredOutput.verdict, "ready");
+});
+
+test("runner-adapters review regressions: OpenAI strict schema, reviewer failover, last agent_message, object error, contradictory verdict (C1, C2, I3, I4, I7)", async () => {
+  // C1: OpenAI Structured Outputs requires every key in properties to be listed in required when additionalProperties: false.
+  const itemSchema = REVIEW_SCHEMA.properties.blockingFindings.items;
+  assert.deepEqual([...itemSchema.required].sort(), Object.keys(itemSchema.properties).sort(), "every item property must be in required for OpenAI Structured Outputs");
+
+  // I7: verdict "ready" with non-empty blockingFindings must fail closed.
+  const contra = parseReviewVerdict({
+    verdict: "ready",
+    summary: "looks ok",
+    blockingFindings: [{ dimension: "safety", file: "a.js", message: "SQL injection" }],
+  }, "");
+  assert.equal(contra.ready, false, "contradictory ready + blockingFindings must fail closed");
+
+  // I4: multi-turn JSONL must keep LAST agent_message, and object error must preserve JSON for isQuotaError.
+  const multiJsonl = [
+    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Checking diff..." } }),
+    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: '{"verdict":"ready","summary":"ok","blockingFindings":[]}' } }),
+  ].join("\n");
+  const lastRes = parseCodexJsonl(multiJsonl, "", { status: 0, stderr: "", error: null }, 3);
+  assert.match(lastRes.text, /"verdict":"ready"/, "must capture LAST agent_message, not first");
+
+  const objErr = parseCodexJsonl(JSON.stringify({ type: "error", error: { code: "rate_limit_exceeded" } }), "", { status: 1, stderr: "", error: null }, 1);
+  assert.equal(isQuotaError(objErr.error), true, "object error without .message must still be detectable by isQuotaError");
+
+  // C2 + I3: createFailoverAdapter({ primary, fallback, reviewerPrimary }) must fail over runReviewer on quota error AND keep primaryError.
+  let revFallbackCalled = false;
+  const p = {
+    name: "claude",
+    runSlice: () => ({ usd: 0, seconds: 1, text: "", error: null }),
+    runReviewer: () => ({ ready: false, findings: "429 rate_limit_exceeded", usd: 0.05, seconds: 1, error: "429 rate_limit_exceeded" }),
+  };
+  const fb = {
+    name: "codex",
+    runSlice: () => ({ usd: 0, seconds: 1, text: "", error: null }),
+    runReviewer: () => { revFallbackCalled = true; return { ready: true, findings: "", usd: 0, seconds: 2, error: null }; },
+  };
+  const ad = createFailoverAdapter({ primary: p, fallback: fb, reviewerPrimary: p });
+  const rev = await ad.runReviewer({ dir: ".", slice: { id: "S1.1", goal: "x" }, baseCommit: "HEAD", maxUsd: 2 });
+  assert.equal(revFallbackCalled, true, "reviewer MUST fail over to fallback when reviewerFallback is omitted");
+  assert.equal(rev.ready, true);
+  assert.equal(rev.failoverFrom, "claude");
+  assert.equal(rev.failoverTo, "codex");
+  assert.match(rev.primaryError, /429/);
+
+  // Ensure --fallback none with cross-model reviewerPrimary does NOT fall back silently.
+  let unexpectedFallback = false;
+  const crossOnly = createFailoverAdapter({
+    primary: { name: "claude", runSlice: () => ({}), runReviewer: () => { unexpectedFallback = true; return { ready: true }; } },
+    fallback: null,
+    reviewerPrimary: { name: "codex", runReviewer: () => ({ ready: false, error: "429 rate_limit", usd: 0, seconds: 1 }) },
+  });
+  await crossOnly.runReviewer({ dir: ".", slice: { id: "S1.1", goal: "x" }, baseCommit: "HEAD", maxUsd: 1 });
+  assert.equal(unexpectedFallback, false, "fallback: null must NOT silently fall back to primary on reviewer");
+
+  // C4: escapeCmdArg neutralizes cmd.exe metacharacters inside JSON payloads.
+  const escaped = escapeCmdArg('{"type":"object","desc":"a & b | c"}');
+  assert.doesNotMatch(escaped, /(^|[^^])[&|<>%]/, "cmd.exe metacharacters must be caret-escaped");
 });

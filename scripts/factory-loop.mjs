@@ -10,6 +10,7 @@
 //        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--model sonnet]
 //        [--reviewer-model opus] [--permission-mode acceptEdits] [--allow-dirty] [--dry-run] [--json]
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,13 +25,14 @@ import {
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
-import { commitSlice, createLoopWorktree, rollbackToCommit } from "./worktree-lib.mjs";
+import { commitSlice, copyPersonalSetupToWorktree, createLoopWorktree, rollbackToCommit } from "./worktree-lib.mjs";
 
 export { createClaudeAdapter, createCodexAdapter, createFailoverAdapter, parseClaudeResult };
 export const pickWindowsClaudeBin = (lines, fallback = "claude") => pickWindowsBin(lines, fallback);
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
+const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 
 async function runCheck(dir, checkConfig, env = {}) {
   if (!checkConfig || checkConfig === false || !checkConfig.command) return { ok: true, output: "" };
@@ -73,7 +75,7 @@ async function runCheck(dir, checkConfig, env = {}) {
   }
 }
 
-function runArchCheck(dir, archConfig, env = {}) {
+function runArchCheck(dir, archConfig, projectDir, env = {}) {
   if (!archConfig || archConfig === false) return { ok: true, violations: [] };
   const localScript = path.join(dir, ".claude", "hooks", "forge-arch.mjs");
   const script = fs.existsSync(localScript) ? localScript : path.join(PLUGIN_ROOT, "templates", "hooks", "forge-arch.mjs");
@@ -82,29 +84,26 @@ function runArchCheck(dir, archConfig, env = {}) {
     cwd: dir,
     encoding: "utf8",
     windowsHide: true,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, ...env },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir || dir, ...env },
   });
-  if (r.status === 0) return { ok: true, violations: [] };
-  try {
-    const data = JSON.parse(r.stdout);
-    if (data.status === "fail") {
-      const msgs = (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`);
-      return { ok: false, violations: msgs };
-    }
-    return { ok: false, violations: [data.error || "Architecture fitness check failed"] };
-  } catch {
-    return { ok: false, violations: ["Architecture fitness check failed with unreadable output"] };
+  let data = null;
+  try { data = JSON.parse(r.stdout); } catch { /* handled below */ }
+  if (r.status === 0 && (data?.status === "pass" || data?.status === "empty")) return { ok: true, violations: [] };
+  if (data?.status === "fail") {
+    const msgs = (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`);
+    return { ok: false, violations: msgs };
   }
+  return { ok: false, violations: [data?.error || "Architecture fitness check returned invalid or empty output"] };
 }
 
-function runBlindHoldout(dir, flag, value, env = {}) {
+function runBlindHoldout(dir, flag, value, projectDir, env = {}) {
   const localScript = path.join(dir, ".claude", "hooks", "forge-holdout.mjs");
   const script = fs.existsSync(localScript) ? localScript : path.join(PLUGIN_ROOT, "templates", "hooks", "forge-holdout.mjs");
   const r = spawnSync("node", [script, flag, value, "--json"], {
     cwd: dir,
     encoding: "utf8",
     windowsHide: true,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, ...env },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir || dir, ...env },
   });
   if (r.status === 0) return { ok: true, symptoms: [] };
   try {
@@ -165,10 +164,10 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch }) {
 }
 
 function writeRunLog(dir, payload) {
-  const gitDir = git(dir, "rev-parse", "--git-dir");
-  const logDir = gitDir ? path.resolve(dir, gitDir, "forge", "loop-runs") : path.join(os.tmpdir(), "forge-loop-runs");
+  const commonDir = git(dir, "rev-parse", "--git-common-dir") ?? git(dir, "rev-parse", "--git-dir");
+  const logDir = commonDir ? path.resolve(dir, commonDir, "forge", "loop-runs") : path.join(os.tmpdir(), "forge-loop-runs");
   fs.mkdirSync(logDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}-${crypto.randomBytes(2).toString("hex")}`;
   const file = path.join(logDir, `${stamp}.json`);
   fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`);
   return file;
@@ -259,9 +258,20 @@ export async function runFactoryLoop({
   }
 
   const isRepo = git(callerRoot, "rev-parse", "--git-dir") !== null;
+  const shouldCommitSlices = commitSlices ?? Boolean(worktree);
+  if (rollbackOnFail && !worktree && !shouldCommitSlices) {
+    throw new Error("--rollback-on-fail requires --worktree or --commit-slices so previously completed slices and uncommitted work cannot be destroyed.");
+  }
+  if (rollbackOnFail && allowDirty && !worktree) {
+    throw new Error("--rollback-on-fail cannot be combined with --allow-dirty outside --worktree.");
+  }
   if (isRepo && !allowDirty && !dryRun && !worktree) {
     const dirty = git(callerRoot, "status", "--porcelain", "-z", "-uall", "--", ".");
     if (dirty) throw new Error("Working tree has uncommitted changes. Commit or stash them, or pass --allow-dirty.");
+  }
+  if (isRepo && worktree && !dryRun && !allowDirty && mode !== "personal") {
+    const dirtyCfg = git(callerRoot, "status", "--porcelain", "-z", "--", roadmapRel, ".claude/forge.json");
+    if (dirtyCfg) throw new Error(`${roadmapRel} or .claude/forge.json has uncommitted changes. Commit them before running --worktree so the worktree does not run stale HEAD config.`);
   }
 
   if (dryRun) {
@@ -282,10 +292,16 @@ export async function runFactoryLoop({
   if (worktree) {
     const firstM = milestone || nextSlice(initialRoadmap, null)?.milestone?.id || "loop";
     wtInfo = createLoopWorktree(callerRoot, { milestone: firstM, branch: worktreeBranch });
+    if (mode === "personal") copyPersonalSetupToWorktree(callerRoot, wtInfo.worktreeDir);
   }
   const root = wtInfo ? wtInfo.worktreeDir : callerRoot;
   const roadmapPath = path.join(root, roadmapRel);
-  const shouldCommitSlices = commitSlices ?? Boolean(worktree);
+  if (worktree) {
+    const wtRoadmap = parseRoadmap(readText(roadmapPath));
+    if (wtRoadmap.status !== "approved") {
+      throw new Error(`Worktree ${roadmapRel} has Status: ${wtRoadmap.status}. Commit approved ${roadmapRel} before running --worktree.`);
+    }
+  }
   const branch = isRepo ? (wtInfo?.branch || git(root, "branch", "--show-current") || "detached") : "no-git";
   const wtMeta = wtInfo ? { worktreeDir: wtInfo.worktreeDir, worktreeBranch: wtInfo.branch, copiedInclude: wtInfo.copiedFiles, skippedUnsafeInclude: wtInfo.skippedUnsafe } : {};
 
@@ -324,7 +340,7 @@ export async function runFactoryLoop({
       }
       const mId = targetM.id;
       if (config.holdout !== false) {
-        const mHoldout = runBlindHoldout(root, "--milestone", mId, env);
+        const mHoldout = runBlindHoldout(root, "--milestone", mId, callerRoot, env);
         if (!mHoldout.ok) {
           const reason = `Milestone ${mId} holdout failed: ${mHoldout.symptoms.join("; ")}`;
           writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "milestone", reason, branch });
@@ -365,8 +381,10 @@ export async function runFactoryLoop({
         usd: res?.usd ?? 0,
         seconds: res?.seconds ?? 0,
         runtime: res?.runtime ?? adapter.name ?? "claude",
+        ...(res?.tokens ? { tokens: res.tokens } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
         error: res?.error ?? null,
+        passed: false,
       };
       runs.push(record);
 
@@ -393,7 +411,7 @@ export async function runFactoryLoop({
       record.checkPassed = true;
 
       if (config.arch && config.arch !== false) {
-        const arch = runArchCheck(root, config.arch, env);
+        const arch = runArchCheck(root, config.arch, callerRoot, env);
         if (!arch.ok) {
           revertSliceToInProgress(roadmapPath, slice.id);
           record.archPassed = false;
@@ -405,7 +423,7 @@ export async function runFactoryLoop({
       }
 
       if (config.holdout !== false) {
-        const hold = runBlindHoldout(root, "--slice", slice.id, env);
+        const hold = runBlindHoldout(root, "--slice", slice.id, callerRoot, env);
         if (!hold.ok) {
           revertSliceToInProgress(roadmapPath, slice.id);
           record.holdoutPassed = false;
@@ -428,10 +446,23 @@ export async function runFactoryLoop({
           revertSliceToInProgress(roadmapPath, slice.id);
           return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
         }
-        reviewed = true;
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
         const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget });
         spent += rev?.usd ?? 0;
+        record.reviewSeconds = rev?.seconds ?? 0;
+        if (rev?.runtime) record.reviewRuntime = rev.runtime;
+        if (rev?.failoverFrom) {
+          record.reviewFailoverFrom = rev.failoverFrom;
+          record.reviewFailoverTo = rev.failoverTo;
+        }
+        if (rev?.error) {
+          // Reviewer runtime failure does NOT mark slice as reviewed; retry must still run review.
+          revertSliceToInProgress(roadmapPath, slice.id);
+          record.reviewError = rev.error;
+          lastSymptom = `Independent reviewer errored (will re-run review after retry): ${rev.error}`;
+          continue;
+        }
+        reviewed = true;
         record.reviewReady = Boolean(rev?.ready);
         if (!rev?.ready) {
           revertSliceToInProgress(roadmapPath, slice.id);
@@ -440,6 +471,7 @@ export async function runFactoryLoop({
         }
       }
 
+      record.passed = true;
       sliceOk = true;
       break;
     }
@@ -452,8 +484,14 @@ export async function runFactoryLoop({
     }
 
     if (shouldCommitSlices && isRepo) {
-      const committed = commitSlice(root, { sliceId: slice.id, goal: slice.goal });
-      if (committed.committed && runs.length) runs[runs.length - 1].commit = committed.hash;
+      try {
+        const committed = commitSlice(root, { sliceId: slice.id, goal: slice.goal, excludePaths: wtInfo?.copiedFiles ?? [] });
+        if (committed.committed && runs.length) runs[runs.length - 1].commit = committed.hash;
+      } catch (e) {
+        const reason = `Slice ${slice.id} passed verification, but git commit failed: ${e.message}`;
+        writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, branch });
+        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(reason), spent, runs });
+      }
     }
 
     slicesCompleted++;
@@ -519,6 +557,6 @@ async function runCli() {
   if (result.outcome === "blocked" || result.outcome === "budget_reached") process.exitCode = 3;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
   runCli().catch((e) => { process.stderr.write(`bieber-forge: ${e.message}\n`); process.exit(1); });
 }

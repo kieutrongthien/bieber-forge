@@ -58,3 +58,25 @@ test("loop-report survives missing loop-runs directory with zero runs", () => {
   assert.equal(report.corruptedLogs, 0);
   assert.equal(report.firstPassYield, 0);
 });
+
+test("loop-report review regressions: blocked attempt 1 is NOT counted as first-pass, and malformed symptom arrays never crash (I5)", () => {
+  const dir = project({ "a.js": "1\n" });
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "2026-12-28T13-00-00-000Z.json"), JSON.stringify({
+    outcome: "blocked",
+    milestone: "M1",
+    spent: 0.5,
+    runs: [
+      // Attempt 1 declared State: blocked -> passed: false (no gatePassed === false flags)
+      { milestone: "M1", slice: "S1.1", attempt: 1, usd: 0.2, seconds: 2, error: null, passed: false },
+      // Malformed non-array archViolations & null element inside holdoutSymptoms must not crash
+      { milestone: "M1", slice: "S1.2", attempt: 1, usd: 0.3, seconds: 3, archPassed: false, archViolations: 123, holdoutPassed: false, holdoutSymptoms: [null] },
+    ],
+  }));
+
+  const report = analyzeLoopRuns(dir, { all: true });
+  assert.equal(report.slicesAttempted, 2);
+  assert.equal(report.slicesFirstPass, 0, "blocked slice on attempt 1 must NOT count as first-pass success");
+  assert.equal(report.firstPassYield, 0);
+});

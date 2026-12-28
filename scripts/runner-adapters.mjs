@@ -12,7 +12,10 @@ import { fileURLToPath } from "node:url";
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
 
-/** Strict JSON Schema enforced for independent reviewer verdicts (Claude --json-schema / Codex --output-schema). */
+/**
+ * Strict JSON Schema enforced for independent reviewer verdicts (Claude --json-schema / Codex --output-schema).
+ * Every property is listed in `required` (using nullable types for optional fields) to satisfy OpenAI Structured Outputs.
+ */
 export const REVIEW_SCHEMA = {
   type: "object",
   required: ["verdict", "summary", "blockingFindings"],
@@ -24,11 +27,11 @@ export const REVIEW_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["dimension", "message"],
+        required: ["dimension", "file", "message"],
         additionalProperties: false,
         properties: {
           dimension: { type: "string", enum: ["goal", "safety", "architecture", "ui", "proof"] },
-          file: { type: "string" },
+          file: { type: ["string", "null"] },
           message: { type: "string" },
         },
       },
@@ -53,18 +56,50 @@ export function pickWindowsBin(lines, fallback) {
   return { bin: fallback, useShell: false };
 }
 
-function resolveBin(envVar, defaultName) {
-  const bin = process.env[envVar] || defaultName;
-  if (!WINDOWS) return { bin, useShell: false };
-  if (/\.(cmd|bat)$/i.test(bin)) return { bin, useShell: true };
-  if (path.isAbsolute(bin) || bin.includes("\\") || bin.includes("/")) return { bin, useShell: false };
-  const where = spawnSync("where", [bin], { encoding: "utf8", windowsHide: true });
-  return where.status === 0 ? pickWindowsBin(where.stdout.split(/\r?\n/), bin) : { bin, useShell: false };
+/** Unwraps standard npm `.cmd` shims to `[process.execPath, script.js]` so `cmd.exe` is bypassed completely on Windows. */
+function unwrapNpmCmdShim(cmdPath) {
+  try {
+    const body = fs.readFileSync(cmdPath, "utf8");
+    const m = body.match(/"%dp0%\\([^"\r\n]+\.(?:js|mjs|cjs))"\s+%\*/i);
+    if (!m) return null;
+    const script = path.resolve(path.dirname(cmdPath), m[1]);
+    return fs.existsSync(script) ? script : null;
+  } catch { return null; }
 }
 
-function spawnBin({ bin, useShell }, args, options) {
-  if (!useShell) return spawnSync(bin, args, options);
-  const cmdLine = [bin, ...args].map((a) => (/[\s"&|<>^,;=()%]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" ");
+function resolveBin(envVar, defaultName) {
+  const bin = process.env[envVar] || defaultName;
+  if (!WINDOWS) return { bin, useShell: false, prefixArgs: [] };
+  let picked;
+  if (/\.(cmd|bat)$/i.test(bin)) picked = { bin, useShell: true };
+  else if (path.isAbsolute(bin) || bin.includes("\\") || bin.includes("/")) picked = { bin, useShell: false };
+  else {
+    const where = spawnSync("where", [bin], { encoding: "utf8", windowsHide: true });
+    picked = where.status === 0 ? pickWindowsBin(where.stdout.split(/\r?\n/), bin) : { bin, useShell: false };
+  }
+  if (picked.useShell) {
+    const js = unwrapNpmCmdShim(picked.bin);
+    if (js) return { bin: process.execPath, useShell: false, prefixArgs: [js] };
+  }
+  return { ...picked, prefixArgs: [] };
+}
+
+/** Safely escapes a single argument for cmd.exe when a non-npm `.cmd`/`.bat` shim must run via shell. */
+export function escapeCmdArg(arg) {
+  const s = String(arg);
+  if (!s) return '""';
+  // First apply Windows CRT quoting for spaces/quotes/trailing backslashes, then caret-escape every cmd.exe metacharacter.
+  let crt = s;
+  if (/[\s"]/.test(s)) {
+    crt = `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  }
+  return crt.replace(/([()%!^"<>&|;,])/g, "^$1");
+}
+
+function spawnBin({ bin, useShell, prefixArgs = [] }, args, options) {
+  const fullArgs = [...prefixArgs, ...args];
+  if (!useShell) return spawnSync(bin, fullArgs, options);
+  const cmdLine = [escapeCmdArg(bin), ...fullArgs.map(escapeCmdArg)].join(" ");
   return spawnSync(cmdLine, { ...options, shell: true });
 }
 
@@ -95,7 +130,7 @@ export function parseClaudeResult(r, seconds) {
 /** Parses `codex exec --json` JSONL events plus optional `-o` last-message file. */
 export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
   const tokens = { input: 0, cachedInput: 0, output: 0 };
-  let lastText = (lastMessageText ?? "").trim();
+  let streamText = "";
   let eventError = null;
   for (const raw of String(stdout ?? "").split(/\r?\n/)) {
     const line = raw.trim();
@@ -103,10 +138,11 @@ export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
     let ev;
     try { ev = JSON.parse(line); } catch { continue; }
     if (ev.type === "error" || ev.type === "turn.failed") {
-      eventError = ev.message || ev.error?.message || ev.error || "codex execution error";
+      const rawErr = ev.message ?? ev.error?.message ?? ev.error ?? "codex execution error";
+      eventError = typeof rawErr === "string" ? rawErr : JSON.stringify(rawErr);
     }
-    if (ev.type === "item.completed" && ev.item?.type === "agent_message" && typeof ev.item.text === "string" && !lastText) {
-      lastText = ev.item.text;
+    if (ev.type === "item.completed" && ev.item?.type === "agent_message" && typeof ev.item.text === "string") {
+      streamText = ev.item.text; // keep the LAST agent_message
     }
     const u = ev.usage ?? ev.turn?.usage;
     if (u && typeof u === "object") {
@@ -115,6 +151,7 @@ export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
       tokens.output += Number(u.output_tokens) || 0;
     }
   }
+  const lastText = (lastMessageText ?? "").trim() || streamText.trim();
   const errMsg = r.error?.message || eventError || (r.status !== 0 ? (r.stderr || lastText || "codex failed") : null);
   return {
     usd: 0,
@@ -131,12 +168,12 @@ export function parseReviewVerdict(structuredOutput, rawText) {
     if (typeof structuredOutput !== "object" || !["ready", "not_ready"].includes(structuredOutput.verdict)) {
       return { ready: false, findings: "Reviewer returned malformed structured verdict" };
     }
-    if (structuredOutput.verdict === "ready") return { ready: true, findings: "" };
     const items = Array.isArray(structuredOutput.blockingFindings)
       ? structuredOutput.blockingFindings
         .filter((f) => f && typeof f === "object" && f.message)
         .map((f) => `- [${f.dimension || "review"}]${f.file ? ` ${f.file}:` : ""} ${f.message}`)
       : [];
+    if (structuredOutput.verdict === "ready" && !items.length) return { ready: true, findings: "" };
     const header = structuredOutput.summary ? `${structuredOutput.summary}\n` : "";
     return { ready: false, findings: `${header}${items.join("\n")}`.trim() || "Reviewer reported not_ready" };
   }
@@ -156,7 +193,7 @@ export function parseReviewVerdict(structuredOutput, rawText) {
 const buildReviewerPrompt = ({ slice, baseCommit }) => [
   `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
   "Do not modify any files.",
-  'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings.',
+  'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings (use null for file when a finding is not file-specific).',
 ].join("\n\n");
 
 /** Claude Code CLI RunnerAdapter (supports --json-schema for structured reviews). */
@@ -230,19 +267,21 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
     runSlice: ({ dir, prompt }) => invoke(dir, prompt, model, sandbox),
     runReviewer: ({ dir, slice, baseCommit }) => {
       const res = invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel || model, "read-only", REVIEW_SCHEMA);
-      if (res.error) return { runtime: "codex", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
+      if (res.error) return { runtime: "codex", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
       let structured = null;
       try { if (res.text.trim().startsWith("{")) structured = JSON.parse(res.text); } catch { /* fallback to parser */ }
       const verdict = parseReviewVerdict(structured, res.text);
-      return { runtime: "codex", ...verdict, usd: res.usd, seconds: res.seconds, error: null };
+      return { runtime: "codex", ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
     },
   };
 }
 
 /** Wraps primary + optional fallback adapter (plus cross-model reviewer) with automatic quota failover. */
-export function createFailoverAdapter({ primary, fallback = null, reviewerPrimary = null, reviewerFallback = null }) {
+export function createFailoverAdapter({ primary, fallback = null, reviewerPrimary = null, reviewerFallback = undefined }) {
   const revPrimary = reviewerPrimary || primary;
-  const revFallback = reviewerFallback !== undefined ? reviewerFallback : (revPrimary === primary ? fallback : primary);
+  const revFallback = reviewerFallback !== undefined
+    ? reviewerFallback
+    : (fallback ? (revPrimary === primary ? fallback : primary) : null);
 
   return {
     name: primary.name || "primary",
@@ -259,6 +298,7 @@ export function createFailoverAdapter({ primary, fallback = null, reviewerPrimar
         runtime: second?.runtime || fallback.name || "fallback",
         failoverFrom: first.runtime || primary.name || "primary",
         failoverTo: second?.runtime || fallback.name || "fallback",
+        primaryError: first.error,
       };
     },
     async runReviewer(ctx) {
@@ -274,6 +314,7 @@ export function createFailoverAdapter({ primary, fallback = null, reviewerPrimar
         runtime: second?.runtime || revFallback.name || "fallback",
         failoverFrom: first.runtime || revPrimary.name || "primary",
         failoverTo: second?.runtime || revFallback.name || "fallback",
+        primaryError: first.error,
       };
     },
   };

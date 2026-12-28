@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import * as common from "./forge-common.mjs";
 
-const { git, locate, matcher, projectRoot, readConfig } = common;
+const { git, matcher, projectRoot, readConfig } = common;
 const real = common.real ?? ((p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } });
 
 const SKIP_DIRS = new Set([
@@ -19,8 +19,6 @@ const SKIP_DIRS = new Set([
 ]);
 const SOURCE_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|java|kt|php)$/i;
 const JS_EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
-
-const toPosix = (p) => p.split(path.sep).join("/");
 
 function listSourceFiles(root) {
   const out = git(root, ["ls-files", "-co", "--exclude-standard", "-z"]);
@@ -43,58 +41,194 @@ function listSourceFiles(root) {
   return files;
 }
 
-/** Strips single-line and multi-line comments while preserving line count and avoiding string-embedded fake imports. */
-function stripCommentsAndStrings(code, ext) {
+const REGEX_PREV_KEYWORDS = new Set(["return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do"]);
+const REGEX_PREV_PUNCT = new Set(["(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">"]);
+
+/**
+ * Lightweight JS/TS lexer that skips comments, string/template bodies, and regex literals,
+ * emitting only real code tokens so static imports never false-positive on prose or swallow side-effect imports.
+ */
+function tokenizeJs(code) {
+  const tokens = [];
+  let i = 0;
+  const n = code.length;
+  const templateBraceDepths = [];
+
+  const prevAllowsRegex = () => {
+    const prev = tokens[tokens.length - 1];
+    if (!prev) return true;
+    if (prev.type === "punct") return REGEX_PREV_PUNCT.has(prev.value);
+    if (prev.type === "id") return REGEX_PREV_KEYWORDS.has(prev.value);
+    return false;
+  };
+
+  while (i < n) {
+    const ch = code[i];
+    const next = code[i + 1];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && code[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < n && !(code[i] === "*" && code[i + 1] === "/")) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const q = ch;
+      i++;
+      let val = "";
+      while (i < n && code[i] !== q) {
+        if (code[i] === "\\" && i + 1 < n) { val += code[i + 1]; i += 2; continue; }
+        if (code[i] === "\n") break;
+        val += code[i++];
+      }
+      if (code[i] === q) i++;
+      tokens.push({ type: "str", value: val });
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < n) {
+        if (code[i] === "\\" && i + 1 < n) { i += 2; continue; }
+        if (code[i] === "`") { i++; break; }
+        if (code[i] === "$" && code[i + 1] === "{") {
+          templateBraceDepths.push(0);
+          i += 2;
+          break;
+        }
+        i++;
+      }
+      tokens.push({ type: "tpl", value: "" });
+      continue;
+    }
+    if (ch === "}" && templateBraceDepths.length) {
+      const top = templateBraceDepths[templateBraceDepths.length - 1];
+      if (top === 0) {
+        templateBraceDepths.pop();
+        i++;
+        while (i < n) {
+          if (code[i] === "\\" && i + 1 < n) { i += 2; continue; }
+          if (code[i] === "`") { i++; break; }
+          if (code[i] === "$" && code[i + 1] === "{") {
+            templateBraceDepths.push(0);
+            i += 2;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
+      tokens.push({ type: "punct", value: "}" });
+      i++;
+      continue;
+    }
+    if (ch === "{" && templateBraceDepths.length) {
+      templateBraceDepths[templateBraceDepths.length - 1]++;
+      tokens.push({ type: "punct", value: "{" });
+      i++;
+      continue;
+    }
+    if (ch === "/" && prevAllowsRegex()) {
+      i++;
+      let inClass = false;
+      while (i < n) {
+        if (code[i] === "\\" && i + 1 < n) { i += 2; continue; }
+        if (code[i] === "[") inClass = true;
+        else if (code[i] === "]") inClass = false;
+        else if (code[i] === "/" && !inClass) { i++; break; }
+        else if (code[i] === "\n") break;
+        i++;
+      }
+      while (i < n && /[a-z]/i.test(code[i])) i++;
+      tokens.push({ type: "regex", value: "" });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < n && /[A-Za-z0-9_$]/.test(code[end])) end++;
+      tokens.push({ type: "id", value: code.slice(i, end) });
+      i = end;
+      continue;
+    }
+    tokens.push({ type: "punct", value: ch });
+    i++;
+  }
+  return tokens;
+}
+
+function extractJsImports(code) {
+  const toks = tokenizeJs(code);
+  const specs = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    // require("...") or import("...")
+    if (t.type === "id" && (t.value === "require" || t.value === "import") && toks[i + 1]?.type === "punct" && toks[i + 1].value === "(") {
+      if (toks[i + 2]?.type === "str") specs.push(toks[i + 2].value);
+      continue;
+    }
+    // Static import/export statements
+    if (t.type === "id" && (t.value === "import" || t.value === "export")) {
+      const prev = toks[i - 1];
+      if (prev?.type === "punct" && prev.value === ".") continue; // property access like obj.import
+      // Side-effect import: import "mod"
+      if (t.value === "import" && toks[i + 1]?.type === "str") {
+        specs.push(toks[i + 1].value);
+        continue;
+      }
+      // Scan forward within this single import/export clause until ";" or a new statement boundary.
+      let depth = 0;
+      for (let j = i + 1; j < toks.length && j < i + 80; j++) {
+        const cur = toks[j];
+        if (cur.type === "punct" && (cur.value === "{" || cur.value === "(" || cur.value === "[")) depth++;
+        else if (cur.type === "punct" && (cur.value === "}" || cur.value === ")" || cur.value === "]")) depth = Math.max(0, depth - 1);
+        else if (depth === 0 && cur.type === "punct" && cur.value === ";") break;
+        else if (depth === 0 && cur.type === "id" && cur.value === "from" && toks[j + 1]?.type === "str") {
+          specs.push(toks[j + 1].value);
+          break;
+        } else if (depth === 0 && cur.type === "id" && (cur.value === "import" || cur.value === "export" || cur.value === "const" || cur.value === "let" || cur.value === "var" || cur.value === "function" || cur.value === "class" || cur.value === "interface" || cur.value === "default")) {
+          if (cur.value === "import" || cur.value === "export") break;
+          if (t.value === "export" && j === i + 1) break; // e.g. `export const a = 1;` has no `from`
+        }
+      }
+    }
+  }
+  return [...new Set(specs)];
+}
+
+function stripSimpleComments(code, ext) {
   if (ext === ".py") {
     return code
       .replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, (m) => m.replace(/[^\n]/g, " "))
       .replace(/#[^\n]*/g, "");
   }
-  // C-style languages (JS/TS/Go/Java/Kotlin/PHP): strip block and line comments without breaking URLs inside strings.
-  let out = "";
-  let i = 0;
-  let mode = null; // null | "'" | '"' | "`" | "//" | "/*"
-  while (i < code.length) {
-    const ch = code[i];
-    const next = code[i + 1];
-    if (mode === "//") {
-      if (ch === "\n") { mode = null; out += "\n"; }
-      i++;
-      continue;
-    }
-    if (mode === "/*") {
-      if (ch === "*" && next === "/") { mode = null; i += 2; continue; }
-      if (ch === "\n") out += "\n";
-      i++;
-      continue;
-    }
-    if (mode) {
-      out += ch;
-      if (ch === "\\" && i + 1 < code.length) { out += next; i += 2; continue; }
-      if (ch === mode) mode = null;
-      i++;
-      continue;
-    }
-    if (ch === "/" && next === "/") { mode = "//"; i += 2; continue; }
-    if (ch === "/" && next === "*") { mode = "/*"; i += 2; continue; }
-    if (ch === "'" || ch === '"' || ch === "`") { mode = ch; out += ch; i++; continue; }
-    out += ch;
-    i++;
-  }
-  return out;
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\n]*/g, "");
 }
 
 function extractRawImports(code, ext) {
-  const clean = stripCommentsAndStrings(code, ext);
+  if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i.test(ext)) return extractJsImports(code);
+  const clean = stripSimpleComments(code, ext);
   const specs = [];
-  if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i.test(ext)) {
-    // Only match statement-leading import/export or explicit require()/import() calls.
-    const esm = /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"'\n]+)["']/g;
-    for (const m of clean.matchAll(esm)) specs.push(m[1]);
-    const dyn = /\b(?:require|import)\s*\(\s*["']([^"'\n]+)["']\s*\)/g;
-    for (const m of clean.matchAll(dyn)) specs.push(m[1]);
-  } else if (ext === ".py") {
-    for (const m of clean.matchAll(/^\s*from\s+(\.*[A-Za-z0-9_.]+)\s+import\b/gm)) specs.push(m[1]);
+  if (ext === ".py") {
+    for (const m of clean.matchAll(/^\s*from\s+(\.*[A-Za-z0-9_.]*)\s+import\s+([^\n#]+)/gm)) {
+      const base = m[1];
+      if (!base) continue;
+      if (/^\.+$/.test(base)) {
+        // Relative package import: `from .. import infra, utils`
+        for (const item of m[2].replace(/[()]/g, "").split(",")) {
+          const name = item.trim().split(/\s+as\s+/)[0]?.trim();
+          if (name && name !== "*") specs.push(`${base}${name}`);
+        }
+      } else {
+        specs.push(base);
+      }
+    }
     for (const m of clean.matchAll(/^\s*import\s+([A-Za-z0-9_.,\s]+)/gm)) {
       for (const part of m[1].split(",")) {
         const mod = part.trim().split(/\s+as\s+/)[0]?.trim();
@@ -114,24 +248,32 @@ function extractRawImports(code, ext) {
   return [...new Set(specs)];
 }
 
-function resolveImport(spec, fromFile, fileSet, dirIndex) {
+function readGoModule(root) {
+  try {
+    const body = fs.readFileSync(path.join(root, "go.mod"), "utf8");
+    return body.match(/^\s*module\s+(\S+)/m)?.[1] ?? null;
+  } catch { return null; }
+}
+
+function resolveImportTargets(spec, fromFile, fileSet, dirIndex, goModule) {
   const ext = path.extname(fromFile).toLowerCase();
   if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i.test(ext)) {
-    if (!spec.startsWith(".") && !spec.startsWith("/")) return null;
-    const base = spec.startsWith("/")
+    if (!spec.startsWith(".") && !spec.startsWith("/")) return [];
+    const rawBase = spec.startsWith("/")
       ? spec.replace(/^\/+/, "")
       : path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec));
-    if (fileSet.has(base)) return base;
-    // Handle TS NodeNext importing `.js` pointing to `.ts`
+    const base = rawBase === "." ? "" : rawBase.replace(/\/+$/, "");
+    if (base && fileSet.has(base)) return [base];
     const noExt = base.replace(/\.(?:m?js|cjs|jsx)$/i, "");
+    const indexPrefix = base ? `${base}/index` : "index";
     for (const candidate of [
-      ...JS_EXTS.map((e) => `${base}${e}`),
-      ...JS_EXTS.map((e) => `${noExt}${e}`),
-      ...JS_EXTS.map((e) => `${base}/index${e}`),
+      ...(base ? JS_EXTS.map((e) => `${base}${e}`) : []),
+      ...(noExt ? JS_EXTS.map((e) => `${noExt}${e}`) : []),
+      ...JS_EXTS.map((e) => `${indexPrefix}${e}`),
     ]) {
-      if (fileSet.has(candidate)) return candidate;
+      if (fileSet.has(candidate)) return [candidate];
     }
-    return base;
+    return base ? [base] : [];
   }
   if (ext === ".py") {
     let base;
@@ -145,27 +287,34 @@ function resolveImport(spec, fromFile, fileSet, dirIndex) {
       base = spec.replace(/\./g, "/");
     }
     for (const candidate of [`${base}.py`, `${base}/__init__.py`]) {
-      if (fileSet.has(candidate)) return candidate;
+      if (fileSet.has(candidate)) return [candidate];
     }
-    return dirIndex.has(base) ? `${base}/` : null;
+    return dirIndex.has(base) ? dirIndex.get(base).filter((f) => f.endsWith(".py")) : [];
   }
   if (ext === ".go") {
-    const parts = spec.split("/");
-    for (let i = 0; i < parts.length; i++) {
-      const sub = parts.slice(i).join("/");
-      const found = dirIndex.get(sub);
-      if (found) return found;
+    if (goModule) {
+      if (spec !== goModule && !spec.startsWith(`${goModule}/`)) return [];
+      const sub = spec === goModule ? "." : spec.slice(goModule.length + 1);
+      return (dirIndex.get(sub) ?? []).filter((f) => f.endsWith(".go"));
     }
-    return null;
+    // Without go.mod, only match multi-segment module-like paths containing a dot in the first segment (domain/org/pkg).
+    const parts = spec.split("/");
+    if (parts.length < 2 || !parts[0].includes(".")) return [];
+    for (let i = 1; i < parts.length; i++) {
+      const sub = parts.slice(i).join("/");
+      const found = (dirIndex.get(sub) ?? []).filter((f) => f.endsWith(".go"));
+      if (found.length) return found;
+    }
+    return [];
   }
   if (ext === ".java" || ext === ".kt" || ext === ".php") {
     const slash = spec.replace(/[.\\]/g, "/");
     for (const f of fileSet) {
-      if (f.endsWith(`/${slash}.java`) || f.endsWith(`/${slash}.kt`) || f.endsWith(`/${slash}.php`) || f === `${slash}.java` || f === `${slash}.php`) return f;
+      if (f.endsWith(`/${slash}.java`) || f.endsWith(`/${slash}.kt`) || f.endsWith(`/${slash}.php`) || f === `${slash}.java` || f === `${slash}.php`) return [f];
     }
-    return null;
+    return [];
   }
-  return null;
+  return [];
 }
 
 export function validateArchConfig(arch) {
@@ -177,17 +326,17 @@ export function validateArchConfig(arch) {
   if (arch.noCycles !== undefined && typeof arch.noCycles !== "boolean") {
     return "arch.noCycles must be a boolean";
   }
-  if (arch.ignore !== undefined && (!Array.isArray(arch.ignore) || arch.ignore.some((p) => typeof p !== "string"))) {
-    return "arch.ignore must be an array of glob strings";
+  if (arch.ignore !== undefined && (!Array.isArray(arch.ignore) || arch.ignore.some((p) => typeof p !== "string" || !p.trim()))) {
+    return "arch.ignore must be an array of non-empty glob strings";
   }
   if (arch.layers !== undefined) {
     if (!Array.isArray(arch.layers)) return "arch.layers must be an array";
     for (const [idx, layer] of arch.layers.entries()) {
-      if (!layer || typeof layer !== "object" || typeof layer.from !== "string" || !Array.isArray(layer.forbid) || !layer.forbid.length || layer.forbid.some((p) => typeof p !== "string")) {
-        return `arch.layers[${idx}] must have string "from" and non-empty string[] "forbid"`;
+      if (!layer || typeof layer !== "object" || typeof layer.from !== "string" || !layer.from.trim() || !Array.isArray(layer.forbid) || !layer.forbid.length || layer.forbid.some((p) => typeof p !== "string" || !p.trim())) {
+        return `arch.layers[${idx}] must have non-empty string "from" and non-empty string[] "forbid"`;
       }
-      if (layer.allow !== undefined && (!Array.isArray(layer.allow) || layer.allow.some((p) => typeof p !== "string"))) {
-        return `arch.layers[${idx}].allow must be an array of strings`;
+      if (layer.allow !== undefined && (!Array.isArray(layer.allow) || layer.allow.some((p) => typeof p !== "string" || !p.trim()))) {
+        return `arch.layers[${idx}].allow must be an array of non-empty strings`;
       }
     }
   }
@@ -195,7 +344,7 @@ export function validateArchConfig(arch) {
 }
 
 function findCycles(graph) {
-  const color = new Map(); // 0=unvisited, 1=visiting, 2=done
+  const color = new Map();
   const stack = [];
   const seenKeys = new Set();
   const cycles = [];
@@ -243,8 +392,10 @@ export function checkArchitecture(root, arch) {
   const dirIndex = new Map();
   for (const f of allFiles) {
     const dir = path.posix.dirname(f);
-    if (dir && dir !== "." && !dirIndex.has(dir)) dirIndex.set(dir, f);
+    if (!dirIndex.has(dir)) dirIndex.set(dir, []);
+    dirIndex.get(dir).push(f);
   }
+  const goModule = readGoModule(root);
 
   const compiledLayers = (arch.layers ?? []).map((l) => ({
     from: matcher([l.from]),
@@ -255,6 +406,7 @@ export function checkArchitecture(root, arch) {
 
   const graph = new Map();
   const violations = [];
+  const seenLayerViol = new Set();
 
   for (const file of files) {
     let content;
@@ -275,17 +427,23 @@ export function checkArchitecture(root, arch) {
     const rawImports = extractRawImports(content, ext);
     const resolved = [];
     for (const spec of rawImports) {
-      const target = resolveImport(spec, file, fileSet, dirIndex);
-      if (!target || target === file) continue;
-      resolved.push(target);
-      for (const layer of compiledLayers) {
-        if (layer.from(file) && layer.forbid(target) && !layer.allow(target)) {
-          violations.push({
-            rule: "layer-violation",
-            file,
-            target,
-            message: `${file} illegally imports ${target} (rule: ${layer.raw.from} forbids ${layer.raw.forbid.join(", ")})`,
-          });
+      const targets = resolveImportTargets(spec, file, fileSet, dirIndex, goModule);
+      for (const target of targets) {
+        if (!target || target === file) continue;
+        resolved.push(target);
+        for (const layer of compiledLayers) {
+          if (layer.from(file) && layer.forbid(target) && !layer.allow(target)) {
+            const key = `${file}->${target}::${layer.raw.from}`;
+            if (!seenLayerViol.has(key)) {
+              seenLayerViol.add(key);
+              violations.push({
+                rule: "layer-violation",
+                file,
+                target,
+                message: `${file} illegally imports ${target} (rule: ${layer.raw.from} forbids ${layer.raw.forbid.join(", ")})`,
+              });
+            }
+          }
         }
       }
     }
@@ -335,7 +493,7 @@ function emit(payload, asJson) {
   process.stdout.write(`${lines.join("\n")}\n`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
   const { values: v } = parseArgs({ options: { json: { type: "boolean" }, dir: { type: "string" } } });
   const root = v.dir ? real(path.resolve(v.dir)) : inferRoot();
   const config = readConfig(root);

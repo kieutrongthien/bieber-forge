@@ -132,3 +132,51 @@ test("forge-arch returns empty (exit 0) when unconfigured, exit 1 on bad config,
   const findings = audit(dir).findings.filter((f) => f.code === "arch-config-invalid");
   assert.ok(findings.length >= 1, "audit must report arch-config-invalid");
 });
+
+test("forge-arch review regressions: side-effect imports, template/string/regex literals, trailing slash, Python from .. import, Go stdlib (C3, I2)", () => {
+  const dir = project({
+    "go.mod": "module example.com/app\n\ngo 1.22\n",
+    "src/domain/order.ts": [
+      "export const a = 1;",
+      'import "../infra/db";',
+      'export { ok } from "./ok";',
+    ].join("\n"),
+    "src/domain/ok.ts": [
+      'export const msg = "copied from \'../infra/db\'";',
+      'export const doc = `\nimport { db } from "../infra/db";\n`;',
+      "export const err = 'Never call require(\"../infra/db\")';",
+      'export const re = /"import from \'..\\/infra\\/db\'"/;',
+      "export const ok = true;\n",
+    ].join("\n"),
+    "src/domain/dir-imp.ts": 'import "../infra/";\nexport const d = 1;\n',
+    "src/infra/db.ts": "export const db = 1;\n",
+    "src/infra/index.ts": "export const idx = 1;\n",
+    "src/domain/py_mod.py": "from .. import infra\n",
+    "src/infra/__init__.py": "x = 1\n",
+    "internal/domain/svc.go": 'package domain\nimport (\n  "net/http"\n)\nvar _ = http.StatusOK\n',
+    "http/local.go": "package http\n",
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0");
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "node -e 0" },
+      arch: {
+        layers: [
+          { from: "src/domain/**", forbid: ["src/infra/**"] },
+          { from: "internal/domain/**", forbid: ["http/**"] },
+        ],
+      },
+    }),
+  });
+
+  const res = runArch(dir, ["--json"]);
+  assert.equal(res.code, 2, res.err);
+  const viols = res.json().violations;
+  assert.ok(viols.some((v) => v.file === "src/domain/order.ts" && v.target === "src/infra/db.ts"), "side-effect import after export must be caught");
+  assert.ok(viols.some((v) => v.file === "src/domain/dir-imp.ts" && v.target === "src/infra/index.ts"), "trailing slash index import must resolve");
+  assert.ok(viols.some((v) => v.file === "src/domain/py_mod.py"), "Python `from .. import infra` must be caught");
+  assert.ok(!viols.some((v) => v.file === "src/domain/ok.ts"), `strings/templates/regexes must NOT false-positive, got ${JSON.stringify(viols)}`);
+  assert.ok(!viols.some((v) => v.file === "internal/domain/svc.go"), "Go stdlib net/http must NOT false-match local http/");
+});

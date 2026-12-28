@@ -395,3 +395,31 @@ test("factory-loop enforces forge-arch backpressure on retry and records failove
   assert.equal(res.runs[0].failoverTo, "codex");
   assert.equal(res.runs[1].archPassed, true);
 });
+
+test("factory-loop review regressions: reviewer error does NOT skip review on retry and records rev failover telemetry (I3)", async () => {
+  const dir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": APPROVED_ROADMAP.replace("| S1.1 | Basic cart | REQ-01 | medium | todo | Adds item to cart |\n", ""),
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dir);
+
+  let revCalls = 0;
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxRetries: 2,
+    runner: {
+      runSlice: ({ slice }) => { markDone(dir, slice.id); return { usd: 0.2, seconds: 2, error: null }; },
+      runReviewer: () => {
+        revCalls++;
+        if (revCalls === 1) return { ready: false, findings: "HTTP 500", usd: 0.05, seconds: 1, error: "HTTP 500" };
+        return { ready: true, findings: "", usd: 0.1, seconds: 2, runtime: "codex", failoverFrom: "claude", failoverTo: "codex", error: null };
+      },
+    },
+  });
+  assert.equal(revCalls, 2, "reviewer error on attempt 1 MUST NOT set reviewed=true and skip review on attempt 2");
+  assert.equal(res.outcome, "milestone_demo");
+  assert.equal(res.runs[1].reviewFailoverFrom, "claude");
+  assert.equal(res.runs[1].passed, true);
+});

@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { git, main, print } from "./lib.mjs";
 
+const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+
 function resolveLogDir(dir) {
   const root = path.resolve(dir || ".");
   const common = git(root, "rev-parse", "--git-common-dir");
@@ -82,17 +84,18 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     const logSpent = Number.isFinite(data.spent) ? data.spent : 0;
     let attemptUsdSum = 0;
 
-    for (const r of data.runs) {
+    for (const [rIdx, r] of data.runs.entries()) {
       if (!r || typeof r !== "object") continue;
       const key = `${idx}::${r.milestone ?? ""}::${r.slice ?? ""}`;
       const st = sliceMap.get(key) ?? { attempts: 0, firstAttemptOk: false };
       st.attempts++;
       attemptUsdSum += Number.isFinite(r.usd) ? r.usd : 0;
-      totalSeconds += Number.isFinite(r.seconds) ? r.seconds : 0;
+      totalSeconds += (Number.isFinite(r.seconds) ? r.seconds : 0) + (Number.isFinite(r.reviewSeconds) ? r.reviewSeconds : 0);
       if (r.failoverFrom && r.failoverTo) failovers++;
+      if (r.reviewFailoverFrom && r.reviewFailoverTo) failovers++;
 
       let failedGate = false;
-      if (r.error) {
+      if (r.error || r.reviewError) {
         gateFailures.error++;
         failedGate = true;
       }
@@ -104,19 +107,23 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
       if (r.archPassed === false) {
         gateFailures.arch++;
         failedGate = true;
-        for (const v of (r.archViolations ?? ["[arch] violation"])) bumpSymptom("arch", normalizeArchPattern(v));
+        const viols = Array.isArray(r.archViolations) ? r.archViolations.filter((v) => typeof v === "string" && v.trim()) : [];
+        for (const v of (viols.length ? viols : ["[arch] violation"])) bumpSymptom("arch", normalizeArchPattern(v));
       }
       if (r.holdoutPassed === false) {
         gateFailures.holdout++;
         failedGate = true;
-        for (const s of (r.holdoutSymptoms ?? ["holdout failure"])) bumpSymptom("holdout", normalizeHoldoutPattern(s));
+        const syms = Array.isArray(r.holdoutSymptoms) ? r.holdoutSymptoms.filter((s) => typeof s === "string" && s.trim()) : [];
+        for (const s of (syms.length ? syms : ["holdout failure"])) bumpSymptom("holdout", normalizeHoldoutPattern(s));
       }
       if (r.reviewReady === false) {
         gateFailures.reviewer++;
         failedGate = true;
         bumpSymptom("reviewer", "independent reviewer not_ready");
       }
-      if (r.attempt === 1 && !failedGate) st.firstAttemptOk = true;
+      const isLastInBlockedRun = data.outcome === "blocked" && rIdx === data.runs.length - 1;
+      const explicitPass = r.passed === true || (r.passed === undefined && !failedGate && !isLastInBlockedRun);
+      if (r.attempt === 1 && !failedGate && explicitPass) st.firstAttemptOk = true;
       sliceMap.set(key, st);
     }
 
@@ -156,7 +163,10 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
 }
 
 function formatMarkdown(r) {
-  if (!r.runsAnalyzed) return "bieber-forge loop-report: no loop runs recorded under .git/forge/loop-runs/.\n";
+  if (!r.runsAnalyzed) {
+    if (r.corruptedLogs) return `bieber-forge loop-report: 0 valid runs (${r.corruptedLogs} corrupted log file${r.corruptedLogs === 1 ? "" : "s"} skipped under .git/forge/loop-runs/).\n`;
+    return "bieber-forge loop-report: no loop runs recorded under .git/forge/loop-runs/.\n";
+  }
   const lines = [
     `Loop telemetry (${r.runsAnalyzed} run${r.runsAnalyzed === 1 ? "" : "s"}${r.corruptedLogs ? `, ${r.corruptedLogs} corrupted skipped` : ""}):`,
     `- Slices: ${r.slicesFirstPass}/${r.slicesAttempted} first-pass (${r.firstPassYield}% First-Pass Yield)`,
@@ -170,7 +180,7 @@ function formatMarkdown(r) {
   return `${lines.join("\n")}\n`;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
   main(() => {
     const { values: v } = parseArgs({ options: { dir: { type: "string", default: "." }, all: { type: "boolean" }, json: { type: "boolean" } } });
     const report = analyzeLoopRuns(v.dir, { all: Boolean(v.all) });

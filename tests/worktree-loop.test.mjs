@@ -130,3 +130,70 @@ test("factory-loop --worktree --rollback-on-fail preserves Slice 1 commit and ro
     if (res.worktreeDir) removeLoopWorktree(dir, res.worktreeDir);
   }
 });
+
+test("worktree review regressions: personal mode --worktree, non-ignored secret not committed, .GIT uppercase blocked, rollback-on-fail guard (C5, C6, I1)", async () => {
+  // C6: --rollback-on-fail without --worktree and without --commit-slices must reject upfront.
+  const noWt = project({ "a.js": "1\n", "docs/roadmap.md": ROADMAP });
+  apply(noWt, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(noWt);
+  await assert.rejects(
+    () => runFactoryLoop({ dir: noWt, milestone: "M1", rollbackOnFail: true, runner: {} }),
+    /rollback-on-fail.*worktree|commit-slices/i,
+  );
+
+  // C5: personal mode --worktree must carry excluded .claude/roadmap.md & forge.local.json into worktree and succeed.
+  const personal = project({ "a.js": "export const v = 1;\n" });
+  apply(personal, "--mode", "personal", "--check", "node -e 0", "--holdout", "off");
+  put(personal, { ".claude/roadmap.md": ROADMAP });
+  const rPers = await runFactoryLoop({
+    dir: personal,
+    milestone: "M1",
+    maxSlices: 1,
+    worktree: true,
+    runner: {
+      runSlice: ({ dir: wtDir, slice }) => {
+        const f = path.join(wtDir, ".claude/roadmap.md");
+        fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("| todo |", "| done |"));
+        put(wtDir, { "p.js": "export const p = 1;\n" });
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  try {
+    assert.equal(rPers.outcome, "max_slices_reached", `personal --worktree failed: ${rPers.reason}`);
+  } finally {
+    if (rPers.worktreeDir) removeLoopWorktree(personal, rPers.worktreeDir);
+  }
+
+  // I1: Unignored file listed in .worktreeinclude MUST NOT be copied & committed, and .GIT/config (uppercase) MUST be skipped.
+  const incDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": ROADMAP,
+    ".gitignore": ".env.ignored\n",
+    ".worktreeinclude": ".env.ignored\nunignored-secret.txt\n.GIT/config\n",
+  });
+  put(incDir, { ".env.ignored": "OK=1\n" });
+  apply(incDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(incDir);
+  put(incDir, { "unignored-secret.txt": "TOP_SECRET=1\n" });
+  const rInc = await runFactoryLoop({
+    dir: incDir,
+    milestone: "M1",
+    maxSlices: 1,
+    worktree: true,
+    runner: {
+      runSlice: ({ dir: wtDir, slice }) => {
+        put(wtDir, { "ok.js": "1\n" });
+        markDone(wtDir, slice.id);
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  try {
+    assert.equal(rInc.outcome, "max_slices_reached");
+    assert.ok(rInc.skippedUnsafeInclude.includes(".GIT/config"), "case-insensitive .GIT must be blocked");
+    assert.equal(fs.existsSync(path.join(rInc.worktreeDir, "unignored-secret.txt")), false, "unignored file must NOT be copied into worktree and committed");
+  } finally {
+    if (rInc.worktreeDir) removeLoopWorktree(incDir, rInc.worktreeDir);
+  }
+});
