@@ -107,13 +107,14 @@ export function audit(dir) {
     ? (forge.config.holdout.dir || ".forge-holdouts").replace(/\\/g, "/").replace(/^\.\/+|\/+$/g, "")
     : exists(dir, ".forge-holdouts") ? ".forge-holdouts" : null;
   if (repoHoldout) {
+    const winHoldout = repoHoldout.replace(/\//g, "\\");
     const hasRead = holdoutDenies.includes(`Read(./${repoHoldout}/**)`);
     const hasEdit = holdoutDenies.includes(`Edit(./${repoHoldout}/**)`);
     const hasWrite = holdoutDenies.includes(`Write(./${repoHoldout}/**)`);
-    const hasBash = holdoutDenies.some((r) => r.startsWith("Bash(") && r.includes(repoHoldout));
-    const hasPs = holdoutDenies.some((r) => r.startsWith("PowerShell(") && r.includes(repoHoldout));
+    const hasBash = holdoutDenies.includes(`Bash(*${repoHoldout}/*)`);
+    const hasPs = holdoutDenies.includes(`PowerShell(*${winHoldout}\\*)`);
     if (!hasRead || !hasEdit || !hasWrite || !hasBash || !hasPs) {
-      add("error", "holdout-unprotected", repoHoldout, `Repo holdout folder "${repoHoldout}" is missing required Read/Edit/Write/Bash/PowerShell deny rules${forge.mode === "shared" ? " in .claude/settings.json" : ""}, so the builder agent can peek at or alter holdout tests.`, `Run apply.mjs --dir . --holdout-dir ${repoHoldout} (or switch to external mode with --holdout external).`);
+      add("error", "holdout-unprotected", repoHoldout, `Repo holdout folder "${repoHoldout}" is missing required hardened Read/Edit/Write/Bash/PowerShell deny rules${forge.mode === "shared" ? " in .claude/settings.json" : ""}, so the builder agent can peek at or alter holdout tests.`, `Run apply.mjs --dir . --holdout-dir ${repoHoldout} (or switch to external mode with --holdout external).`);
     }
   }
   const env = envFiles(dir);
@@ -229,7 +230,10 @@ export function audit(dir) {
     }
   }
 
-  const { servers: mcp, source: mcpSource } = activeMcpServers(dir, [settings[".claude/settings.local.json"], settings[".claude/settings.json"]]);
+  const { servers: mcp, source: mcpSource } = activeMcpServers(dir, [
+    [".claude/settings.local.json", settings[".claude/settings.local.json"]],
+    [".claude/settings.json", settings[".claude/settings.json"]],
+  ]);
   const cliDupes = mcp.filter((name) => LOCAL_CLI_MCP.test(name));
   if (mcp.length >= MCP_BLOAT_COUNT || cliDupes.length) {
     const reasons = [
@@ -290,13 +294,13 @@ function validateArch(arch) {
 }
 
 /** Active MCP server names across project and user settings. Returns names only, never credentials or env values. */
-function activeMcpServers(dir, projectSettings) {
+function activeMcpServers(dir, projectSettingPairs) {
   const names = new Set();
-  let source = ".claude/settings.json";
+  let source = null;
   const addFrom = (obj, label) => {
     if (!obj || typeof obj !== "object") return;
     const keys = Object.keys(obj.mcpServers ?? {});
-    if (keys.length && source === ".claude/settings.json") source = label;
+    if (keys.length && !source) source = label;
     for (const key of keys) names.add(key);
   };
   try { addFrom(readJson(path.join(dir, ".mcp.json")), ".mcp.json"); } catch { /* bad json reported separately if needed */ }
@@ -312,9 +316,9 @@ function activeMcpServers(dir, projectSettings) {
     const proj = cj?.projects?.[abs] ?? cj?.projects?.[posix(abs)];
     addFrom(proj, "~/.claude.json");
   } catch { /* ignore */ }
-  for (const s of projectSettings.filter(Boolean)) addFrom(s, ".claude/settings.json");
-  const disabled = new Set(projectSettings.filter(Boolean).flatMap((s) => s.disabledMcpjsonServers ?? []));
-  return { servers: [...names].filter((n) => !disabled.has(n)), source };
+  for (const [label, s] of projectSettingPairs) if (s) addFrom(s, label);
+  const disabled = new Set(projectSettingPairs.flatMap(([, s]) => s?.disabledMcpjsonServers ?? []));
+  return { servers: [...names].filter((n) => !disabled.has(n)), source: source ?? ".claude/settings.json" };
 }
 
 /** Enabled plugins that compete with this one. The project's settings win over the user's. */

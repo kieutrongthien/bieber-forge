@@ -135,7 +135,7 @@ main(() => {
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
     if (v.holdout === "off") forge.holdout = false;
-    else forge.holdout = { mode: "external" };
+    else forge.holdout = { mode: "external", ...(forge.holdout?.projectId ? { projectId: forge.holdout.projectId } : {}) };
   }
   if (v["holdout-dir"] !== undefined) {
     const raw = v["holdout-dir"].trim();
@@ -144,7 +144,8 @@ main(() => {
     const rel = path.relative(dir, target);
     const relPosix = rel.split(path.sep).join("/");
     if (!rel) throw new Error(`--holdout-dir cannot point to the project root, got "${raw}"`);
-    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+    const escapes = rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+    if (!escapes) {
       forge.holdout = { mode: "repo", dir: relPosix };
     } else if (path.isAbsolute(raw)) {
       forge.holdout = { mode: "external", dir: target };

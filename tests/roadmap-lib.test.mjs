@@ -86,3 +86,30 @@ Status: **approved** 2026-12-28
   assert.equal(r.milestones[0].slices[0].status, "in_progress");
   assert.equal(nextSlice(r, "M1").slice.id, "S1.1");
 });
+
+test("parseRoadmap resets non-slice table headers on blank line and ignores ### headings outside ## Milestones (Task 6)", () => {
+  const md = `# Roadmap
+Status: approved 2026-12-28
+
+## Milestones
+
+### M1 — Core
+
+| Note | Detail |
+| --- | --- |
+| Owner | PO |
+
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| S1.1 | Auth | REQ-01 | medium | todo | Signs in |
+
+## Notes
+
+### Out-of-scope thoughts
+Nothing here.
+`;
+  const r = parseRoadmap(md);
+  assert.equal(r.milestones.length, 1, "### under ## Notes must NOT create a fake 0-slice milestone");
+  assert.equal(r.milestones[0].slices.length, 1, "blank line between non-slice table and slice table must reset headers");
+  assert.equal(r.milestones[0].slices[0].id, "S1.1");
+});

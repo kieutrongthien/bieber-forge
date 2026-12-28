@@ -176,3 +176,19 @@ test("forge-holdout isolates foreign forge.local.json and monorepo sibling CLAUD
   assert.equal(rB.code, 2, "app-b holdout must run app-b manifest even when CLAUDE_PROJECT_DIR=app-a");
   assert.equal(rB.json().results[0].id, "H-B");
 });
+
+test("forge-holdout --all skips malformed null entries cleanly and caps revealed output tail (Task 6)", () => {
+  const dir = project({ "a.js": "1\n" });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  put(dir, {
+    ".forge-holdouts/manifest.json": JSON.stringify({
+      version: 1,
+      scenarios: [null, { id: "H-1", req: "REQ-01", command: "node -e \"console.log('X'.repeat(9000)); process.exit(1)\"", symptomOnFail: "Too big" }],
+    }),
+  });
+  const res = runHoldout(dir, ["--all", "--reveal", "--json"]);
+  assert.equal(res.code, 2, res.err);
+  const data = res.json();
+  assert.equal(data.total, 1);
+  assert.ok(data.results[0].output.length <= 4000);
+});
