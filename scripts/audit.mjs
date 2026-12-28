@@ -92,6 +92,8 @@ export function audit(dir) {
   let forge = { mode: null, config: {} };
   try { forge = forgeConfig(dir); } catch (e) { add("error", "bad-json", ".claude/forge.json", e.message, "Fix the syntax."); }
   const check = forge.config.check;
+  const archErr = validateArch(forge.config.arch);
+  if (archErr) add("error", "arch-config-invalid", ".claude/forge.json", `Invalid arch fitness config: ${archErr}.`, "Fix the arch section in .claude/forge.json (maxFileLines, noCycles, ignore, layers).");
   const hasStop = all.some((s) => (s.hooks?.Stop ?? []).length);
   const code = files.some((f) => /\.(ts|tsx|js|jsx|mjs|vue|php|java|kt|rs|go|py|cs|gd)$/.test(f) && !f.startsWith(".claude/"));
   if (check?.command && !hasStop) add("error", "check-not-wired", ".claude/forge.json", "A check command is set, but no Stop hook runs it.", "Run apply.mjs again.");
@@ -266,6 +268,25 @@ export function audit(dir) {
 
   return { mode: forge.mode, brief, briefConfirmed: brief ? /^Status:\s*confirmed/m.test(text(brief)) : false, instructions, check: check?.command ?? null,
     errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warn").length, findings };
+}
+
+/** Validates optional forge.json -> arch fitness configuration. */
+function validateArch(arch) {
+  if (arch === undefined || arch === null || arch === false) return null;
+  if (typeof arch !== "object" || Array.isArray(arch)) return "arch must be an object or false";
+  if (arch.maxFileLines !== undefined && (!Number.isInteger(arch.maxFileLines) || arch.maxFileLines < 1)) return "maxFileLines must be a positive integer";
+  if (arch.noCycles !== undefined && typeof arch.noCycles !== "boolean") return "noCycles must be a boolean";
+  if (arch.ignore !== undefined && (!Array.isArray(arch.ignore) || arch.ignore.some((p) => typeof p !== "string"))) return "ignore must be an array of glob strings";
+  if (arch.layers !== undefined) {
+    if (!Array.isArray(arch.layers)) return "layers must be an array";
+    for (const [i, l] of arch.layers.entries()) {
+      if (!l || typeof l !== "object" || typeof l.from !== "string" || !Array.isArray(l.forbid) || !l.forbid.length || l.forbid.some((p) => typeof p !== "string")) {
+        return `layers[${i}] must have string "from" and non-empty string[] "forbid"`;
+      }
+      if (l.allow !== undefined && (!Array.isArray(l.allow) || l.allow.some((p) => typeof p !== "string"))) return `layers[${i}].allow must be string[]`;
+    }
+  }
+  return null;
 }
 
 /** Active MCP server names across project and user settings. Returns names only, never credentials or env values. */
