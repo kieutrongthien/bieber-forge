@@ -11,6 +11,9 @@ import { exists, forgeConfig, git, listFiles, main, print, readJson, readText } 
 
 const CODEX_LIMIT = 32 * 1024;
 const LINE_LIMIT = 200;
+const UNSCOPED_RULES_TOKEN_LIMIT = 2000;
+const MCP_BLOAT_COUNT = 5;
+const LOCAL_CLI_MCP = /^(git|github|filesystem|fs|shell|terminal|bash|command)$/i;
 const TODO = /\[FILL:/;
 /** Plugins with their own process or style in every session. Matched against the part of the id before the @. */
 const PROCESS_PLUGINS = /^(superpowers|ponytail|caveman|mattpocock-skills|bmad[\w-]*|gsd|get-shit-done|compound-engineering|gstack|spec-kit)$/i;
@@ -38,6 +41,14 @@ export function audit(dir) {
     if (f === "AGENTS.md" && bytes > CODEX_LIMIT) add("error", "too-big-for-codex", f, `${bytes} bytes. Codex stops reading at ${CODEX_LIMIT} bytes by default, so the end of the file is lost.`, "Move detail to docs/ and leave a pointer.");
     if (lines > LINE_LIMIT || bytes > 20000) add("warn", "too-long", f, `${lines} lines, ${bytes} bytes, loaded in every session.`, "Move detail to docs/ or .claude/rules/ and leave a pointer.");
     if (TODO.test(body)) add("error", "placeholder", f, "A template placeholder [FILL: ...] was left in the file.", "Fill it in or delete the line.");
+    const cleanBody = body.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").replace(/<!--[\s\S]*?-->/g, "");
+    if (
+      /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(cleanBody)
+      || /^(?:Current|Last)\s+(?:commit|updated)\s*:/mi.test(cleanBody)
+      || /^##\s+(?:Current\s+Status|Now)\b/mi.test(cleanBody)
+    ) {
+      add("warn", "cache-buster-in-instructions", f, "Volatile timestamp, commit, or live status inside an always-loaded instruction file invalidates prefix prompt caches.", "Move volatile session state to .claude/HANDOFF.md and keep instruction files static.");
+    }
     for (const { ref, sure } of deadReferences(dir, f, body, files)) {
       add(sure ? "error" : "warn", "dead-reference", f, `Points to "${ref}", which does not exist.`, sure ? "Fix the path or delete the line." : "Fix the path, or leave it if the file is meant to be created later.");
     }
@@ -201,8 +212,56 @@ export function audit(dir) {
     }
   }
 
+  const mcp = activeMcpServers(dir, [settings[".claude/settings.local.json"], settings[".claude/settings.json"]]);
+  const cliDupes = mcp.filter((name) => LOCAL_CLI_MCP.test(name));
+  if (mcp.length >= MCP_BLOAT_COUNT || cliDupes.length) {
+    const reasons = [
+      ...(mcp.length >= MCP_BLOAT_COUNT ? [`${mcp.length} MCP servers enabled (high upfront schema token tax)`] : []),
+      ...(cliDupes.length ? [`MCP server(s) duplicating local CLI tools: ${cliDupes.join(", ")}`] : []),
+    ];
+    add("warn", "mcp-bloat", exists(dir, ".mcp.json") ? ".mcp.json" : ".claude/settings.json", `${reasons.join("; ")}.`, "Prefer CLI tools in the local inner loop and disable unused MCP servers for this project.");
+  }
+
+  const rulesDir = path.join(dir, ".claude/rules");
+  if (fs.existsSync(rulesDir)) {
+    const unscoped = [];
+    let unscopedTokens = 0;
+    for (const name of fs.readdirSync(rulesDir).filter((r) => r.endsWith(".md"))) {
+      const rel = `.claude/rules/${name}`;
+      const body = text(rel) ?? "";
+      const front = body.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+      if (!/^paths\s*:/m.test(front)) {
+        const tok = Math.ceil(Buffer.byteLength(body, "utf8") / 4);
+        unscopedTokens += tok;
+        unscoped.push({ rel, tok });
+      }
+    }
+    if (unscopedTokens > UNSCOPED_RULES_TOKEN_LIMIT) {
+      const biggest = unscoped.sort((a, b) => b.tok - a.tok).slice(0, 3).map((x) => `${x.rel} (~${x.tok} tok)`).join(", ");
+      add("warn", "unscoped-rules-bloat", ".claude/rules", `Unscoped rule files without paths: load in every session (~${unscopedTokens} tokens: ${biggest}).`, "Add paths: frontmatter to scope rules to specific folders or move detail to docs/.");
+    }
+  }
+
   return { mode: forge.mode, brief, briefConfirmed: brief ? /^Status:\s*confirmed/m.test(text(brief)) : false, instructions, check: check?.command ?? null,
     errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warn").length, findings };
+}
+
+/** Active MCP server names across project and user settings. Returns names only, never credentials or env values. */
+function activeMcpServers(dir, projectSettings) {
+  const names = new Set();
+  const addFrom = (obj) => {
+    if (!obj || typeof obj !== "object") return;
+    for (const key of Object.keys(obj.mcpServers ?? {})) names.add(key);
+  };
+  try { addFrom(readJson(path.join(dir, ".mcp.json"))); } catch { /* bad json reported separately if needed */ }
+  const cfgDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  try { addFrom(readJson(path.join(cfgDir, "settings.json"))); } catch { /* ignore */ }
+  if (!process.env.CLAUDE_CONFIG_DIR) {
+    try { addFrom(readJson(path.join(os.homedir(), ".claude.json"))); } catch { /* ignore */ }
+  }
+  for (const s of projectSettings.filter(Boolean)) addFrom(s);
+  const disabled = new Set(projectSettings.filter(Boolean).flatMap((s) => s.disabledMcpjsonServers ?? []));
+  return [...names].filter((n) => !disabled.has(n));
 }
 
 /** Enabled plugins that compete with this one. The project's settings win over the user's. */

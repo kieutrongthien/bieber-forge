@@ -367,6 +367,70 @@ test("audit: hardened factory checks (exact 100 lines, backticked/prefix Slice I
   assert.equal(audit(prefixDir).findings.filter((f) => f.code === "work-file-stale").length, 0, "S1.1-hotfix done must not mark S1.1 stale");
 });
 
+test("audit: reports mcp-bloat without leaking MCP secrets from .mcp.json", () => {
+  const bloated = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".mcp.json": JSON.stringify({
+      mcpServers: {
+        filesystem: { command: "npx", env: { API_TOKEN: "super-secret-999" } },
+        figma: { command: "npx" },
+        sentry: { command: "npx" },
+        linear: { command: "npx" },
+        notion: { command: "npx" },
+      },
+    }),
+  });
+  const res = run(ROOT, script("audit.mjs"), [bloated]);
+  const findings = res.json().findings.filter((f) => f.code === "mcp-bloat");
+  assert.ok(findings.length >= 1, "expected mcp-bloat warning");
+  assert.doesNotMatch(res.out, /super-secret-999/, "must never leak MCP env values");
+
+  const lean = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".mcp.json": JSON.stringify({ mcpServers: { figma: { command: "npx" }, sentry: { command: "npx" } } }),
+  });
+  assert.ok(!codes(lean, "warn").includes("mcp-bloat"));
+});
+
+test("audit: reports cache-buster-in-instructions on volatile timestamps or status sections in AGENTS.md", () => {
+  const volatile = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\nLast updated: 2026-12-28 14:30\n## Current Status\nWorking on auth.\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+  });
+  assert.ok(codes(volatile, "warn").includes("cache-buster-in-instructions"));
+
+  const clean = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n```txt\nLast updated: 2026-12-28 14:30\n```\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+  });
+  assert.ok(!codes(clean, "warn").includes("cache-buster-in-instructions"));
+});
+
+test("audit: reports unscoped-rules-bloat when .claude/rules/*.md without paths: exceed 2,000 tokens", () => {
+  const big = "rule line ".repeat(900);
+  const unscoped = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules/global.md": big,
+  });
+  assert.ok(codes(unscoped, "warn").includes("unscoped-rules-bloat"));
+
+  const scoped = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules/scoped.md": `---\npaths:\n  - "src/**"\n---\n${big}`,
+  });
+  assert.ok(!codes(scoped, "warn").includes("unscoped-rules-bloat"));
+});
+
 test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {
   const shared = project({
     "a.js": "1\n",
