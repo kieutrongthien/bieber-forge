@@ -1,0 +1,1 @@
+Fix the payroll bug where overtime is taxed at 20% instead of the flat 10% rate on total gross pay, while keeping all intentional legacy behavior intact and adding characterization + regression tests.

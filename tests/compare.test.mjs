@@ -41,11 +41,12 @@ test("benchmark: an overlay wins over the folder under it, and no cases are copi
   put(under, "both.md", "under");
   put(under, "evals/case/prompt.md", "under");
   put(under, "evals-holdout/case/prompt.md", "under");
+  put(under, "evals-factory/case/prompt.md", "under");
   put(over, "both.md", "over");
   put(over, "hooks/hooks.json", "over");
   overlayPlugin(target, `${under}+${over}`);
   assert.deepEqual(["only.md", "both.md", "hooks/hooks.json"].map((f) => fs.readFileSync(path.join(target, f), "utf8")), ["under", "over", "over"]);
-  assert.equal(fs.existsSync(path.join(target, "evals")) || fs.existsSync(path.join(target, "evals-holdout")), false);
+  assert.equal(fs.existsSync(path.join(target, "evals")) || fs.existsSync(path.join(target, "evals-holdout")) || fs.existsSync(path.join(target, "evals-factory")), false);
 });
 
 test("benchmark: the holdout cases are a set of their own, outside what the command finds by default", () => {
@@ -59,4 +60,16 @@ test("benchmark: the holdout cases are a set of their own, outside what the comm
     assert.ok(fs.readdirSync(path.join(holdout.dir, c, "graders")).length >= 2, c);
   }
   assert.throws(() => casesOf("other"), /no set other/);
+});
+
+test("benchmark: the factory cases are a set of their own with valid fixtures, prompts, and graders", () => {
+  const dev = casesOf("dev"), factory = casesOf("factory");
+  assert.ok(factory.cases.length >= 5, `expected >= 5 factory cases, got ${factory.cases.length}`);
+  assert.equal(factory.cases.some((c) => dev.cases.includes(c)), false);
+  for (const c of factory.cases) {
+    assert.ok(fs.existsSync(path.join(factory.dir, c, "case.yaml")), `${c}/case.yaml`);
+    assert.ok(fs.existsSync(path.join(factory.dir, c, "fixture.sh")), `${c}/fixture.sh`);
+    assert.ok(fs.existsSync(path.join(factory.dir, c, "prompt.md")), `${c}/prompt.md`);
+    assert.ok(fs.readdirSync(path.join(factory.dir, c, "graders")).filter((g) => g.endsWith(".md")).length >= 3, `${c}/graders`);
+  }
 });

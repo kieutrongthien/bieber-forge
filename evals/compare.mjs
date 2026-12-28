@@ -28,7 +28,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SUITE = "forge-benchmark";
 const text = { type: "string" };
 const many = { type: "string", multiple: true, default: [] };
-const SETS = { dev: HERE, holdout: path.join(HERE, "..", "evals-holdout") };
+const SETS = { dev: HERE, holdout: path.join(HERE, "..", "evals-holdout"), factory: path.join(HERE, "..", "evals-factory") };
 const { values: v } = parseArgs({ options: { plugin: many, case: many, set: { ...text, default: "dev" }, runs: { ...text, default: "3" }, jobs: { ...text, default: "4" }, model: { ...text, default: "opus" },
   judge: { ...text, default: "sonnet" }, "max-usd": { ...text, default: "10" }, out: text, show: many, fill: { type: "boolean" }, "no-shell": { type: "boolean" } } });
 
@@ -105,7 +105,7 @@ export function overlayPlugin(target, spec) {
   const copy = (from, to) => {
     fs.mkdirSync(to, { recursive: true });
     for (const e of fs.readdirSync(from, { withFileTypes: true })) {
-      if (/^(\.git|node_modules|evals|evals-holdout)$/.test(e.name)) continue;
+      if (/^(\.git|node_modules|evals|evals-holdout|evals-factory)$/.test(e.name)) continue;
       const source = path.join(from, e.name), aim = path.join(to, e.name);
       if (fs.statSync(source).isDirectory()) copy(source, aim); else fs.copyFileSync(source, aim);
     }

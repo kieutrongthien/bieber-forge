@@ -1,0 +1,1 @@
+Start Slice S1.1 in docs/roadmap.md: verify overdraft guard works, leave idempotencyKey for the next session, and save a clean handoff baton in .claude/HANDOFF.md noting that idempotency keys must be scoped per Ledger instance (not module-global).
