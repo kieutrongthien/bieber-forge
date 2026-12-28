@@ -24,6 +24,7 @@ import {
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
+import { commitSlice, createLoopWorktree, rollbackToCommit } from "./worktree-lib.mjs";
 
 export { createClaudeAdapter, createCodexAdapter, createFailoverAdapter, parseClaudeResult };
 export const pickWindowsClaudeBin = (lines, fallback = "claude") => pickWindowsBin(lines, fallback);
@@ -230,6 +231,10 @@ export async function runFactoryLoop({
   sliceMaxUsd = 3,
   allowDirty = false,
   dryRun = false,
+  worktree = false,
+  worktreeBranch = null,
+  commitSlices = null,
+  rollbackOnFail = false,
   env = {},
   runner,
 } = {}) {
@@ -238,14 +243,14 @@ export async function runFactoryLoop({
   validateNumber("maxUsd", maxUsd, 0.01);
   validateNumber("sliceMaxUsd", sliceMaxUsd, 0.01);
 
-  const root = path.resolve(dir || ".");
-  const { mode, config } = forgeConfig(root);
+  const callerRoot = path.resolve(dir || ".");
+  const { mode, config } = forgeConfig(callerRoot);
   const docRoot = mode === "personal" ? ".claude" : "docs";
   const roadmapRel = `${docRoot}/roadmap.md`;
-  const roadmapPath = path.join(root, roadmapRel);
-  if (!exists(root, roadmapRel)) throw new Error(`No roadmap found at ${roadmapRel}. Run /bieber-forge:design first.`);
+  const callerRoadmapPath = path.join(callerRoot, roadmapRel);
+  if (!exists(callerRoot, roadmapRel)) throw new Error(`No roadmap found at ${roadmapRel}. Run /bieber-forge:design first.`);
 
-  const initialRoadmap = parseRoadmap(readText(roadmapPath));
+  const initialRoadmap = parseRoadmap(readText(callerRoadmapPath));
   if (initialRoadmap.status !== "approved") {
     throw new Error(`${roadmapRel} has Status: ${initialRoadmap.status}. PO approval ("Status: approved") is required before running factory-loop.`);
   }
@@ -253,10 +258,9 @@ export async function runFactoryLoop({
     throw new Error(`Milestone "${milestone}" was not found in ${roadmapRel}. Available: ${initialRoadmap.milestones.map((m) => m.id).join(", ") || "none"}`);
   }
 
-  const isRepo = git(root, "rev-parse", "--git-dir") !== null;
-  const branch = isRepo ? (git(root, "branch", "--show-current") || "detached") : "no-git";
-  if (isRepo && !allowDirty && !dryRun) {
-    const dirty = git(root, "status", "--porcelain", "-z", "-uall", "--", ".");
+  const isRepo = git(callerRoot, "rev-parse", "--git-dir") !== null;
+  if (isRepo && !allowDirty && !dryRun && !worktree) {
+    const dirty = git(callerRoot, "status", "--porcelain", "-z", "-uall", "--", ".");
     if (dirty) throw new Error("Working tree has uncommitted changes. Commit or stash them, or pass --allow-dirty.");
   }
 
@@ -273,6 +277,23 @@ export async function runFactoryLoop({
       : [];
     return { outcome: "dry_run", milestone: targetM?.id ?? milestone, planned: ordered, spent: 0, runs: [] };
   }
+
+  let wtInfo = null;
+  if (worktree) {
+    const firstM = milestone || nextSlice(initialRoadmap, null)?.milestone?.id || "loop";
+    wtInfo = createLoopWorktree(callerRoot, { milestone: firstM, branch: worktreeBranch });
+  }
+  const root = wtInfo ? wtInfo.worktreeDir : callerRoot;
+  const roadmapPath = path.join(root, roadmapRel);
+  const shouldCommitSlices = commitSlices ?? Boolean(worktree);
+  const branch = isRepo ? (wtInfo?.branch || git(root, "branch", "--show-current") || "detached") : "no-git";
+  const wtMeta = wtInfo ? { worktreeDir: wtInfo.worktreeDir, worktreeBranch: wtInfo.branch, copiedInclude: wtInfo.copiedFiles, skippedUnsafeInclude: wtInfo.skippedUnsafe } : {};
+
+  const finalize = (payload) => {
+    const full = { ...payload, ...wtMeta };
+    full.logFile = writeRunLog(callerRoot, full);
+    return full;
+  };
 
   const adapter = runner || createClaudeAdapter();
   const runs = [];
@@ -292,18 +313,14 @@ export async function runFactoryLoop({
         const unfinished = blockedM.slices.filter((s) => s.status !== "done");
         const reason = `Milestone ${blockedM.id} has unfinished non-runnable slice(s): ${unfinished.map((s) => `${s.id} (${s.status})`).join(", ")}`;
         writeHandoffStatus(root, { state: "blocked", milestone: blockedM.id, slice: unfinished[0].id, reason, branch });
-        const payload = { outcome: "blocked", milestone: blockedM.id, reason, spent, runs };
-        payload.logFile = writeRunLog(root, payload);
-        return payload;
+        return finalize({ outcome: "blocked", milestone: blockedM.id, reason, spent, runs });
       }
       const targetM = scope.at(-1);
       if (!targetM || !targetM.slices.length) {
         const mId = targetM?.id || activeMilestoneId || "none";
         const reason = `No slices found in ${roadmapRel} for milestone "${mId}".`;
         writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "none", reason, branch });
-        const payload = { outcome: "blocked", milestone: mId, reason, spent, runs };
-        payload.logFile = writeRunLog(root, payload);
-        return payload;
+        return finalize({ outcome: "blocked", milestone: mId, reason, spent, runs });
       }
       const mId = targetM.id;
       if (config.holdout !== false) {
@@ -311,25 +328,19 @@ export async function runFactoryLoop({
         if (!mHoldout.ok) {
           const reason = `Milestone ${mId} holdout failed: ${mHoldout.symptoms.join("; ")}`;
           writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "milestone", reason, branch });
-          const payload = { outcome: "blocked", milestone: mId, reason, spent, runs };
-          payload.logFile = writeRunLog(root, payload);
-          return payload;
+          return finalize({ outcome: "blocked", milestone: mId, reason, spent, runs });
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch });
-      const payload = { outcome: "milestone_demo", milestone: mId, demoSummary, spent, runs };
-      payload.logFile = writeRunLog(root, payload);
-      return payload;
+      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, spent, runs });
     }
 
     activeMilestoneId = pick.milestone.id;
     const slice = pick.slice;
     const remaining = maxUsd - spent;
     if (remaining <= 0 || remaining < Math.min(sliceMaxUsd, 0.25)) {
-      const payload = { outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs };
-      payload.logFile = writeRunLog(root, payload);
-      return payload;
+      return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
     }
 
     const baseCommit = isRepo ? git(root, "rev-parse", "HEAD") : null;
@@ -340,9 +351,7 @@ export async function runFactoryLoop({
     for (let attempt = 1; attempt <= 1 + maxRetries; attempt++) {
       if (spent >= maxUsd) {
         revertSliceToInProgress(roadmapPath, slice.id);
-        const payload = { outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs };
-        payload.logFile = writeRunLog(root, payload);
-        return payload;
+        return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
       }
 
       const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode });
@@ -371,9 +380,7 @@ export async function runFactoryLoop({
       if (handoff.state === "blocked") {
         revertSliceToInProgress(roadmapPath, slice.id);
         const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
-        const payload = { outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, spent, runs };
-        payload.logFile = writeRunLog(root, payload);
-        return payload;
+        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, spent, runs });
       }
 
       const chk = await runCheck(root, config.check, env);
@@ -419,9 +426,7 @@ export async function runFactoryLoop({
       if (slice.risk === "large" && !reviewed && typeof adapter.runReviewer === "function") {
         if (spent >= maxUsd) {
           revertSliceToInProgress(roadmapPath, slice.id);
-          const payload = { outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs };
-          payload.logFile = writeRunLog(root, payload);
-          return payload;
+          return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
         }
         reviewed = true;
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
@@ -440,19 +445,21 @@ export async function runFactoryLoop({
     }
 
     if (!sliceOk) {
-      revertSliceToInProgress(roadmapPath, slice.id);
+      if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+      else revertSliceToInProgress(roadmapPath, slice.id);
       writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: lastSymptom || "retries exhausted", branch });
-      const payload = { outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(lastSymptom || "retries exhausted"), spent, runs };
-      payload.logFile = writeRunLog(root, payload);
-      return payload;
+      return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(lastSymptom || "retries exhausted"), spent, runs });
+    }
+
+    if (shouldCommitSlices && isRepo) {
+      const committed = commitSlice(root, { sliceId: slice.id, goal: slice.goal });
+      if (committed.committed && runs.length) runs[runs.length - 1].commit = committed.hash;
     }
 
     slicesCompleted++;
   }
 
-  const payload = { outcome: "max_slices_reached", milestone: activeMilestoneId, slicesCompleted, spent, runs };
-  payload.logFile = writeRunLog(root, payload);
-  return payload;
+  return finalize({ outcome: "max_slices_reached", milestone: activeMilestoneId, slicesCompleted, spent, runs });
 }
 
 async function runCli() {
@@ -467,6 +474,7 @@ async function runCli() {
     model: { ...text, default: "sonnet" }, "reviewer-model": { ...text, default: "opus" },
     "codex-model": text,
     "permission-mode": { ...text, default: "acceptEdits" },
+    worktree: flag, "worktree-branch": text, "commit-slices": flag, "rollback-on-fail": flag,
     "allow-dirty": flag, "dry-run": flag, json: flag,
   } });
 
@@ -493,6 +501,10 @@ async function runCli() {
     sliceMaxUsd: Number(v["slice-max-usd"]),
     allowDirty: Boolean(v["allow-dirty"]),
     dryRun: Boolean(v["dry-run"]),
+    worktree: Boolean(v.worktree),
+    worktreeBranch: v["worktree-branch"] ?? null,
+    commitSlices: v["commit-slices"] ? true : null,
+    rollbackOnFail: Boolean(v["rollback-on-fail"]),
     runner,
   });
 
@@ -500,6 +512,7 @@ async function runCli() {
     print(result);
   } else {
     process.stdout.write(`bieber-forge factory-loop: ${result.outcome} (spent $${result.spent.toFixed(2)}, runs: ${result.runs.length})\n`);
+    if (result.worktreeBranch) process.stdout.write(`Worktree: ${result.worktreeDir} (branch: ${result.worktreeBranch})\n`);
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
   }
