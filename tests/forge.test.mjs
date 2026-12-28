@@ -95,6 +95,43 @@ test("apply denies reading env files that git does not track, wherever they are"
   assert.ok(!codes(dir).includes("secret-readable"));
 });
 
+test("apply excludes .claude/HANDOFF.md in shared mode so updating it never dirties git or re-runs checks", () => {
+  const repo = project({ "app [x]/a.js": "1\n" });
+  const dir = path.join(repo, "app [x]");
+  apply(dir, "--mode", "shared", "--check", FAILS_ON_BAD);
+  commit(repo);
+  const s = session(dir);
+  s.start();
+  assert.equal(s.stop().code, 0);
+  const runsBefore = s.runs();
+  put(dir, { ".claude/HANDOFF.md": "State: active\nSlice: S1.1\n" });
+  assert.equal(status(repo), "");
+  assert.equal(s.stop().code, 0);
+  assert.equal(s.runs(), runsBefore);
+  const settings = json(dir, ".claude/settings.json");
+  const preCompact = settings.hooks?.PreCompact?.flatMap((g) => g.hooks ?? []) ?? [];
+  assert.ok(preCompact.some((h) => /forge-handoff\.mjs$/.test(h.args?.[0] ?? "") && h.args.includes("--precompact")));
+});
+
+test("apply in personal mode excludes untracked AGENTS.override.md but leaves a tracked team AGENTS.override.md alone", () => {
+  const untracked = project({ "a.js": "" });
+  apply(untracked, "--mode", "personal", "--prepare");
+  put(untracked, { "AGENTS.override.md": "local\n", ".claude/HANDOFF.md": "State: active\n" });
+  assert.equal(status(untracked), "");
+
+  const tracked = project({ "a.js": "", "AGENTS.override.md": "team\n" });
+  apply(tracked, "--mode", "personal", "--prepare");
+  assert.doesNotMatch(read(tracked, ".git/info/exclude"), /AGENTS\.override\.md/);
+});
+
+test("apply copies forge-handoff.mjs and respects --handoff off", () => {
+  const dir = project({ "a.js": "" });
+  apply(dir, "--mode", "shared", "--check", "true", "--handoff", "off");
+  assert.equal(json(dir, ".claude/forge.json").handoff, false);
+  assert.equal(json(dir, ".claude/settings.json").hooks?.PreCompact, undefined);
+  assert.ok(fs.existsSync(path.join(dir, ".claude/hooks/forge-handoff.mjs")));
+});
+
 /* ---- scan ---- */
 
 test("scan: empty folder, and a remote with a password", () => {

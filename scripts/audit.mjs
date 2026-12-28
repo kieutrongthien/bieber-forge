@@ -167,8 +167,9 @@ function deadReferences(dir, file, body, files) {
     if (/[*{}<>$]|NNN|YYYY|\.\.\./.test(ref)) return false;
     let clean = ref;
     try { clean = decodeURIComponent(ref); } catch { /* keep as written */ }
-    if (exists(dir, clean) || fs.existsSync(path.resolve(base, clean))) return false;
     const rel = path.posix.normalize(clean).replace(/\/$/, "");
+    if (rel === ".claude/HANDOFF.md") return false;
+    if (exists(dir, clean) || fs.existsSync(path.resolve(base, clean))) return false;
     if (rel.startsWith("..")) return false;
     if (files.some((f) => f.endsWith(`/${rel}`) || f.includes(`/${rel}/`))) return false;
     return git(dir, "check-ignore", "-q", "--", rel) === null;

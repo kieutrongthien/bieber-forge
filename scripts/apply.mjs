@@ -23,7 +23,7 @@ import { covered, envFiles } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -35,7 +35,7 @@ const PUSH_RULES = shells("git push --force *", "git push * --force", "git push 
 const branchRules = (b) => shells(`git push * ${b}`, `git push * ${b} *`, `git push * *:${b}`, `git push * *:${b} *`);
 
 const hook = (file, timeout, ...args) => ({ type: "command", command: "node", args: [`\${CLAUDE_PROJECT_DIR}/.claude/hooks/${file}`, ...args], timeout });
-const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format)\.mjs$/.test(h.args?.[0] ?? "");
+const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format|handoff)\.mjs$/.test(h.args?.[0] ?? "");
 
 /** Rewrites only our hooks. Everything else in the settings keeps its place. */
 function setHooks(settings, wanted) {
@@ -61,21 +61,25 @@ function format(value, old) {
   return old?.includes("\r\n") ? text.replace(/\n/g, "\r\n") : text;
 }
 
-/** Hides the personal setup from git, or shows it again. Only the block between our two lines is touched. */
+/** Hides local setup files from git. Only the block between our two lines is touched. */
 function exclude(dir, personal, dry) {
   const p = git(dir, "rev-parse", "--git-path", "info/exclude");
   if (p === null) return null;
   const file = path.resolve(dir, p);
   const old = readText(file) ?? "";
   const prefix = (git(dir, "rev-parse", "--show-prefix") ?? "").replace(/[\\*?[\]]/g, "\\$&");
-  const mine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`];
+  const allMine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, `/${prefix}AGENTS.override.md`, `/${prefix}.claude/HANDOFF.md`];
+  const overrideTracked = git(dir, "ls-files", "--error-unmatch", "--", "AGENTS.override.md") !== null;
+  const mine = personal
+    ? [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, ...(overrideTracked ? [] : [`/${prefix}AGENTS.override.md`])]
+    : [`/${prefix}.claude/HANDOFF.md`];
   const block = old.match(new RegExp(`${BEGIN}\n([\\s\\S]*?)${END}\n?`));
-  const others = (block?.[1] ?? "").split("\n").filter((l) => l && !mine.includes(l));
-  const lines = personal ? [...others, ...mine] : others;
+  const others = (block?.[1] ?? "").split("\n").filter((l) => l && !allMine.includes(l));
+  const lines = [...others, ...mine];
   let next = block ? old.replace(block[0], "") : old;
   if (lines.length) next = `${next}${next && !next.endsWith("\n") ? "\n" : ""}${BEGIN}\n${lines.join("\n")}\n${END}\n`;
   if (next !== old && !dry) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, next); }
-  return personal ? mine : [];
+  return mine;
 }
 
 main(() => {
@@ -84,7 +88,7 @@ main(() => {
   const flag = { type: "boolean" };
   const { values: v } = parseArgs({ options: {
     dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-    format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
+    handoff: text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
   } });
   const dir = path.resolve(v.dir);
   const dry = Boolean(v["dry-run"]);
@@ -110,6 +114,11 @@ main(() => {
     if (!Number.isInteger(s) || s < 5 || s > 3600) throw new Error("--check-timeout must be 5 to 3600 seconds");
     if (forge.check) forge.check.timeoutSeconds = s;
   }
+  if (v.handoff !== undefined) {
+    if (!["on", "off"].includes(v.handoff)) throw new Error("--handoff must be on or off");
+    if (v.handoff === "off") forge.handoff = false;
+    else delete forge.handoff;
+  }
   for (const f of v.format) {
     const i = f.indexOf("=");
     const command = f.slice(i + 1).trim();
@@ -130,6 +139,7 @@ main(() => {
       ["Stop", null, hook("forge-check.mjs", (active.check?.timeoutSeconds ?? 600) + 60)],
     ];
     if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
+    if (active.handoff !== false) wanted.push(["PreCompact", null, hook("forge-handoff.mjs", 30, "--precompact")]);
     const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
     setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
