@@ -4,9 +4,10 @@ Use this protocol for: any Slice from `docs/roadmap.md` (or `.claude/roadmap.md`
 
 ## Two paths: Roadmap Slice vs Ad-hoc Large Task
 
-1. **Roadmap Slice (autonomous execution):** When `roadmap.md` is approved (`Status: approved`) or `.claude/HANDOFF.md` points to an active Slice:
-   - Resume the active Slice from `.claude/HANDOFF.md` first, or pick the next `todo` Slice whose dependencies are `done`.
+1. **Roadmap Slice (autonomous execution):** Only when `roadmap.md` has `Status: approved`:
+   - Resume the active Slice from `.claude/HANDOFF.md` first (if present), or pick the next `todo` Slice whose dependencies are `done`.
    - Derive `docs/work/<slice>.md` directly from the approved `REQ-xx` IDs and PO Demo Criteria—do **not** pause for per-slice PO approval.
+   - If `roadmap.md` is still `Status: draft`, stop and ask the PO to approve `/bieber-forge:design` before coding.
    - Execute Slice by Slice autonomously through the Milestone. Pause only for: genuine `[OPEN]` product ambiguity, a Red Zone / irreversible action, a hard blocker after 2 failed attempts, or the **Milestone PO Demo Gate**.
    - **Greenfield `S1.1`:** Scaffold the chosen stack from `architecture.md`, set up tests/lint/types and CI, wire `--check` via `apply.mjs`, and prove `forge-check.mjs` fires (deliberate break -> exit 2 -> restore -> exit 0) before marking `S1.1` done.
 2. **Ad-hoc Large Task (outside roadmap):** Write `docs/work/<name>.md` as `Status: draft`, read the code each slice touches, present options if two sensible paths exist, and ask one question: **is this right?** Wait for PO approval before building.

@@ -19,7 +19,7 @@ Version 0.4.0: Veteran Software Factory — full lifecycle from zero or brownfie
 - `/bieber-forge:init` upgraded for Product Owner discovery (`REQ-xx` numbering), brownfield baseline deep audit (`M0` stabilization diagnosis), and clean greenfield handoff to `/bieber-forge:design`.
 - `bieber-forge:reviewer` upgraded to a 5-dimension independent audit (Goal Fidelity, Safety, Architecture/SOLID/DRY/Patterns, UI/Visual Craft, Proof Integrity).
 - `/bieber-forge:release` upgraded with a 5-part Production Readiness Gate and PO Go/No-Go sign-off; `/bieber-forge:learn` and `/bieber-forge:doctor` updated for architecture/UI/factory drift.
-- Static session budget remains unchanged (`572 / 600` tokens), medium work `1,497 / 1,500`, large work `3,629 / 6,000`.
+- Static session budget remains unchanged (`572 / 600` tokens), medium work `1,497 / 1,500`, large work `3,647 / 6,000`.
 
 ## [0.3.0]
 

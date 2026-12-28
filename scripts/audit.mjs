@@ -119,12 +119,32 @@ export function audit(dir) {
       if (!staleReason && isRepo) {
         try {
           const handoffMtime = fs.statSync(path.join(dir, ".claude/HANDOFF.md")).mtimeMs;
-          const dirty = (git(dir, "status", "--porcelain", "--", ".") ?? "").split(/\r?\n/).filter(Boolean);
-          const newer = dirty.map((l) => l.slice(3).trim().split(" -> ").at(-1).replace(/^"|"$/g, "")).filter((f) => {
-            if (!f || f.endsWith(".claude/HANDOFF.md")) return false;
-            try { return fs.statSync(path.join(dir, f)).mtimeMs > handoffMtime; } catch { return true; }
-          });
-          if (newer.length) staleReason = `Code changed since .claude/HANDOFF.md was updated (${newer.slice(0, 3).join(", ")}).`;
+          const top = git(dir, "rev-parse", "--show-toplevel") ?? dir;
+          const headTimeSec = Number((git(dir, "log", "-1", "--format=%ct") ?? "").trim() || 0);
+          if (headTimeSec > 0 && headTimeSec * 1000 > handoffMtime + 1000) {
+            staleReason = "Newer commits landed after .claude/HANDOFF.md was updated.";
+          } else {
+            const raw = git(dir, "status", "--porcelain=v1", "-z", "-uall", "--", ".") ?? "";
+            const parts = raw.split("\0");
+            const newer = [];
+            for (let i = 0; i < parts.length; i++) {
+              const rec = parts[i];
+              if (!rec || rec.length < 4) continue;
+              const xy = rec.slice(0, 2);
+              const f = rec.slice(3);
+              if (xy[0] === "R" || xy[0] === "C") i++;
+              if (!f || f === ".claude/HANDOFF.md" || f.endsWith("/.claude/HANDOFF.md")) continue;
+              const full = path.resolve(top, f);
+              try {
+                if (fs.statSync(full).mtimeMs > handoffMtime) newer.push(f);
+              } catch {
+                if (xy.includes("D")) {
+                  try { if (fs.statSync(path.dirname(full)).mtimeMs > handoffMtime) newer.push(f); } catch { /* ignore */ }
+                }
+              }
+            }
+            if (newer.length) staleReason = `Code changed since .claude/HANDOFF.md was updated (${newer.slice(0, 3).join(", ")}).`;
+          }
         } catch { /* ignore stat errors */ }
       }
       if (staleReason) add("warn", "handoff-stale", ".claude/HANDOFF.md", staleReason, "Run /bieber-forge:handoff to refresh it.");
@@ -132,7 +152,8 @@ export function audit(dir) {
   }
 
   if (brief && roadmap) {
-    const reqs = [...new Set(text(brief).match(/\bREQ-\d+\b/g) ?? [])];
+    const briefNoComments = (text(brief) ?? "").replace(/<!--[\s\S]*?-->/g, "");
+    const reqs = [...new Set(briefNoComments.match(/\bREQ-\d+\b/g) ?? [])];
     const missingReqs = reqs.filter((id) => !new RegExp(`\\b${id}\\b`).test(roadmapText));
     if (missingReqs.length) add("warn", "roadmap-req-orphan", roadmap, `Brief requirement(s) not mapped in ${roadmap}: ${missingReqs.join(", ")}.`, `Map each requirement to a Slice or mark it deferred in ${roadmap}.`);
   }

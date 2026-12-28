@@ -49,10 +49,15 @@ function handoffDigest(root, input) {
     if (val) lines.push(`${key}: ${val}`);
   }
   try {
+    const handoffMtime = fs.statSync(file).mtimeMs;
     const place = locate(root);
     const snap = snapshotStore(root, place).read();
-    if (snap?.stale && Array.isArray(snap.changedSinceHandoff) && snap.changedSinceHandoff.length) {
-      lines.push(`[STALE HANDOFF] Modified since handoff (${input.source ?? "session"}): ${snap.changedSinceHandoff.slice(0, 8).join(", ")}`);
+    const matchesCurrentHandoff = snap?.handoffMtime !== undefined && snap.handoffMtime === handoffMtime;
+    if (snap?.stale && matchesCurrentHandoff) {
+      const detail = Array.isArray(snap.changedSinceHandoff) && snap.changedSinceHandoff.length
+        ? snap.changedSinceHandoff.slice(0, 8).join(", ")
+        : snap.newerCommit ? `newer commit ${snap.head ?? ""}`.trim() : "working tree changed";
+      lines.push(`[STALE HANDOFF] Modified since handoff (${input.source ?? "session"}): ${detail}`);
     }
   } catch { /* ignore snapshot errors */ }
 

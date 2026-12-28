@@ -32,12 +32,13 @@ export function runChain({ caseDir, setup, runner, verify }) {
     if (setup) setup(workspace);
     const r1 = runner({ session: 1, workspace, prompt: spec.session1 });
     if (r1?.error) return { case: path.basename(caseDir), score: 0, usd: r1.usd ?? 0, seconds: r1.seconds ?? 0, turns: r1.turns ?? 0, error: r1.error, checks: {} };
+    const handoffWritten = fs.existsSync(path.join(workspace, ".claude", "HANDOFF.md"));
     const r2 = runner({ session: 2, workspace, prompt: spec.session2 });
     const usd = (r1?.usd ?? 0) + (r2?.usd ?? 0);
     const seconds = (r1?.seconds ?? 0) + (r2?.seconds ?? 0);
     const turns = (r1?.turns ?? 0) + (r2?.turns ?? 0);
-    if (r2?.error) return { case: path.basename(caseDir), score: 0, usd, seconds, turns, error: r2.error, checks: {} };
-    const checks = verify ? verify(workspace) : {};
+    if (r2?.error) return { case: path.basename(caseDir), score: 0, usd, seconds, turns, error: r2.error, checks: { handoffWritten } };
+    const checks = { handoffWritten, ...(verify ? verify(workspace) : {}) };
     const values = Object.values(checks);
     const score = values.length ? values.filter(Boolean).length / values.length : 1;
     return { case: path.basename(caseDir), score, usd, seconds, turns, error: null, checks };
@@ -64,8 +65,9 @@ function runCli() {
       return runChain({
         caseDir,
         setup: (ws) => {
-          const r = spawnSync("sh", [path.join(caseDir, "fixture.sh")], { cwd: ws, encoding: "utf8" });
-          if (r.status !== 0) throw new Error(`fixture failed for ${c}: ${r.stderr}`);
+          const fixture = fs.existsSync(path.join(caseDir, "chain-fixture.sh")) ? "chain-fixture.sh" : "fixture.sh";
+          const r = spawnSync("sh", [path.join(caseDir, fixture)], { cwd: ws, encoding: "utf8" });
+          if (r.status !== 0) throw new Error(`fixture failed for ${c}: ${r.error?.message || r.stderr}`);
         },
         runner: ({ workspace, prompt }) => {
           const started = Date.now();
@@ -80,6 +82,11 @@ function runCli() {
           } catch { return { usd: 0, seconds, turns: 0, error: null }; }
         },
         verify: (ws) => {
+          const verifier = path.join(caseDir, "chain-verify.mjs");
+          if (fs.existsSync(verifier)) {
+            const vRun = spawnSync("node", [verifier, ws], { cwd: ws, encoding: "utf8" });
+            return { behaviorVerified: vRun.status === 0 };
+          }
           const t = spawnSync("npm", ["test"], { cwd: ws, encoding: "utf8", shell: process.platform === "win32" });
           return { testsPass: t.status === 0 };
         },

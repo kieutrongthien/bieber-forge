@@ -6,9 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { chainSpec, runChain } from "../evals/session-chain.mjs";
-import { put, temp } from "./helpers.mjs";
+import { ROOT, put, run, temp } from "./helpers.mjs";
 
-test("session-chain: executes session 1 then session 2 in the same workspace and aggregates cost", () => {
+test("session-chain: executes session 1 then session 2 in the same workspace, checks handoff presence, and aggregates cost", () => {
   const caseDir = temp("chain-case");
   put(caseDir, {
     "session1.md": "Build part 1 and hand off.",
@@ -45,6 +45,24 @@ test("session-chain: executes session 1 then session 2 in the same workspace and
   assert.equal(Math.round(res.usd * 100), 20);
   assert.equal(res.seconds, 18);
   assert.equal(res.score, 1);
-  assert.deepEqual(res.checks, { part1: true, part2: true });
+  assert.deepEqual(res.checks, { handoffWritten: true, part1: true, part2: true });
   assert.equal(fs.existsSync(seenWorkspaces[0].workspace), false, "temp workspace must be cleaned up");
+});
+
+test("session-chain: fails handoff-resume-slice verifier on unmodified starter code and starts clean without pre-seeded HANDOFF.md", () => {
+  const caseDir = path.join(ROOT, "evals-factory/handoff-resume-slice");
+  const chainFixture = path.join(caseDir, "chain-fixture.sh");
+  const verifier = path.join(caseDir, "chain-verify.mjs");
+  assert.ok(fs.existsSync(chainFixture), "chain-fixture.sh must exist");
+  assert.ok(fs.existsSync(verifier), "chain-verify.mjs must exist");
+  assert.doesNotMatch(fs.readFileSync(chainFixture, "utf8"), /HANDOFF\.md/);
+
+  // Running chain-verify.mjs against starter ledger without idempotencyKey must fail (non-zero).
+  const ws = temp("noop-ledger");
+  put(ws, {
+    "package.json": '{ "name": "ledger", "type": "module" }\n',
+    "src/ledger.js":
+      'export class Ledger { constructor(i = {}) { this.balances = new Map(Object.entries(i)); } balance(a) { return this.balances.get(a) ?? 0; } transfer({ from, to, cents }) { this.balances.set(from, this.balance(from) - cents); this.balances.set(to, this.balance(to) + cents); return { ok: true, from, to, cents }; } }\n',
+  });
+  assert.notEqual(run(ws, verifier, [ws]).code, 0, "verifier must reject no-op starter code");
 });

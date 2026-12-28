@@ -49,11 +49,10 @@ Read [references/roadmap.md](references/roadmap.md) and write `roadmap.md` from 
 - Break work into Milestones (`M0` Stabilization for brownfield when tests/build are unhealthy; `M1` Core MVP where greenfield `S1.1` scaffolds the stack, CI, and proves `forge-check.mjs`; subsequent Milestones through Launch Hardening).
 - Verify 100% `REQ-xx` coverage: every requirement in `project-brief.md` must map to at least one Slice or be explicitly listed as deferred/out-of-scope.
 
-## 5. Wire links & initialize handoff
+## 5. Wire links & verify
 
 1. Link the new living docs (`architecture.md`, `design-system.md` if created, `roadmap.md`) inside the `Read when needed` table of `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) so Claude Code, Codex, and Antigravity all discover them automatically.
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` and fix any error or `factory-doc-unlinked` / `roadmap-req-orphan` warning.
-3. Initialize `.claude/HANDOFF.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`).
 
 ## 6. PO approval gate
 
@@ -64,4 +63,8 @@ Show the Product Owner a concise plain-language summary (at most 18 lines):
 
 Ask one question: **Is this design and roadmap approved to begin autonomous slice execution?**
 
-Set `Status: approved <date>` on `architecture.md`, `design-system.md` (if present), and `roadmap.md` only after a clear yes. Do not start writing production application code before approval.
+Only **after** a clear yes:
+1. Set `Status: approved <date>` on `architecture.md`, `design-system.md` (if present), and `roadmap.md`.
+2. Initialize `.claude/HANDOFF.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`).
+
+Do not initialize an active handoff or start writing production application code before PO approval.

@@ -91,6 +91,14 @@ test("start hook: includes [STALE HANDOFF] notice on compact when snapshot repor
   assert.match(extra, /\[STALE HANDOFF\]/);
   assert.match(extra, /a\.js/);
   assert.ok(Buffer.byteLength(extra, "utf8") <= 1000);
+
+  // Refreshing .claude/HANDOFF.md must immediately clear the stale banner on the next session.
+  const future = new Date(Date.now() + 20_000);
+  put(dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.2\n\n## Exact Next Step\n\n- Fresh step\n" });
+  fs.utimesSync(handoff, future, future);
+  const refreshed = start(dir, { input: JSON.stringify({ session_id: "s2", cwd: dir, source: "startup" }) }).additionalContext;
+  assert.doesNotMatch(refreshed.slice(rules.length), /\[STALE HANDOFF\]/);
+  assert.match(refreshed.slice(rules.length), /Fresh step/);
 });
 
 test("start hook: survives corrupted snapshot file without crashing", () => {

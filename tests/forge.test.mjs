@@ -263,7 +263,7 @@ test("audit: reports roadmap-req-orphan and work-file-stale", () => {
     "a.js": "1\n",
     "AGENTS.md": "[brief](docs/project-brief.md) [roadmap](docs/roadmap.md)\n",
     "CLAUDE.md": "@AGENTS.md\n",
-    "docs/project-brief.md": "Status: confirmed 2026-12-28\n| REQ-01 | Login | must | ok |\n| REQ-02 | Billing | must | ok |\n",
+    "docs/project-brief.md": "Status: confirmed 2026-12-28\n<!-- Example: REQ-99 -->\n| REQ-01 | Login | must | ok |\n| REQ-02 | Billing | must | ok |\n",
     "docs/roadmap.md": "| S1.1 | Login | REQ-01 | medium | todo | demo |\n",
     "docs/work/s1-0.md": "# S1.0\nStatus: done\n",
   });
@@ -271,7 +271,35 @@ test("audit: reports roadmap-req-orphan and work-file-stale", () => {
   const orphan = res.findings.find((f) => f.code === "roadmap-req-orphan");
   assert.ok(orphan, "expected roadmap-req-orphan");
   assert.match(orphan.message, /REQ-02/);
+  assert.doesNotMatch(orphan.message, /REQ-99/, "HTML comment REQ IDs must be ignored");
   assert.ok(res.findings.some((f) => f.code === "work-file-stale"));
+});
+
+test("audit: handoff-stale handles monorepo subfolder, Vietnamese filenames, and newer commits accurately", () => {
+  const repo = project({ "app/a.js": "1\n", "app/AGENTS.md": "# App\n", "app/CLAUDE.md": "@AGENTS.md\n" });
+  const sub = path.join(repo, "app");
+  put(sub, { "thử.js": "2\n" });
+  const past = new Date(Date.now() - 20_000);
+  fs.utimesSync(path.join(sub, "thử.js"), past, past);
+  put(sub, { ".claude/HANDOFF.md": "State: active\nSlice: S1.1\n" });
+  // Newer HANDOFF.md than dirty file in subfolder + Vietnamese name must NOT be stale.
+  assert.ok(!codes(sub, "warn").includes("handoff-stale"));
+
+  // Committing newer work after HANDOFF.md MUST flag handoff-stale.
+  const older = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(sub, ".claude/HANDOFF.md"), older, older);
+  commit(repo);
+  assert.ok(codes(sub, "warn").includes("handoff-stale"));
+});
+
+test("design approval gate: design initializes active handoff only after PO approval and contract requires approved roadmap", () => {
+  const designSkill = fs.readFileSync(path.join(ROOT, "skills/design/SKILL.md"), "utf8");
+  const idxApproval = designSkill.indexOf("## 6. PO approval gate");
+  const idxActive = designSkill.indexOf("State: active");
+  assert.ok(idxApproval > 0 && idxActive > idxApproval, "State: active handoff must only be initialized after PO approval gate");
+
+  const contract = fs.readFileSync(path.join(ROOT, "skills/work/references/contract.md"), "utf8");
+  assert.doesNotMatch(contract, /Status:\s*approved.*or.*\.claude\/HANDOFF\.md/i);
 });
 
 test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {

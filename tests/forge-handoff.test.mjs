@@ -79,3 +79,33 @@ test("forge-handoff survives non-git folder, missing HANDOFF.md, and malformed s
   assert.equal(r2.code, 0, r2.err);
   assert.equal(r2.json().state, "none");
 });
+
+test("forge-handoff reports check as unchecked after code edits, detects newer commits as stale, handles Vietnamese filenames, and stays clean when idle", () => {
+  const s = guarded();
+  s.start();
+  put(s.dir, { "a.js": "changed\n" });
+  assert.equal(s.stop().code, 0);
+  put(s.dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.1\n" });
+  assert.equal(hook(s.dir, ["--status", "--json"]).json().check, "pass");
+
+  // Editing code without re-running check must report unchecked, not pass.
+  put(s.dir, { "thử.js": "1\n" });
+  const past = new Date(Date.now() - 20_000);
+  fs.utimesSync(path.join(s.dir, "thử.js"), past, past);
+  const afterEdit = hook(s.dir, ["--status", "--json"]).json();
+  assert.equal(afterEdit.check, "unchecked");
+  // Vietnamese filename older than HANDOFF.md must NOT false-positive as stale.
+  assert.equal(afterEdit.stale, false);
+
+  // Committing newer work while HANDOFF.md is older must mark stale: true.
+  const older = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(s.dir, ".claude/HANDOFF.md"), older, older);
+  commit(s.dir);
+  const afterCommit = hook(s.dir, ["--status", "--json"]).json();
+  assert.equal(afterCommit.stale, true);
+
+  // State: idle must never report stale.
+  put(s.dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: idle\nSlice: none\n" });
+  fs.utimesSync(path.join(s.dir, ".claude/HANDOFF.md"), older, older);
+  assert.equal(hook(s.dir, ["--status", "--json"]).json().stale, false);
+});
