@@ -54,8 +54,18 @@ export function readConfig(root) {
     if (!fs.existsSync(file)) return null;
     try { return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch (e) { return { error: `${name} is not valid JSON (${e.message})` }; }
   };
+  const realRoot = real(root);
   const home = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const pick = (name) => read(root, name) ?? read(home, name) ?? {};
+  const realHome = real(home);
+  let fallback = null;
+  if (realHome !== realRoot) {
+    const here = locate(realRoot);
+    const there = here && locate(realHome);
+    if (there && here.common === there.common && path.relative(here.top, realRoot) === path.relative(there.top, realHome)) {
+      fallback = realHome;
+    }
+  }
+  const pick = (name) => read(realRoot, name) ?? (fallback ? read(fallback, name) : null) ?? {};
   return { ...pick("forge.json"), ...pick("forge.local.json") };
 }
 

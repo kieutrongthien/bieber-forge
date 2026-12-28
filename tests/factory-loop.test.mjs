@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { runFactoryLoop } from "../scripts/factory-loop.mjs";
+import { parseClaudeResult, pickWindowsClaudeBin, runFactoryLoop } from "../scripts/factory-loop.mjs";
 import { apply, commit, git, project, put, temp } from "./helpers.mjs";
 
 const APPROVED_ROADMAP = `# Delivery Roadmap: Shop
@@ -262,4 +262,90 @@ test("factory-loop safety regressions: unknown milestone, NaN budget, reviewer b
   assert.equal(rLong.outcome, "blocked");
   const handoffLines = fs.readFileSync(path.join(longErrDir, ".claude/HANDOFF.md"), "utf8").split("\n").length;
   assert.ok(handoffLines <= 80, `HANDOFF.md must stay <= 80 lines, got ${handoffLines}`);
+});
+
+test("factory-loop double-check regressions: blocker extraction, Windows shim selection, non-reviewer rollback, multi-milestone guard, empty is_error (#2, #3, #4, #5, #8)", async () => {
+  // #2: readHandoffState must extract final-section PO blockers even with 'z' or without 'z'.
+  const blkDir = project({ "a.js": "1\n", "docs/roadmap.md": APPROVED_ROADMAP });
+  apply(blkDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(blkDir);
+  const rBlk = await runFactoryLoop({
+    dir: blkDir,
+    milestone: "M1",
+    runner: {
+      runSlice: ({ slice }) => {
+        markDone(blkDir, slice.id);
+        put(blkDir, { ".claude/HANDOFF.md": "# Handoff\n\nState: blocked\n\n## Open PO Questions / Blockers\n\n- Confirm VAT rate and timezone\n" });
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.equal(rBlk.outcome, "blocked");
+  assert.match(rBlk.blockerSummary, /Confirm VAT rate and timezone/);
+  // #4: Blocked slice must NOT remain marked done in roadmap.md.
+  assert.match(fs.readFileSync(path.join(blkDir, "docs/roadmap.md"), "utf8"), /\|\s*S1\.1\s*\|[^\n]*\|\s*in_progress\s*\|/);
+
+  // #3: Windows `where claude` returns extensionless POSIX shim before `claude.cmd`.
+  assert.deepEqual(
+    pickWindowsClaudeBin(["C:\\Users\\dev\\AppData\\Roaming\\npm\\claude", "C:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd"]),
+    { bin: "C:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd", useShell: true },
+  );
+  assert.deepEqual(
+    pickWindowsClaudeBin(["C:\\Users\\dev\\claude.exe", "C:\\Users\\dev\\claude.cmd"]),
+    { bin: "C:\\Users\\dev\\claude.exe", useShell: false },
+  );
+
+  // #4: Failed runCheck must revert done -> in_progress (and ignore HTML comments before the real table).
+  const checkFailDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Delivery Roadmap: Shop\nStatus: approved 2026-12-28\n\n<!--\n| S1.1 | Commented | REQ-01 | medium | done | fake |\n-->\n\n### M1 — Core\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Cart | REQ-01 | medium | todo | demo\n`,
+  });
+  apply(checkFailDir, "--mode", "shared", "--check", "node -e \"process.exit(1)\"", "--holdout", "off");
+  commit(checkFailDir);
+  const rFail = await runFactoryLoop({
+    dir: checkFailDir,
+    milestone: "M1",
+    maxRetries: 0,
+    runner: {
+      runSlice: () => {
+        const file = path.join(checkFailDir, "docs/roadmap.md");
+        fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("| todo | demo", "| done | demo"));
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.equal(rFail.outcome, "blocked");
+  const afterMd = fs.readFileSync(path.join(checkFailDir, "docs/roadmap.md"), "utf8");
+  assert.match(afterMd, /<!--[\s\S]*\| S1\.1 \| Commented \| REQ-01 \| medium \| done \| fake \|[\s\S]*-->/, "HTML comment must stay untouched");
+  assert.match(afterMd, /\| S1\.1 \| Cart \| REQ-01 \| medium \| in_progress \| demo/, "real row without trailing pipe must revert to in_progress");
+
+  // #5: Omitting --milestone when M0 is done and M1 has a blocked slice must return blocked (NOT M0 milestone_demo).
+  const multiDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved 2026-12-28\n\n### M0 — Base\n| Slice | Goal | Requirements | Status | Demo |\n| --- | --- | --- | --- | --- |\n| M0.1 | Setup | REQ-01 | done | ok |\n\n### M1 — Core\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Auth | REQ-02 | medium | blocked | ok |\n`,
+  });
+  apply(multiDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(multiDir);
+  const rMulti = await runFactoryLoop({ dir: multiDir, runner: {} });
+  assert.equal(rMulti.outcome, "blocked", "blocked slice in M1 must not declare milestone_demo for M0");
+
+  // #5: --dry-run without --milestone plans only the first unfinished milestone with in_progress before todo.
+  const dryMulti = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved 2026-12-28\n\n### M1 — Core\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | A | REQ-01 | medium | todo | ok |\n| S1.2 | B | REQ-02 | medium | in_progress | ok |\n\n### M2 — Next\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S2.1 | C | REQ-03 | medium | todo | ok |\n`,
+  });
+  apply(dryMulti, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dryMulti);
+  const rDry = await runFactoryLoop({ dir: dryMulti, dryRun: true, runner: {} });
+  assert.deepEqual(rDry.planned, ["S1.2", "S1.1"], "dry-run must order in_progress before todo within first unfinished milestone");
+
+  // #8: is_error: true with empty result must still return a truthy error AND preserve total_cost_usd.
+  const parsedErr = parseClaudeResult({
+    stdout: JSON.stringify({ is_error: true, result: "", subtype: "error_max_budget_usd", total_cost_usd: 1.23 }),
+    stderr: "",
+    status: 0,
+    error: null,
+  }, 4);
+  assert.ok(parsedErr.error, "is_error with empty result must be treated as an error");
+  assert.equal(parsedErr.usd, 1.23);
 });

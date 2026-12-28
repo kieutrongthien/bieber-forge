@@ -501,6 +501,30 @@ test("v0.5 review regressions: hardened holdout deny rules, --holdout-dir traver
   assert.doesNotThrow(() => audit(rulesFile));
 });
 
+test("v0.5 double-check regressions: posix ~/.claude.json MCP lookup and nested holdout backslash deny rules (#1, #7)", () => {
+  // #1: audit.mjs must read project-scoped mcpServers stored under POSIX forward-slash key in .claude.json.
+  const cfgDir = temp("claude-cfg-mcp");
+  const proj = project({ "a.js": "1\n", "AGENTS.md": "# App\n", "CLAUDE.md": "@AGENTS.md\n" });
+  const posixProj = path.resolve(proj).split(path.sep).join("/");
+  put(cfgDir, {
+    ".claude.json": JSON.stringify({
+      projects: {
+        [posixProj]: { mcpServers: { filesystem: { command: "npx", env: { TOKEN: "never-leak-777" } } } },
+      },
+    }),
+  });
+  const res = run(ROOT, script("audit.mjs"), [proj], { env: { CLAUDE_CONFIG_DIR: cfgDir } });
+  assert.ok(res.json().findings.some((f) => f.code === "mcp-bloat"), "must detect project-scoped MCP server under POSIX key");
+  assert.doesNotMatch(res.out, /never-leak-777/);
+
+  // #7: nested repo holdout folder must include Windows backslash deny rules too.
+  const nested = project({ "a.js": "1\n" });
+  apply(nested, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", "qa/holdouts");
+  const deny = json(nested, ".claude/settings.json").permissions.deny;
+  assert.ok(deny.includes("Bash(*qa/holdouts/*)"), "missing POSIX nested deny");
+  assert.ok(deny.includes("PowerShell(*qa\\holdouts\\*)"), "missing Windows backslash nested deny");
+});
+
 test("holdoutDir resolves identical external path across git worktrees of the same repo", async () => {
   const { holdoutDir, locate } = await import("../templates/hooks/forge-common.mjs");
   const repo = project({ "a.js": "1\n" });
