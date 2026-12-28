@@ -197,3 +197,56 @@ test("worktree review regressions: personal mode --worktree, non-ignored secret 
     if (rInc.worktreeDir) removeLoopWorktree(incDir, rInc.worktreeDir);
   }
 });
+
+test("worktree double-check regressions: personal settings.local.json + living docs preserved, orphan worktree cleaned up on stale HEAD draft (C2, I8)", async () => {
+  // C2: Personal mode --worktree must carry .claude/settings.local.json (deny rules + hooks) and living docs into the worktree.
+  const personal = project({ "a.js": "export const v = 1;\n" });
+  apply(personal, "--mode", "personal", "--check", "node -e 0", "--holdout", "off");
+  put(personal, {
+    ".claude/roadmap.md": ROADMAP,
+    ".claude/project-brief.md": "# Brief\nStatus: confirmed\n",
+    ".claude/architecture.md": "# Arch\n",
+    "AGENTS.override.md": "# Override\n",
+  });
+  let sawSettings = false;
+  let sawBrief = false;
+  let sawOverride = false;
+  const rPers = await runFactoryLoop({
+    dir: personal,
+    milestone: "M1",
+    maxSlices: 1,
+    worktree: true,
+    runner: {
+      runSlice: ({ dir: wtDir }) => {
+        sawSettings = fs.existsSync(path.join(wtDir, ".claude/settings.local.json"));
+        sawBrief = fs.existsSync(path.join(wtDir, ".claude/project-brief.md"));
+        sawOverride = fs.existsSync(path.join(wtDir, "AGENTS.override.md"));
+        const f = path.join(wtDir, ".claude/roadmap.md");
+        fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("| todo |", "| done |"));
+        put(wtDir, { "p.js": "export const p = 1;\n" });
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  try {
+    assert.equal(sawSettings, true, "personal --worktree MUST copy .claude/settings.local.json (deny rules + hooks)");
+    assert.equal(sawBrief, true, "personal --worktree MUST copy personal living docs");
+    assert.equal(sawOverride, true, "personal --worktree MUST copy AGENTS.override.md");
+  } finally {
+    if (rPers.worktreeDir) removeLoopWorktree(personal, rPers.worktreeDir);
+  }
+
+  // I8: --worktree --allow-dirty with approved working-tree roadmap but draft HEAD roadmap must reject AND clean up orphan worktree/branch.
+  const stale = project({ "a.js": "1\n", "docs/roadmap.md": ROADMAP.replace("Status: approved 2026-12-28", "Status: draft") });
+  apply(stale, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(stale);
+  put(stale, { "docs/roadmap.md": ROADMAP }); // uncommitted approved roadmap, HEAD is still draft
+  const wtListBefore = git(stale, "worktree", "list", "--porcelain");
+  const branchListBefore = git(stale, "branch", "--list");
+  await assert.rejects(
+    () => runFactoryLoop({ dir: stale, milestone: "M1", worktree: true, allowDirty: true, runner: {} }),
+    /Worktree.*draft/i,
+  );
+  assert.equal(git(stale, "worktree", "list", "--porcelain"), wtListBefore, "orphan worktree must be removed on validation error");
+  assert.equal(git(stale, "branch", "--list"), branchListBefore, "orphan branch must be deleted on validation error");
+});

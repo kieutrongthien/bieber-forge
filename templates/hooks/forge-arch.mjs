@@ -42,7 +42,7 @@ function listSourceFiles(root) {
 }
 
 const REGEX_PREV_KEYWORDS = new Set(["return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else", "do"]);
-const REGEX_PREV_PUNCT = new Set(["(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">"]);
+const REGEX_PREV_PUNCT = new Set(["(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", ">"]);
 
 /**
  * Lightweight JS/TS lexer that skips comments, string/template bodies, and regex literals,
@@ -182,7 +182,7 @@ function extractJsImports(code) {
       }
       // Scan forward within this single import/export clause until ";" or a new statement boundary.
       let depth = 0;
-      for (let j = i + 1; j < toks.length && j < i + 80; j++) {
+      for (let j = i + 1; j < toks.length && j < i + 4096; j++) {
         const cur = toks[j];
         if (cur.type === "punct" && (cur.value === "{" || cur.value === "(" || cur.value === "[")) depth++;
         else if (cur.type === "punct" && (cur.value === "}" || cur.value === ")" || cur.value === "]")) depth = Math.max(0, depth - 1);
@@ -216,18 +216,16 @@ function extractRawImports(code, ext) {
   const clean = stripSimpleComments(code, ext);
   const specs = [];
   if (ext === ".py") {
-    for (const m of clean.matchAll(/^\s*from\s+(\.*[A-Za-z0-9_.]*)\s+import\s+([^\n#]+)/gm)) {
+    for (const m of clean.matchAll(/^\s*from\s+(\.+)\s+import\s+(?:\(([\s\S]*?)\)|([^\n#]+))/gm)) {
       const base = m[1];
-      if (!base) continue;
-      if (/^\.+$/.test(base)) {
-        // Relative package import: `from .. import infra, utils`
-        for (const item of m[2].replace(/[()]/g, "").split(",")) {
-          const name = item.trim().split(/\s+as\s+/)[0]?.trim();
-          if (name && name !== "*") specs.push(`${base}${name}`);
-        }
-      } else {
-        specs.push(base);
+      const names = (m[2] ?? m[3] ?? "").split(",");
+      for (const item of names) {
+        const name = item.trim().split(/\s+as\s+/)[0]?.trim();
+        if (name && name !== "*") specs.push(`${base}${name}`);
       }
+    }
+    for (const m of clean.matchAll(/^\s*from\s+(\.*[A-Za-z0-9_][A-Za-z0-9_.]*)\s+import\b/gm)) {
+      specs.push(m[1]);
     }
     for (const m of clean.matchAll(/^\s*import\s+([A-Za-z0-9_.,\s]+)/gm)) {
       for (const part of m[1].split(",")) {
@@ -262,7 +260,8 @@ function resolveImportTargets(spec, fromFile, fileSet, dirIndex, goModule) {
     const rawBase = spec.startsWith("/")
       ? spec.replace(/^\/+/, "")
       : path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec));
-    const base = rawBase === "." ? "" : rawBase.replace(/\/+$/, "");
+    const stripped = rawBase.replace(/\/+$/, "");
+    const base = stripped === "." ? "" : stripped;
     if (base && fileSet.has(base)) return [base];
     const noExt = base.replace(/\.(?:m?js|cjs|jsx)$/i, "");
     const indexPrefix = base ? `${base}/index` : "index";

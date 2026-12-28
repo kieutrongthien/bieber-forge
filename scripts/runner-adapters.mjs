@@ -56,14 +56,22 @@ export function pickWindowsBin(lines, fallback) {
   return { bin: fallback, useShell: false };
 }
 
-/** Unwraps standard npm `.cmd` shims to `[process.execPath, script.js]` so `cmd.exe` is bypassed completely on Windows. */
-function unwrapNpmCmdShim(cmdPath) {
+/** Unwraps standard `.cmd` shims (`%dp0%` or `%~dp0` pointing to `.js`/`.mjs`/`.cjs` or `.exe`) so `cmd.exe` is bypassed completely on Windows. */
+export function unwrapNpmCmdShim(cmdPath) {
   try {
     const body = fs.readFileSync(cmdPath, "utf8");
-    const m = body.match(/"%dp0%\\([^"\r\n]+\.(?:js|mjs|cjs))"\s+%\*/i);
-    if (!m) return null;
-    const script = path.resolve(path.dirname(cmdPath), m[1]);
-    return fs.existsSync(script) ? script : null;
+    const dir = path.dirname(cmdPath);
+    const jsMatch = body.match(/"%(?:~?dp0)%?\\([^"\r\n]+\.(?:js|mjs|cjs))"\s+%\*/i);
+    if (jsMatch) {
+      const script = path.resolve(dir, jsMatch[1]);
+      if (fs.existsSync(script)) return { bin: process.execPath, prefixArgs: [script] };
+    }
+    const exeMatch = body.match(/"%(?:~?dp0)%?\\([^"\r\n]+\.(?:exe|com))"\s+%\*/i);
+    if (exeMatch) {
+      const exe = path.resolve(dir, exeMatch[1]);
+      if (fs.existsSync(exe)) return { bin: exe, prefixArgs: [] };
+    }
+    return null;
   } catch { return null; }
 }
 
@@ -78,8 +86,8 @@ function resolveBin(envVar, defaultName) {
     picked = where.status === 0 ? pickWindowsBin(where.stdout.split(/\r?\n/), bin) : { bin, useShell: false };
   }
   if (picked.useShell) {
-    const js = unwrapNpmCmdShim(picked.bin);
-    if (js) return { bin: process.execPath, useShell: false, prefixArgs: [js] };
+    const unwrapped = unwrapNpmCmdShim(picked.bin);
+    if (unwrapped) return { bin: unwrapped.bin, useShell: false, prefixArgs: unwrapped.prefixArgs };
   }
   return { ...picked, prefixArgs: [] };
 }
@@ -88,7 +96,6 @@ function resolveBin(envVar, defaultName) {
 export function escapeCmdArg(arg) {
   const s = String(arg);
   if (!s) return '""';
-  // First apply Windows CRT quoting for spaces/quotes/trailing backslashes, then caret-escape every cmd.exe metacharacter.
   let crt = s;
   if (/[\s"]/.test(s)) {
     crt = `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
@@ -96,11 +103,16 @@ export function escapeCmdArg(arg) {
   return crt.replace(/([()%!^"<>&|;,])/g, "^$1");
 }
 
+/** Builds a cmd.exe command line with a properly double-quoted executable path (never caret-escaped quotes on bin). */
+export function buildCmdShellLine(bin, args) {
+  const quotedBin = /[\s&()^;=!,]/.test(bin) ? `"${bin.replace(/"/g, "")}"` : bin;
+  return [quotedBin, ...args.map(escapeCmdArg)].join(" ");
+}
+
 function spawnBin({ bin, useShell, prefixArgs = [] }, args, options) {
   const fullArgs = [...prefixArgs, ...args];
   if (!useShell) return spawnSync(bin, fullArgs, options);
-  const cmdLine = [escapeCmdArg(bin), ...fullArgs.map(escapeCmdArg)].join(" ");
-  return spawnSync(cmdLine, { ...options, shell: true });
+  return spawnSync(buildCmdShellLine(bin, fullArgs), { ...options, shell: true });
 }
 
 /** Parses `claude -p --output-format json` spawn output while preserving cost on error exits. */
@@ -279,9 +291,10 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
 /** Wraps primary + optional fallback adapter (plus cross-model reviewer) with automatic quota failover. */
 export function createFailoverAdapter({ primary, fallback = null, reviewerPrimary = null, reviewerFallback = undefined }) {
   const revPrimary = reviewerPrimary || primary;
+  const sameAsPrimary = revPrimary === primary || (Boolean(revPrimary?.name) && revPrimary.name === primary?.name);
   const revFallback = reviewerFallback !== undefined
     ? reviewerFallback
-    : (fallback ? (revPrimary === primary ? fallback : primary) : null);
+    : (fallback ? (sameAsPrimary ? fallback : primary) : null);
 
   return {
     name: primary.name || "primary",

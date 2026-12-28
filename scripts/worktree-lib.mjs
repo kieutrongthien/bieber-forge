@@ -71,9 +71,31 @@ function copyWorktreeIncludes(srcDir, dstDir) {
   return { copiedFiles, skippedUnsafe };
 }
 
-/** Copies git-excluded personal-mode forge files (roadmap, local config, hooks, handoff, CLAUDE.local.md) into a worktree. */
+function copyDirMissing(srcDir, dstDir) {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const e of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const s = path.join(srcDir, e.name);
+    const d = path.join(dstDir, e.name);
+    if (e.isDirectory()) copyDirMissing(s, d);
+    else if (e.isFile() && !fs.existsSync(d)) fs.copyFileSync(s, d);
+  }
+}
+
+/** Copies git-excluded personal-mode forge files (settings.local.json, hooks, living docs, rules, skills, CLAUDE.local.md, AGENTS.override.md) into a worktree. */
 export function copyPersonalSetupToWorktree(callerRoot, worktreeDir) {
-  const files = [".claude/roadmap.md", ".claude/forge.local.json", ".claude/forge.json", ".claude/HANDOFF.md", "CLAUDE.local.md"];
+  const files = [
+    ".claude/settings.local.json",
+    ".claude/forge.local.json",
+    ".claude/forge.json",
+    ".claude/roadmap.md",
+    ".claude/project-brief.md",
+    ".claude/architecture.md",
+    ".claude/design-system.md",
+    ".claude/HANDOFF.md",
+    "CLAUDE.local.md",
+    "AGENTS.override.md",
+  ];
   for (const rel of files) {
     const src = path.join(callerRoot, rel);
     const dst = path.join(worktreeDir, rel);
@@ -82,15 +104,8 @@ export function copyPersonalSetupToWorktree(callerRoot, worktreeDir) {
       fs.copyFileSync(src, dst);
     }
   }
-  const hooksSrc = path.join(callerRoot, ".claude", "hooks");
-  const hooksDst = path.join(worktreeDir, ".claude", "hooks");
-  if (fs.existsSync(hooksSrc)) {
-    fs.mkdirSync(hooksDst, { recursive: true });
-    for (const e of fs.readdirSync(hooksSrc, { withFileTypes: true })) {
-      if (e.isFile() && !fs.existsSync(path.join(hooksDst, e.name))) {
-        fs.copyFileSync(path.join(hooksSrc, e.name), path.join(hooksDst, e.name));
-      }
-    }
+  for (const sub of ["hooks", "rules", "skills"]) {
+    copyDirMissing(path.join(callerRoot, ".claude", sub), path.join(worktreeDir, ".claude", sub));
   }
 }
 
@@ -125,11 +140,12 @@ export function createLoopWorktree(repoDir, { milestone = "loop", branch = null 
   const workDir = prefix ? path.join(wtRoot, prefix) : wtRoot;
   const topRes = copyWorktreeIncludes(repoTop, wtRoot);
   const subRes = prefix ? copyWorktreeIncludes(root, workDir) : { copiedFiles: [], skippedUnsafe: [] };
+  const topRelToWorkDir = topRes.copiedFiles.map((f) => path.relative(workDir, path.join(wtRoot, f)).split(path.sep).join("/"));
   return {
     worktreeDir: workDir,
     worktreeRoot: wtRoot,
     branch: targetBranch,
-    copiedFiles: [...new Set([...topRes.copiedFiles, ...subRes.copiedFiles])],
+    copiedFiles: [...new Set([...topRelToWorkDir, ...subRes.copiedFiles])],
     skippedUnsafe: [...new Set([...topRes.skippedUnsafe, ...subRes.skippedUnsafe])],
   };
 }
@@ -157,8 +173,11 @@ export function rollbackToCommit(worktreeDir, commitHash) {
   spawnSync("git", ["clean", "-fd", "-e", ".claude/HANDOFF.md"], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
 }
 
-/** Removes a worktree created by createLoopWorktree. */
-export function removeLoopWorktree(repoDir, worktreeDir) {
+/** Removes a worktree created by createLoopWorktree and optionally deletes its newly created branch. */
+export function removeLoopWorktree(repoDir, worktreeDir, branch = null) {
   spawnSync("git", ["worktree", "remove", "--force", worktreeDir], { cwd: repoDir, encoding: "utf8", windowsHide: true });
   try { fs.rmSync(worktreeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
+  if (branch && !PROTECTED_BRANCHES.has(branch.toLowerCase())) {
+    spawnSync("git", ["branch", "-D", branch], { cwd: repoDir, encoding: "utf8", windowsHide: true });
+  }
 }

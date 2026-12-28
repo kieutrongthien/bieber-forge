@@ -25,7 +25,7 @@ import {
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
-import { commitSlice, copyPersonalSetupToWorktree, createLoopWorktree, rollbackToCommit } from "./worktree-lib.mjs";
+import { commitSlice, copyPersonalSetupToWorktree, createLoopWorktree, removeLoopWorktree, rollbackToCommit } from "./worktree-lib.mjs";
 
 export { createClaudeAdapter, createCodexAdapter, createFailoverAdapter, parseClaudeResult };
 export const pickWindowsClaudeBin = (lines, fallback = "claude") => pickWindowsBin(lines, fallback);
@@ -299,6 +299,7 @@ export async function runFactoryLoop({
   if (worktree) {
     const wtRoadmap = parseRoadmap(readText(roadmapPath));
     if (wtRoadmap.status !== "approved") {
+      removeLoopWorktree(callerRoot, wtInfo.worktreeRoot, wtInfo.branch);
       throw new Error(`Worktree ${roadmapRel} has Status: ${wtRoadmap.status}. Commit approved ${roadmapRel} before running --worktree.`);
     }
   }
@@ -525,7 +526,7 @@ async function runCli() {
 
   const primary = makeAdapter(v.runner);
   const fallback = v.fallback === "none" || v.fallback === v.runner ? null : makeAdapter(v.fallback);
-  const reviewerPrimary = v["reviewer-runner"] === "same" ? primary : makeAdapter(v["reviewer-runner"]);
+  const reviewerPrimary = (v["reviewer-runner"] === "same" || v["reviewer-runner"] === v.runner) ? primary : makeAdapter(v["reviewer-runner"]);
   const runner = (fallback || reviewerPrimary !== primary)
     ? createFailoverAdapter({ primary, fallback, reviewerPrimary })
     : primary;

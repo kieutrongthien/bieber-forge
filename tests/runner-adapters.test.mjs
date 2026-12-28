@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   REVIEW_SCHEMA,
+  buildCmdShellLine,
   createFailoverAdapter,
   escapeCmdArg,
   isQuotaError,
@@ -12,6 +13,7 @@ import {
   parseCodexJsonl,
   parseReviewVerdict,
   pickWindowsBin,
+  unwrapNpmCmdShim,
 } from "../scripts/runner-adapters.mjs";
 
 test("parseReviewVerdict handles strict JSON schema output and fails closed on ambiguous text", () => {
@@ -178,4 +180,42 @@ test("runner-adapters review regressions: OpenAI strict schema, reviewer failove
   // C4: escapeCmdArg neutralizes cmd.exe metacharacters inside JSON payloads.
   const escaped = escapeCmdArg('{"type":"object","desc":"a & b | c"}');
   assert.doesNotMatch(escaped, /(^|[^^])[&|<>%]/, "cmd.exe metacharacters must be caret-escaped");
+});
+
+test("runner-adapters double-check regressions: cmd bin quoting with spaces, %~dp0/.exe shim unwrapping, same-name reviewer failover (C1, I1, I2)", async () => {
+  // C1: Executable path with spaces must use real quotes `"..."`, NEVER `^"..."^`.
+  const cmdLine = buildCmdShellLine("C:\\Program Files\\Claude Code\\claude.cmd", ["-p", "--model", "sonnet"]);
+  assert.ok(cmdLine.startsWith('"C:\\Program Files\\Claude Code\\claude.cmd" '), `bin must use real double quotes, got: ${cmdLine}`);
+
+  // I1: unwrapNpmCmdShim must support both %dp0% and %~dp0 for JS and EXE shims.
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "forge-shim-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "dist"), { recursive: true });
+    const jsTarget = path.join(tmp, "dist", "cli.js");
+    const exeTarget = path.join(tmp, "dist", "tool.exe");
+    fs.writeFileSync(jsTarget, "");
+    fs.writeFileSync(exeTarget, "");
+    const tildeCmd = path.join(tmp, "tool-js.cmd");
+    const exeCmd = path.join(tmp, "tool-exe.cmd");
+    fs.writeFileSync(tildeCmd, '@node "%~dp0\\dist\\cli.js" %*\r\n');
+    fs.writeFileSync(exeCmd, '@"%~dp0\\dist\\tool.exe" %*\r\n');
+
+    assert.deepEqual(unwrapNpmCmdShim(tildeCmd), { bin: process.execPath, prefixArgs: [jsTarget] });
+    assert.deepEqual(unwrapNpmCmdShim(exeCmd), { bin: exeTarget, prefixArgs: [] });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // I2: Distinct adapter instance with same name as primary (`--runner claude --fallback codex --reviewer-runner claude`) must still fail over to fallback (codex), NOT primary.
+  let fbCalled = false;
+  const p1 = { name: "claude", runSlice: () => ({}), runReviewer: () => ({ ready: false, error: "429 rate_limit", usd: 0, seconds: 1 }) };
+  const p2 = { name: "claude", runSlice: () => ({}), runReviewer: () => ({ ready: false, error: "429 rate_limit", usd: 0, seconds: 1 }) };
+  const fb = { name: "codex", runSlice: () => ({}), runReviewer: () => { fbCalled = true; return { ready: true, findings: "", usd: 0, seconds: 1, error: null }; } };
+  const ad = createFailoverAdapter({ primary: p1, fallback: fb, reviewerPrimary: p2 });
+  const r = await ad.runReviewer({ dir: ".", slice: { id: "S1.1", goal: "x" }, baseCommit: "HEAD", maxUsd: 1 });
+  assert.equal(fbCalled, true, "same-name reviewerPrimary must fail over to fallback, not primary");
+  assert.equal(r.failoverTo, "codex");
 });

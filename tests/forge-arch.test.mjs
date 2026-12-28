@@ -180,3 +180,38 @@ test("forge-arch review regressions: side-effect imports, template/string/regex 
   assert.ok(!viols.some((v) => v.file === "src/domain/ok.ts"), `strings/templates/regexes must NOT false-positive, got ${JSON.stringify(viols)}`);
   assert.ok(!viols.some((v) => v.file === "internal/domain/svc.go"), "Go stdlib net/http must NOT false-match local http/");
 });
+
+test("forge-arch double-check regressions: >40 named imports, JSX closing tags, root ./ import, multiline Python from .. import (I3, I4, I5, I6)", () => {
+  const manyNames = Array.from({ length: 45 }, (_, i) => `fn${i}`).join(", ");
+  const dir = project({
+    "app.ts": 'import { x } from "./";\nexport const a = x;\n',
+    "index.ts": "export const x = 1;\n",
+    "src/domain/big.ts": `import { ${manyNames} } from "../infra/db";\nexport const b = fn0;\n`,
+    "src/domain/view.tsx": 'export const V = () => <div><span>hi</span>{require("../infra/db")}</div>;\n',
+    "src/domain/multi.py": "from .. import (\n  infra,\n)\n",
+    "src/infra/db.ts": "export const fn0 = 1;\n",
+    "src/infra/__init__.py": "x = 1\n",
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0");
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "node -e 0" },
+      arch: {
+        layers: [
+          { from: "app.ts", forbid: ["index.ts"] },
+          { from: "src/domain/**", forbid: ["src/infra/**"] },
+        ],
+      },
+    }),
+  });
+
+  const res = runArch(dir, ["--json"]);
+  assert.equal(res.code, 2, res.err);
+  const viols = res.json().violations;
+  assert.ok(viols.some((v) => v.file === "app.ts" && v.target === "index.ts"), "root ./ import must resolve index.ts");
+  assert.ok(viols.some((v) => v.file === "src/domain/big.ts" && v.target === "src/infra/db.ts"), ">40 named specifiers must not hit lookahead cap");
+  assert.ok(viols.some((v) => v.file === "src/domain/view.tsx" && v.target === "src/infra/db.ts"), "JSX </tag> must not swallow require()");
+  assert.ok(viols.some((v) => v.file === "src/domain/multi.py"), "multiline Python from .. import (...) must be detected");
+});
