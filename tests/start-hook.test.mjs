@@ -45,3 +45,61 @@ test("start hook: the manifest runs a file that exists, also after the context w
   const file = entry.hooks[0].args[0].replace("${CLAUDE_PLUGIN_ROOT}", ROOT);
   assert.ok(fs.existsSync(file), file);
 });
+
+test("start hook: appends compact handoff digest only when .claude/HANDOFF.md is active, capped at 1,000 bytes", () => {
+  const dir = project({ "a.js": "1\n" });
+  const padding = "x".repeat(2500);
+  put(dir, {
+    ".claude/HANDOFF.md":
+      `# Handoff\n\nState: active\nMilestone: M1 - Core\nSlice: S1.2 - Payments\nCheck Status: pass\n\n` +
+      `## Exact Next Step\n\n- Implement payment adapter in src/pay.js\n\n## Dead Ends Tried\n\n- ${padding}\n`,
+  });
+  const ctx = start(dir).additionalContext;
+  assert.ok(ctx.startsWith(rules));
+  const extra = ctx.slice(rules.length);
+  assert.ok(Buffer.byteLength(extra, "utf8") > 0);
+  assert.ok(Buffer.byteLength(extra, "utf8") <= 1000, `extra was ${Buffer.byteLength(extra, "utf8")} bytes`);
+  assert.match(extra, /S1\.2/);
+  assert.match(extra, /Implement payment adapter/);
+});
+
+test("start hook: skips handoff injection when State is idle or handoff is disabled in forge.json", () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: idle\nSlice: none\n" });
+  assert.equal(start(dir).additionalContext, rules);
+
+  put(dir, {
+    ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.1\n",
+    ".claude/forge.json": '{"handoff": false}',
+  });
+  assert.equal(start(dir).additionalContext, rules);
+});
+
+test("start hook: includes [STALE HANDOFF] notice on compact when snapshot reports newer dirty files", () => {
+  const dir = project({ "a.js": "1\n" });
+  const handoff = path.join(dir, ".claude/HANDOFF.md");
+  put(dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.2\n\n## Exact Next Step\n\n- Finish adapter\n" });
+  const past = new Date(Date.now() - 20_000);
+  fs.utimesSync(handoff, past, past);
+  put(dir, { "a.js": "2\n" });
+  run(dir, path.join(ROOT, "templates/hooks/forge-handoff.mjs"), ["--precompact"], {
+    input: JSON.stringify({ session_id: "s", cwd: dir }),
+  });
+
+  const ctx = start(dir, { input: JSON.stringify({ session_id: "s", cwd: dir, source: "compact" }) }).additionalContext;
+  const extra = ctx.slice(rules.length);
+  assert.match(extra, /\[STALE HANDOFF\]/);
+  assert.match(extra, /a\.js/);
+  assert.ok(Buffer.byteLength(extra, "utf8") <= 1000);
+});
+
+test("start hook: survives corrupted snapshot file without crashing", () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.1\n\n## Exact Next Step\n\n- Continue\n" });
+  const forgeDir = path.join(dir, ".git", "forge");
+  fs.mkdirSync(forgeDir, { recursive: true });
+  fs.writeFileSync(path.join(forgeDir, "bad.handoff.json"), "{corrupt");
+  const ctx = start(dir).additionalContext;
+  assert.ok(ctx.startsWith(rules));
+  assert.match(ctx.slice(rules.length), /S1\.1/);
+});
