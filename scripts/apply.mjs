@@ -36,10 +36,14 @@ const shells = (...patterns) => patterns.flatMap((p) => [`Bash(${p})`, `PowerShe
 const SECRET_RULES = ["Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)", "Read(**/.env.production)"];
 const PUSH_RULES = shells("git push --force *", "git push * --force", "git push * --force *", "git push -f *", "git push * -f", "git push * -f *", "git push * +*");
 const branchRules = (b) => shells(`git push * ${b}`, `git push * ${b} *`, `git push * *:${b}`, `git push * *:${b} *`);
-const holdoutRules = (d) => [
-  `Read(./${d}/**)`, `Edit(./${d}/**)`, `Write(./${d}/**)`,
-  ...shells(`* ${d}*`, `*${d}/*`, `*${d}\\*`, `*"${d}*`, `*'${d}*`, `*<${d}*`),
-];
+const holdoutRules = (d) => {
+  const winD = d.replace(/\//g, "\\");
+  const variants = d === winD ? [d] : [d, winD];
+  return [
+    `Read(./${d}/**)`, `Edit(./${d}/**)`, `Write(./${d}/**)`,
+    ...new Set(variants.flatMap((v) => shells(`* ${v}*`, `*${v}/*`, `*${v}\\*`, `*"${v}*`, `*'${v}*`, `*<${v}*`))),
+  ];
+};
 
 const hook = (file, timeout, ...args) => ({ type: "command", command: "node", args: [`\${CLAUDE_PROJECT_DIR}/.claude/hooks/${file}`, ...args], timeout });
 const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format|handoff)\.mjs$/.test(h.args?.[0] ?? "");

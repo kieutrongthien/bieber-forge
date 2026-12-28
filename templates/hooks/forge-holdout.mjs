@@ -34,16 +34,7 @@ function resolveHoldoutDir(root, place, config) {
 function inferRoot() {
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const inHooks = path.basename(scriptDir) === "hooks" && path.basename(path.dirname(scriptDir)) === ".claude";
-  if (inHooks) {
-    const scriptRoot = real(path.resolve(scriptDir, "../.."));
-    if (process.env.CLAUDE_PROJECT_DIR) {
-      const envRoot = real(process.env.CLAUDE_PROJECT_DIR);
-      const here = locate(scriptRoot);
-      const there = locate(envRoot);
-      if (here && there && here.common === there.common) return projectRoot(scriptRoot);
-    }
-    return scriptRoot;
-  }
+  if (inHooks) return real(path.resolve(scriptDir, "../.."));
   return projectRoot(process.cwd());
 }
 
