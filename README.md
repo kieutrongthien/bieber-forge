@@ -67,10 +67,10 @@ Then ask for features and fixes as usual. The text after the command is optional
 | `/bieber-forge:init` | Once per project | Scans (with brownfield deep audit), interviews the PO (`REQ-xx`), writes and wires the setup |
 | `/bieber-forge:design` | After `init` (or before a major epic) | Produces `architecture.md` (SOLID, DRY, patterns), `design-system.md` + standalone HTML/CSS visual prototype (if UI), and `roadmap.md` traced to `REQ-xx` |
 | `/bieber-forge:holdout` | Optional before autonomous milestones | Authors hidden PO black-box acceptance scenarios (external `~/.bieber-forge/holdouts/` by default, or denied `--holdout-dir`) run blindly via `forge-holdout.mjs` |
-| `/bieber-forge:work` | For roadmap slices, features, bugs, refactors. Starts by itself, or type it | Runs approved roadmap slices autonomously through Milestone PO Demo (or run `node scripts/factory-loop.mjs` for 1 Slice = 1 fresh Claude Code session), enforces SOLID/UI craft, proves behavior, and runs independent review |
+| `/bieber-forge:work` | For roadmap slices, features, bugs, refactors. Starts by itself, or type it | Runs approved roadmap slices autonomously through Milestone PO Demo (or run `node scripts/factory-loop.mjs --worktree --fallback codex` for isolated fresh-context sessions with Claude/Codex failover), enforces SOLID/UI craft, proves behavior, and runs independent review |
 | `/bieber-forge:handoff` | Before ending a session or switching to Codex / Antigravity (`handoff status` to inspect) | Saves a compact (`<= 80` lines), local git-excluded `.claude/HANDOFF.md` baton so the next session or tool resumes immediately |
-| `/bieber-forge:release` | To release, or when production is broken | Runs a 5-part Production Readiness Gate (including `forge-holdout.mjs --all`) with PO Go/No-Go and tested rollback, or stops production harm first |
-| `/bieber-forge:learn` | When the agent makes a mistake it should never repeat | Finds the cause and turns it into the strongest guard that fits (test, lint/boundary rule, deny rule, ADR) |
+| `/bieber-forge:release` | To release, or when production is broken | Runs a 5-part Production Readiness Gate (including `forge-arch.mjs` and `forge-holdout.mjs --all`) with PO Go/No-Go and tested rollback, or stops production harm first |
+| `/bieber-forge:learn` | When the agent makes a mistake it should never repeat (`--from-loop` for telemetry) | Finds the cause (or recurring Ralph Loop failures via `loop-report.mjs`) and turns it into the strongest deterministic guard (test, `forge-arch` boundary rule, deny rule, ADR) |
 | `/bieber-forge:doctor` | Now and then, and after a model upgrade | Audits dead references, stale handoffs, unmapped `REQ-xx` requirements, unlinked factory docs, unprotected holdouts, MCP/rules context bloat, prompt-cache busters, missing checks, competing plugins, and readable secrets |
 
 Only `work` can start by itself. The others run when you type them. Without any command, the [rules of every session](docs/how-it-works.md#the-rules-of-every-session) work in every project (plus an automatic compact handoff digest when `.claude/HANDOFF.md` is active). The plugin also brings `bieber-forge:reviewer`, which audits large or risky work once across 5 dimensions (Goal Fidelity, Safety, SOLID/DRY/Patterns, UI Craft, Proof Integrity).
@@ -111,7 +111,7 @@ It asks for PO approval when the brief is complete, before wiring the setup, and
 | `AGENTS.md`, `CLAUDE.md` | Universal cross-tool boot protocol, living doc map, and task-size process |
 | `docs/work/` | One contract per large/roadmap Slice while in flight (deleted when `done`) |
 | `.claude/skills/`, `.claude/rules/` | Project procedures and path-scoped rules |
-| `.claude/settings.json`, `.claude/hooks/`, `.claude/forge.json` | Permission rules (including repo holdout deny rules), check hook, format hook, blind holdout runner (`forge-holdout.mjs`), and non-blocking `PreCompact` handoff snapshot |
+| `.claude/settings.json`, `.claude/hooks/`, `.claude/forge.json` | Permission rules (including hardened repo holdout denies), check hook, format hook, architecture fitness runner (`forge-arch.mjs`), blind holdout runner (`forge-holdout.mjs`), and non-blocking `PreCompact` handoff snapshot |
 
 A personal setup hides everything under `.claude/`, `CLAUDE.local.md`, and untracked `AGENTS.override.md` (for Codex) via `.git/info/exclude`.
 
@@ -123,7 +123,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.5 is early. The scripts, hooks, blind holdout runner, Ralph Loop orchestrator, and factory/cache/MCP hygiene checks have automated tests (`npm test`). The v0.3 single-task rules are measured on 34 unseen cases below; initial v0.4 `evals-factory/` runs on Haiku 5.5 (`--no-shell`, 5 known cases) scored **90%** (7/10 perfect) vs **80%** (4/10) for no plugin at the same mean cost (\$0.07), while unseen factory holdout cases, live multi-slice Ralph Loop trials, and Sonnet/Opus benchmarks remain to be run. Expect wording and generated files to change.
+Version 0.6 is early. The scripts, hooks, architecture fitness checker, blind holdout runner, Claude/Codex failover Ralph Loop with worktree isolation, loop telemetry reporter, and factory/cache/MCP hygiene checks have automated tests (`npm test`). The v0.3 single-task rules are measured on 34 unseen cases below; initial v0.4 `evals-factory/` runs on Haiku 5.5 (`--no-shell`, 5 known cases) scored **90%** (7/10 perfect) vs **80%** (4/10) for no plugin at the same mean cost (\$0.07), while unseen factory holdout cases, live multi-slice Ralph Loop trials, and Sonnet/Opus benchmarks remain to be run. Expect wording and generated files to change.
 
 On 34 small tasks that it was not designed on, all with Haiku 5.5:
 
