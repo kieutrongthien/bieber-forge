@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+// Multi-runtime CLI RunnerAdapters (Claude Code + OpenAI Codex) with structured JSON review
+// verdicts and automatic quota/rate-limit failover. Zero dependencies.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WINDOWS = process.platform === "win32";
+
+/** Strict JSON Schema enforced for independent reviewer verdicts (Claude --json-schema / Codex --output-schema). */
+export const REVIEW_SCHEMA = {
+  type: "object",
+  required: ["verdict", "summary", "blockingFindings"],
+  additionalProperties: false,
+  properties: {
+    verdict: { type: "string", enum: ["ready", "not_ready"] },
+    summary: { type: "string" },
+    blockingFindings: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["dimension", "message"],
+        additionalProperties: false,
+        properties: {
+          dimension: { type: "string", enum: ["goal", "safety", "architecture", "ui", "proof"] },
+          file: { type: "string" },
+          message: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+const QUOTA_PATTERNS = /rate[_\s-]*limit|quota[_\s-]*exceeded|insufficient[_\s-]*quota|usage[_\s-]*limit|hit your.*limit|overloaded[_\s-]*error|\b429\b|too many requests|capacity exhausted/i;
+
+/** Returns true when a runner error string indicates quota/rate-limit/capacity exhaustion. */
+export function isQuotaError(errorText) {
+  return Boolean(errorText && QUOTA_PATTERNS.test(String(errorText)));
+}
+
+/** Picks the executable Windows binary from `where` output, skipping extensionless POSIX npm shims and .ps1. */
+export function pickWindowsBin(lines, fallback) {
+  const clean = (lines ?? []).map((l) => l.trim()).filter(Boolean);
+  const exe = clean.find((l) => /\.(exe|com)$/i.test(l));
+  if (exe) return { bin: exe, useShell: false };
+  const cmd = clean.find((l) => /\.(cmd|bat)$/i.test(l));
+  if (cmd) return { bin: cmd, useShell: true };
+  return { bin: fallback, useShell: false };
+}
+
+function resolveBin(envVar, defaultName) {
+  const bin = process.env[envVar] || defaultName;
+  if (!WINDOWS) return { bin, useShell: false };
+  if (/\.(cmd|bat)$/i.test(bin)) return { bin, useShell: true };
+  if (path.isAbsolute(bin) || bin.includes("\\") || bin.includes("/")) return { bin, useShell: false };
+  const where = spawnSync("where", [bin], { encoding: "utf8", windowsHide: true });
+  return where.status === 0 ? pickWindowsBin(where.stdout.split(/\r?\n/), bin) : { bin, useShell: false };
+}
+
+function spawnBin({ bin, useShell }, args, options) {
+  if (!useShell) return spawnSync(bin, args, options);
+  const cmdLine = [bin, ...args].map((a) => (/[\s"&|<>^,;=()%]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" ");
+  return spawnSync(cmdLine, { ...options, shell: true });
+}
+
+/** Parses `claude -p --output-format json` spawn output while preserving cost on error exits. */
+export function parseClaudeResult(r, seconds) {
+  let parsed = null;
+  try { if (r.stdout?.trim()) parsed = JSON.parse(r.stdout); } catch { /* non-JSON output */ }
+  const usd = Number.isFinite(parsed?.total_cost_usd) ? parsed.total_cost_usd : 0;
+  if (r.error || r.status !== 0) {
+    return {
+      usd,
+      seconds,
+      text: String(parsed?.result ?? ""),
+      structuredOutput: parsed?.structured_output ?? null,
+      error: (r.error?.message || parsed?.result || parsed?.subtype || r.stderr || r.stdout || "claude failed").slice(0, 400),
+    };
+  }
+  if (!parsed) return { usd: 0, seconds, text: "", structuredOutput: null, error: "invalid claude JSON output" };
+  return {
+    usd,
+    seconds,
+    text: String(parsed.result ?? ""),
+    structuredOutput: parsed.structured_output ?? null,
+    error: parsed.is_error ? (String(parsed.result || "").trim() || parsed.subtype || "claude session error") : null,
+  };
+}
+
+/** Parses `codex exec --json` JSONL events plus optional `-o` last-message file. */
+export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
+  const tokens = { input: 0, cachedInput: 0, output: 0 };
+  let lastText = (lastMessageText ?? "").trim();
+  let eventError = null;
+  for (const raw of String(stdout ?? "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || !line.startsWith("{")) continue;
+    let ev;
+    try { ev = JSON.parse(line); } catch { continue; }
+    if (ev.type === "error" || ev.type === "turn.failed") {
+      eventError = ev.message || ev.error?.message || ev.error || "codex execution error";
+    }
+    if (ev.type === "item.completed" && ev.item?.type === "agent_message" && typeof ev.item.text === "string" && !lastText) {
+      lastText = ev.item.text;
+    }
+    const u = ev.usage ?? ev.turn?.usage;
+    if (u && typeof u === "object") {
+      tokens.input += Number(u.input_tokens) || 0;
+      tokens.cachedInput += Number(u.cached_input_tokens) || 0;
+      tokens.output += Number(u.output_tokens) || 0;
+    }
+  }
+  const errMsg = r.error?.message || eventError || (r.status !== 0 ? (r.stderr || lastText || "codex failed") : null);
+  return {
+    usd: 0,
+    seconds,
+    tokens,
+    text: lastText,
+    error: errMsg ? String(errMsg).slice(0, 400) : null,
+  };
+}
+
+/** Validates structured JSON review output first; falls back to strict anchored text line only if structured output is null. */
+export function parseReviewVerdict(structuredOutput, rawText) {
+  if (structuredOutput !== null && structuredOutput !== undefined) {
+    if (typeof structuredOutput !== "object" || !["ready", "not_ready"].includes(structuredOutput.verdict)) {
+      return { ready: false, findings: "Reviewer returned malformed structured verdict" };
+    }
+    if (structuredOutput.verdict === "ready") return { ready: true, findings: "" };
+    const items = Array.isArray(structuredOutput.blockingFindings)
+      ? structuredOutput.blockingFindings
+        .filter((f) => f && typeof f === "object" && f.message)
+        .map((f) => `- [${f.dimension || "review"}]${f.file ? ` ${f.file}:` : ""} ${f.message}`)
+      : [];
+    const header = structuredOutput.summary ? `${structuredOutput.summary}\n` : "";
+    return { ready: false, findings: `${header}${items.join("\n")}`.trim() || "Reviewer reported not_ready" };
+  }
+  const text = String(rawText ?? "").trim();
+  if (!text) return { ready: false, findings: "Reviewer returned empty output" };
+  if (text.startsWith("{")) {
+    try {
+      const maybe = JSON.parse(text);
+      if (maybe && typeof maybe === "object" && "verdict" in maybe) return parseReviewVerdict(maybe, "");
+    } catch { /* fall through to text check */ }
+  }
+  const lastLine = (text.split(/\r?\n/).at(-1) ?? "").replace(/[`*]/g, "").trim();
+  const ready = /^ready[.!]?$/i.test(lastLine);
+  return { ready, findings: ready ? "" : text.slice(-2000) };
+}
+
+const buildReviewerPrompt = ({ slice, baseCommit }) => [
+  `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
+  "Do not modify any files.",
+  'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings.',
+].join("\n\n");
+
+/** Claude Code CLI RunnerAdapter (supports --json-schema for structured reviews). */
+export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
+  const invoke = (cwd, prompt, targetModel, maxUsd, modeFlag, jsonSchema = null) => {
+    const started = Date.now();
+    const resolved = resolveBin("CLAUDE_BIN", "claude");
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
+    delete env.CLAUDECODE;
+    const args = [
+      "-p",
+      "--output-format", "json",
+      "--model", targetModel,
+      "--max-budget-usd", String(maxUsd),
+      "--permission-mode", modeFlag,
+      "--plugin-dir", pluginDir,
+    ];
+    if (jsonSchema) args.push("--json-schema", JSON.stringify(jsonSchema));
+    const r = spawnBin(resolved, args, {
+      cwd, input: prompt, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs, env,
+    });
+    return { runtime: "claude", ...parseClaudeResult(r, (Date.now() - started) / 1000) };
+  };
+
+  return {
+    name: "claude",
+    runSlice: ({ dir, prompt, maxUsd }) => invoke(dir, prompt, model, maxUsd, permissionMode),
+    runReviewer: ({ dir, slice, baseCommit, maxUsd }) => {
+      const res = invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel, maxUsd, "plan", REVIEW_SCHEMA);
+      if (res.error) return { runtime: "claude", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
+      const verdict = parseReviewVerdict(res.structuredOutput, res.text);
+      return { runtime: "claude", ...verdict, usd: res.usd, seconds: res.seconds, error: null };
+    },
+  };
+}
+
+/** OpenAI Codex CLI RunnerAdapter (`codex exec - --sandbox ... --json --output-schema`). */
+export function createCodexAdapter({ model = null, reviewerModel = null, sandbox = "workspace-write", timeoutMs = 1800000 } = {}) {
+  const invoke = (cwd, prompt, targetModel, sandboxMode, schema = null) => {
+    const started = Date.now();
+    const resolved = resolveBin("CODEX_BIN", "codex");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-codex-"));
+    const outPath = path.join(tmpDir, "last-message.txt");
+    const schemaPath = schema ? path.join(tmpDir, "schema.json") : null;
+    try {
+      if (schemaPath) fs.writeFileSync(schemaPath, JSON.stringify(schema));
+      const args = [
+        "exec", "-",
+        "--sandbox", sandboxMode,
+        "--color", "never",
+        "--ephemeral",
+        "--json",
+        "-C", cwd,
+        "-o", outPath,
+      ];
+      if (targetModel) args.push("-m", targetModel);
+      if (schemaPath) args.push("--output-schema", schemaPath);
+      const r = spawnBin(resolved, args, {
+        cwd, input: prompt, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs,
+        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+      });
+      const lastMsg = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
+      return { runtime: "codex", ...parseCodexJsonl(r.stdout, lastMsg, r, (Date.now() - started) / 1000) };
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
+    }
+  };
+
+  return {
+    name: "codex",
+    runSlice: ({ dir, prompt }) => invoke(dir, prompt, model, sandbox),
+    runReviewer: ({ dir, slice, baseCommit }) => {
+      const res = invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel || model, "read-only", REVIEW_SCHEMA);
+      if (res.error) return { runtime: "codex", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
+      let structured = null;
+      try { if (res.text.trim().startsWith("{")) structured = JSON.parse(res.text); } catch { /* fallback to parser */ }
+      const verdict = parseReviewVerdict(structured, res.text);
+      return { runtime: "codex", ...verdict, usd: res.usd, seconds: res.seconds, error: null };
+    },
+  };
+}
+
+/** Wraps primary + optional fallback adapter (plus cross-model reviewer) with automatic quota failover. */
+export function createFailoverAdapter({ primary, fallback = null, reviewerPrimary = null, reviewerFallback = null }) {
+  const revPrimary = reviewerPrimary || primary;
+  const revFallback = reviewerFallback !== undefined ? reviewerFallback : (revPrimary === primary ? fallback : primary);
+
+  return {
+    name: primary.name || "primary",
+    async runSlice(ctx) {
+      const first = await primary.runSlice(ctx);
+      if (!first?.error || !fallback || !isQuotaError(first.error)) {
+        return { runtime: first?.runtime || primary.name || "primary", ...first };
+      }
+      const second = await fallback.runSlice(ctx);
+      return {
+        ...second,
+        usd: (first.usd ?? 0) + (second?.usd ?? 0),
+        seconds: (first.seconds ?? 0) + (second?.seconds ?? 0),
+        runtime: second?.runtime || fallback.name || "fallback",
+        failoverFrom: first.runtime || primary.name || "primary",
+        failoverTo: second?.runtime || fallback.name || "fallback",
+      };
+    },
+    async runReviewer(ctx) {
+      const first = await revPrimary.runReviewer(ctx);
+      if (!first?.error || !revFallback || !isQuotaError(first.error)) {
+        return { runtime: first?.runtime || revPrimary.name || "primary", ...first };
+      }
+      const second = await revFallback.runReviewer(ctx);
+      return {
+        ...second,
+        usd: (first.usd ?? 0) + (second?.usd ?? 0),
+        seconds: (first.seconds ?? 0) + (second?.seconds ?? 0),
+        runtime: second?.runtime || revFallback.name || "fallback",
+        failoverFrom: first.runtime || revPrimary.name || "primary",
+        failoverTo: second?.runtime || revFallback.name || "fallback",
+      };
+    },
+  };
+}
