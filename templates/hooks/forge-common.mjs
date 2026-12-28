@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Bieber Kieu
 //
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
-// Shared by forge-check.mjs, forge-format.mjs and forge-handoff.mjs.
+// Shared by forge-check.mjs, forge-format.mjs, forge-handoff.mjs and forge-holdout.mjs.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -181,3 +181,18 @@ export function stateStore(root, place, suffix = ".json") {
 
 /** Mechanical handoff snapshot written on PreCompact and read by SessionStart(compact). */
 export const snapshotStore = (root, place) => stateStore(root, place, ".handoff.json");
+
+/** Resolves the PO holdout scenarios directory (external default shared across worktrees, or opt-in repo folder). */
+export function holdoutDir(root, place, config = {}) {
+  const h = config?.holdout;
+  if (h === false) return null;
+  const realRoot = real(root);
+  if (h?.mode === "repo") return path.resolve(realRoot, h.dir || ".forge-holdouts");
+  if (h?.mode === "external" && h.dir) return path.resolve(h.dir);
+  const rel = place ? path.relative(place.top, realRoot).split(path.sep).join("/") : "";
+  const identity = place ? `${place.common}::${rel}` : realRoot;
+  const baseName = path.basename(place ? (rel ? realRoot : path.dirname(place.common)) : realRoot).replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+  const id = h?.projectId || `${baseName}-${crypto.createHash("sha1").update(identity).digest("hex").slice(0, 8)}`;
+  const home = process.env.BIEBER_FORGE_HOLDOUT_HOME || path.join(os.homedir(), ".bieber-forge", "holdouts");
+  return path.join(home, id);
+}

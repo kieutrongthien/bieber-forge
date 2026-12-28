@@ -367,6 +367,159 @@ test("audit: hardened factory checks (exact 100 lines, backticked/prefix Slice I
   assert.equal(audit(prefixDir).findings.filter((f) => f.code === "work-file-stale").length, 0, "S1.1-hotfix done must not mark S1.1 stale");
 });
 
+test("audit: reports mcp-bloat without leaking MCP secrets from .mcp.json", () => {
+  const bloated = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".mcp.json": JSON.stringify({
+      mcpServers: {
+        filesystem: { command: "npx", env: { API_TOKEN: "super-secret-999" } },
+        figma: { command: "npx" },
+        sentry: { command: "npx" },
+        linear: { command: "npx" },
+        notion: { command: "npx" },
+      },
+    }),
+  });
+  const res = run(ROOT, script("audit.mjs"), [bloated]);
+  const findings = res.json().findings.filter((f) => f.code === "mcp-bloat");
+  assert.ok(findings.length >= 1, "expected mcp-bloat warning");
+  assert.doesNotMatch(res.out, /super-secret-999/, "must never leak MCP env values");
+
+  const lean = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".mcp.json": JSON.stringify({ mcpServers: { figma: { command: "npx" }, sentry: { command: "npx" } } }),
+  });
+  assert.ok(!codes(lean, "warn").includes("mcp-bloat"));
+});
+
+test("audit: reports cache-buster-in-instructions on volatile timestamps or status sections in AGENTS.md", () => {
+  const volatile = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\nLast updated: 2026-12-28 14:30\n## Current Status\nWorking on auth.\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+  });
+  assert.ok(codes(volatile, "warn").includes("cache-buster-in-instructions"));
+
+  const clean = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n```txt\nLast updated: 2026-12-28 14:30\n```\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+  });
+  assert.ok(!codes(clean, "warn").includes("cache-buster-in-instructions"));
+});
+
+test("audit: reports unscoped-rules-bloat when .claude/rules/*.md without paths: exceed 2,000 tokens", () => {
+  const big = "rule line ".repeat(900);
+  const unscoped = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules/global.md": big,
+  });
+  assert.ok(codes(unscoped, "warn").includes("unscoped-rules-bloat"));
+
+  const scoped = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules/scoped.md": `---\npaths:\n  - "src/**"\n---\n${big}`,
+  });
+  assert.ok(!codes(scoped, "warn").includes("unscoped-rules-bloat"));
+});
+
+test("apply --holdout-dir .forge-holdouts configures repo holdout mode and adds Read/Edit/Write/shell deny rules", () => {
+  const dir = project({ "a.js": "" });
+  apply(dir, "--mode", "shared", "--check", "true", "--holdout-dir", ".forge-holdouts");
+  assert.deepEqual(json(dir, ".claude/forge.json").holdout, { mode: "repo", dir: ".forge-holdouts" });
+  const deny = json(dir, ".claude/settings.json").permissions.deny;
+  for (const rule of [
+    "Read(./.forge-holdouts/**)",
+    "Edit(./.forge-holdouts/**)",
+    "Write(./.forge-holdouts/**)",
+    "Bash(* .forge-holdouts*)",
+    "PowerShell(* .forge-holdouts*)",
+  ]) assert.ok(deny.includes(rule), `missing deny rule ${rule}`);
+  assert.ok(fs.existsSync(path.join(dir, ".claude/hooks/forge-holdout.mjs")));
+});
+
+test("audit flags holdout-unprotected when repo holdout folder lacks deny rules, and clears once apply protects it", () => {
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".forge-holdouts/manifest.json": '{"version":1,"scenarios":[]}\n',
+  });
+  assert.ok(codes(dir, "error").includes("holdout-unprotected"));
+  apply(dir, "--mode", "shared", "--check", "true", "--holdout-dir", ".forge-holdouts");
+  assert.ok(!codes(dir, "error").includes("holdout-unprotected"));
+});
+
+test("v0.5 review regressions: hardened holdout deny rules, --holdout-dir traversal/root rejection, nested rules, inline-code cache-buster (C3, I11, I12)", () => {
+  // I11: Reject path traversal and repo root "."; classify in-repo absolute path as repo mode.
+  const p = project({ "a.js": "1\n" });
+  assert.equal(run(ROOT, script("apply.mjs"), ["--dir", p, "--mode", "shared", "--check", "true", "--holdout-dir", "foo/../../outside"]).code, 1);
+  assert.equal(run(ROOT, script("apply.mjs"), ["--dir", p, "--mode", "shared", "--check", "true", "--holdout-dir", "."]).code, 1);
+  apply(p, "--mode", "shared", "--check", "true", "--holdout-dir", path.join(p, "secret-evals"));
+  assert.deepEqual(json(p, ".claude/forge.json").holdout, { mode: "repo", dir: "secret-evals" });
+  const deny = json(p, ".claude/settings.json").permissions.deny;
+  // C3: Must cover prefixless/quoted/slash shell variants, not just `* secret-evals*`.
+  assert.ok(deny.includes("Bash(*secret-evals/*)"), "must deny ./secret-evals/ and quoted paths in Bash");
+  assert.ok(deny.includes("PowerShell(*secret-evals\\*)"), "must deny .\\secret-evals\\ in PowerShell");
+
+  // C3 + I12: audit must fail holdout-unprotected when Write or Bash/PowerShell denies are missing,
+  // or when denies live only in settings.local.json in shared mode.
+  const weak = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".forge-holdouts/manifest.json": '{"version":1,"scenarios":[]}\n',
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", check: { command: "node -e 0" }, holdout: { mode: "repo", dir: ".forge-holdouts" } }),
+    ".claude/settings.json": JSON.stringify({ permissions: { deny: ["Read(./.forge-holdouts/**)", "Edit(./.forge-holdouts/**)"] } }),
+  });
+  assert.ok(codes(weak, "error").includes("holdout-unprotected"), "missing Write/Bash/PowerShell denies must trigger holdout-unprotected");
+
+  // I12: nested .claude/rules/sub/deep.md must be counted, and .claude/rules as a file must not crash.
+  const nested = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\nAvoid `2026-12-28T15:20` timestamps.\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules/sub/deep.md": "rule line ".repeat(900),
+  });
+  assert.ok(codes(nested, "warn").includes("unscoped-rules-bloat"), "nested unscoped rules must be detected");
+  assert.ok(!codes(nested, "warn").includes("cache-buster-in-instructions"), "inline code example timestamp must not false-positive");
+
+  const rulesFile = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/rules": "not a directory\n",
+  });
+  assert.doesNotThrow(() => audit(rulesFile));
+});
+
+test("holdoutDir resolves identical external path across git worktrees of the same repo", async () => {
+  const { holdoutDir, locate } = await import("../templates/hooks/forge-common.mjs");
+  const repo = project({ "a.js": "1\n" });
+  const wt = path.join(path.dirname(repo), "wt-holdout");
+  git(repo, "worktree", "add", "-q", "-b", "feat/h", wt);
+  const baseHome = temp("holdout-home");
+  const prev = process.env.BIEBER_FORGE_HOLDOUT_HOME;
+  process.env.BIEBER_FORGE_HOLDOUT_HOME = baseHome;
+  try {
+    const p1 = holdoutDir(repo, locate(repo), {});
+    const p2 = holdoutDir(wt, locate(wt), {});
+    assert.ok(p1 && p1.startsWith(baseHome), p1);
+    assert.equal(p1, p2, "worktrees of same repo must share external holdout dir");
+    assert.equal(holdoutDir(repo, locate(repo), { holdout: false }), null);
+  } finally {
+    if (prev === undefined) delete process.env.BIEBER_FORGE_HOLDOUT_HOME; else process.env.BIEBER_FORGE_HOLDOUT_HOME = prev;
+  }
+});
+
 test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {
   const shared = project({
     "a.js": "1\n",

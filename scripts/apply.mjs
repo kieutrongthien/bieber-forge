@@ -11,6 +11,8 @@
 //     --check-timeout <seconds>       default 600
 //     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
 //     --handoff on|off                enable or disable PreCompact snapshot and SessionStart handoff digest
+//     --holdout external|off          configure external holdout scenarios (default) or disable them
+//     --holdout-dir <path>            opt-in repo holdout folder (e.g. .forge-holdouts), guarded by deny rules
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
 //     --protect-branch <name>         the agent does not push to it. Repeatable
@@ -24,7 +26,7 @@ import { covered, envFiles } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -34,6 +36,10 @@ const shells = (...patterns) => patterns.flatMap((p) => [`Bash(${p})`, `PowerShe
 const SECRET_RULES = ["Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)", "Read(**/.env.production)"];
 const PUSH_RULES = shells("git push --force *", "git push * --force", "git push * --force *", "git push -f *", "git push * -f", "git push * -f *", "git push * +*");
 const branchRules = (b) => shells(`git push * ${b}`, `git push * ${b} *`, `git push * *:${b}`, `git push * *:${b} *`);
+const holdoutRules = (d) => [
+  `Read(./${d}/**)`, `Edit(./${d}/**)`, `Write(./${d}/**)`,
+  ...shells(`* ${d}*`, `*${d}/*`, `*${d}\\*`, `*"${d}*`, `*'${d}*`, `*<${d}*`),
+];
 
 const hook = (file, timeout, ...args) => ({ type: "command", command: "node", args: [`\${CLAUDE_PROJECT_DIR}/.claude/hooks/${file}`, ...args], timeout });
 const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format|handoff)\.mjs$/.test(h.args?.[0] ?? "");
@@ -90,7 +96,7 @@ main(() => {
   const flag = { type: "boolean" };
   const { values: v } = parseArgs({ options: {
     dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-    handoff: text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
+    handoff: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
   } });
   const dir = path.resolve(v.dir);
   const dry = Boolean(v["dry-run"]);
@@ -122,6 +128,26 @@ main(() => {
     else if (personal && before.shared?.handoff === false) forge.handoff = true;
     else delete forge.handoff;
   }
+  if (v.holdout !== undefined) {
+    if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
+    if (v.holdout === "off") forge.holdout = false;
+    else forge.holdout = { mode: "external" };
+  }
+  if (v["holdout-dir"] !== undefined) {
+    const raw = v["holdout-dir"].trim();
+    if (!raw) throw new Error("--holdout-dir cannot be empty");
+    const target = path.resolve(dir, raw);
+    const rel = path.relative(dir, target);
+    const relPosix = rel.split(path.sep).join("/");
+    if (!rel) throw new Error(`--holdout-dir cannot point to the project root, got "${raw}"`);
+    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+      forge.holdout = { mode: "repo", dir: relPosix };
+    } else if (path.isAbsolute(raw)) {
+      forge.holdout = { mode: "external", dir: target };
+    } else {
+      throw new Error(`--holdout-dir relative path must stay inside the repo, got "${raw}"`);
+    }
+  }
   for (const f of v.format) {
     const i = f.indexOf("=");
     const command = f.slice(i + 1).trim();
@@ -146,7 +172,8 @@ main(() => {
     const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
     setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
-    addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...v.deny]);
+    const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
+    addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);
     addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
     addRules(settings, "ask", v.ask);
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };

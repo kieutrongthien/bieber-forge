@@ -4,6 +4,29 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+Version 0.5.0: Autonomous Factory — hybrid hidden PO holdouts, Claude-first fresh-context Ralph Loop (`1 Slice = 1 fresh session`), and deterministic prompt-cache / MCP bloat hygiene at zero extra static session tokens.
+
+### Added
+
+- **Hybrid Hidden PO Holdouts:**
+  - `/bieber-forge:holdout` skill (`disable-model-invocation: true`) to author PO black-box holdout scenarios traced to `REQ-xx`, slices, and milestones.
+  - Self-contained blind runner `templates/hooks/forge-holdout.mjs` (`--slice`, `--milestone`, `--all`, `--json`, `--reveal`) returning ONLY `symptomOnFail` in default blind mode so holdout source code and stderr/stdout never leak to the builder.
+  - Default external store `~/.bieber-forge/holdouts/<project-id>/` (overrideable via `BIEBER_FORGE_HOLDOUT_HOME`, shared across git worktrees via `holdoutDir()` in `templates/hooks/forge-common.mjs`) plus opt-in team repo mode (`scripts/apply.mjs --holdout-dir <path>`) protected by `permissions.deny` rules (`Read`, `Edit`, `Write`, `Bash`, `PowerShell`) and `holdout-unprotected` error auditing.
+- **Claude-First Fresh-Context Ralph Loop:**
+  - Deterministic roadmap parser `scripts/roadmap-lib.mjs` (`parseRoadmap`, `nextSlice`) driving the autonomous slice loop.
+  - `scripts/factory-loop.mjs` orchestrator running one Slice per fresh `claude -p` session with deterministic backpressure (project check + blind `forge-holdout.mjs` + 1 independent `reviewer` pass for `large` slices), hard safety rails (approved roadmap gate, clean git working tree gate, immediate halt on `State: blocked`, `--max-retries`, `--max-usd` / `--slice-max-usd`, JSON run logs under `.git/forge/loop-runs/`), and clean halt at `State: milestone_demo`.
+- **Prompt-Cache Stability & MCP / Context Bloat Hygiene:**
+  - Three new deterministic checks in `scripts/audit.mjs`: `mcp-bloat` (active MCP server names only—never leaking env values or secrets), `cache-buster-in-instructions` (volatile timestamps/SHAs/`## Current Status` in `AGENTS.md`/`CLAUDE.md`/`CLAUDE.local.md`/`GEMINI.md`), and `unscoped-rules-bloat` (`.claude/rules/*.md` without `paths:` exceeding 2,000 estimated tokens).
+  - Byte-stability prompt-cache test for `hooks/start.mjs` in `tests/start-hook.test.mjs`.
+
+### Changed
+
+- `/bieber-forge:doctor` updated with actionable repairs for `mcp-bloat`, `cache-buster-in-instructions`, `unscoped-rules-bloat`, and `holdout-unprotected`.
+- `/bieber-forge:design` handover references optional `/bieber-forge:holdout` before autonomous execution; `/bieber-forge:release` Quality & Security gate runs `node .claude/hooks/forge-holdout.mjs --all` when holdouts exist.
+- Static session budget remains unchanged (`572 / 600` tokens), medium work `1,446 / 1,500`, large work `3,619 / 6,000`.
+
+## [0.4.0]
+
 Version 0.4.0: Veteran Software Factory — full lifecycle from zero or brownfield to production release, with cross-tool handoff across Claude Code, Codex, and Antigravity.
 
 ### Added
