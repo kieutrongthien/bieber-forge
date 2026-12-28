@@ -45,7 +45,7 @@ The brief is saved after each round of questions. If a session ends early, the n
 2. **`docs/design-system.md` + standalone HTML/CSS prototype** *(UI projects only)*: intentional domain-fit aesthetic direction, signature anchor, typography pairing, constrained 4–6 semantic color tokens, Anti-AI-Slop ban list, 7 mandatory states, WCAG AA floor, and one standalone interactive HTML/CSS prototype (`docs/prototypes/key-screen.html`) opened in a browser for PO visual sign-off before scaffolding.
 3. **`docs/roadmap.md`**: ordered Milestones (`M0` Stabilization for brownfield, `M1` Core MVP where greenfield `S1.1` scaffolds the stack and proves `forge-check.mjs`, through Launch Hardening) broken into vertical Slices with 100% `REQ-xx` coverage and PO Demo Criteria.
 
-`design` links the new files into `AGENTS.md` (or `CLAUDE.local.md`), initializes `.claude/HANDOFF.md`, and waits for PO approval.
+`design` links the new files into `AGENTS.md` (or `CLAUDE.local.md` and `AGENTS.override.md` in personal mode), waits for explicit PO approval, and only **after** approval marks the docs `Status: approved` and initializes `.claude/HANDOFF.md`.
 
 ## Stages of `work`
 
@@ -70,7 +70,7 @@ Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quali
 
 ## New and existing projects
 
-A **new** project has no code, so there is nothing to check yet. The check hook is installed anyway. `init` offers to build a first version with its check command. If you do that later yourself, the hook asks the agent for a check command as soon as code exists, once.
+A **new** project has no code, so there is nothing to check yet. The check hook is installed anyway (`check: null`), and `init` routes to `/bieber-forge:design` (retaining a fast-track first version only for tiny single-purpose scripts). Slice `S1.1` scaffolds the stack and sets `"check"` in `.claude/forge.json` (or `forge.local.json`); if you code outside the roadmap, the hook asks for a check command once code exists.
 
 An **existing** project is read before the first question. The interview then covers your task in it, known failures, code that looks wrong on purpose, and three zones:
 
@@ -167,7 +167,8 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `no-git` | warning | The folder is not a git repository |
 | `secret-readable` | warning | The project settings let the agent read env files |
 | `secret-in-config` | warning | A Spring configuration file holds a literal password or key |
-| `handoff-stale` | warning | `.claude/HANDOFF.md` is `active` for a Slice already marked `done` in `roadmap.md`, or code changed after it was written |
+| `handoff-tracked` | error | `.claude/HANDOFF.md` is tracked by git instead of staying local (`.gitignore` / `.git/info/exclude`) |
+| `handoff-stale` | warning | `.claude/HANDOFF.md` is `active` for a Slice already marked `done` in `roadmap.md`, or code/commits changed after it was written |
 | `handoff-too-long` | warning | `.claude/HANDOFF.md` is over 100 lines |
 | `roadmap-req-orphan` | warning | A `REQ-xx` in `project-brief.md` is not mapped in `roadmap.md` |
 | `factory-doc-unlinked` | warning | `architecture.md`, `design-system.md`, or `roadmap.md` exists on disk but is not linked in `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) |

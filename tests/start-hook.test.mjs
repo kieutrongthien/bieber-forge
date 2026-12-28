@@ -50,6 +50,7 @@ test("start hook: appends compact handoff digest only when .claude/HANDOFF.md is
   const dir = project({ "a.js": "1\n" });
   const padding = "x".repeat(2500);
   put(dir, {
+    "docs/roadmap.md": "| S1.2 | Payments | REQ-01 | medium | in_progress | demo |\n",
     ".claude/HANDOFF.md":
       `# Handoff\n\nState: active\nMilestone: M1 - Core\nSlice: S1.2 - Payments\nCheck Status: pass\n\n` +
       `## Exact Next Step\n\n- Implement payment adapter in src/pay.js\n\n## Dead Ends Tried\n\n- ${padding}\n`,
@@ -111,4 +112,61 @@ test("start hook: survives corrupted snapshot file without crashing", () => {
   const ctx = start(dir).additionalContext;
   assert.ok(ctx.startsWith(rules));
   assert.match(ctx.slice(rules.length), /S1\.1/);
+});
+
+test("start hook: rules:false still injects active handoff digest independently, and skips [FILL:] or annotated idle", () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, {
+    ".claude/forge.json": '{"rules": false}',
+    ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.3\n\n## Exact Next Step\n\n- Ship API\n",
+  });
+  const out = start(dir);
+  assert.ok(out, "handoff digest should emit even when rules: false");
+  assert.ok(!out.additionalContext.includes("Bieber Forge. For every change to code:"));
+  assert.match(out.additionalContext, /S1\.3/);
+  assert.match(out.additionalContext, /Ship API/);
+
+  // Unfilled template or annotated idle must NOT be injected.
+  put(dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: [FILL: active | idle]\n" });
+  assert.equal(start(dir), null);
+  put(dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: idle (v0.4 shipped)\n" });
+  assert.equal(start(dir), null);
+});
+
+test("start hook: personal mode never tells agent to update docs/roadmap.md, and stale banner only fires on compact", () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, {
+    ".claude/forge.local.json": '{"mode": "personal"}',
+    ".claude/roadmap.md": "| S1.1 | Core | REQ-01 | medium | in_progress | demo |\n",
+    ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.1\n\n## Exact Next Step\n\n- Build\n",
+  });
+  const past = new Date(Date.now() - 20_000);
+  fs.utimesSync(path.join(dir, ".claude/HANDOFF.md"), past, past);
+  put(dir, { "a.js": "2\n" });
+  run(dir, path.join(ROOT, "templates/hooks/forge-handoff.mjs"), ["--precompact"], {
+    input: JSON.stringify({ session_id: "s", cwd: dir }),
+  });
+
+  // On startup (not compact), stale PreCompact snapshot must NOT inject stale banner.
+  const startupCtx = start(dir, { input: JSON.stringify({ session_id: "s2", cwd: dir, source: "startup" }) }).additionalContext;
+  assert.doesNotMatch(startupCtx.slice(rules.length), /\[STALE HANDOFF\]/);
+  assert.doesNotMatch(startupCtx.slice(rules.length), /docs\/roadmap\.md/);
+  assert.match(startupCtx.slice(rules.length), /\.claude\/roadmap\.md/);
+
+  // On compact, stale banner DOES appear.
+  const compactCtx = start(dir, { input: JSON.stringify({ session_id: "s2", cwd: dir, source: "compact" }) }).additionalContext;
+  assert.match(compactCtx.slice(rules.length), /\[STALE HANDOFF\]/);
+});
+
+test("start hook: caps verbose Exact Next Step so Dead Ends Tried survives 1,000-byte truncation", () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, {
+    ".claude/HANDOFF.md":
+      `# Handoff\n\nState: active\nSlice: S1.1\n\n` +
+      `## Exact Next Step\n\n- ${"long-step ".repeat(80)}\n\n` +
+      `## Dead Ends Tried\n\n- NEVER_USE_GLOBAL_SET\n`,
+  });
+  const extra = start(dir).additionalContext.slice(rules.length);
+  assert.ok(Buffer.byteLength(extra, "utf8") <= 1000);
+  assert.match(extra, /NEVER_USE_GLOBAL_SET/);
 });

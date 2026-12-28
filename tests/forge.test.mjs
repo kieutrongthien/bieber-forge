@@ -132,6 +132,26 @@ test("apply copies forge-handoff.mjs and respects --handoff off", () => {
   assert.ok(fs.existsSync(path.join(dir, ".claude/hooks/forge-handoff.mjs")));
 });
 
+test("apply handles CRLF .git/info/exclude idempotently, warns when shared .gitignore omits .claude/HANDOFF.md, and lets personal --handoff on override team off", () => {
+  const dir = project({ "a.js": "" });
+  const excludeFile = path.join(dir, ".git/info/exclude");
+  fs.writeFileSync(excludeFile, "*.tmp\r\n");
+  const r1 = apply(dir, "--mode", "shared", "--check", "true", "--handoff", "off");
+  assert.ok(r1.warnings.some((w) => /\.claude\/HANDOFF\.md/.test(w) && /\.gitignore/.test(w)), "should advise adding .claude/HANDOFF.md to .gitignore for clones");
+  put(dir, { ".gitignore": ".claude/HANDOFF.md\n" });
+  const r2 = apply(dir, "--mode", "shared", "--check", "true", "--handoff", "off");
+  assert.ok(!r2.warnings.some((w) => /\.claude\/HANDOFF\.md/.test(w)));
+  // Convert exclude to CRLF and re-run: must NOT duplicate our block.
+  fs.writeFileSync(excludeFile, fs.readFileSync(excludeFile, "utf8").replace(/\r?\n/g, "\r\n"));
+  apply(dir, "--mode", "shared", "--check", "true", "--handoff", "off");
+  assert.equal((fs.readFileSync(excludeFile, "utf8").match(/# bieber-forge:/g) ?? []).length, 2);
+
+  // Personal --handoff on must override team forge.json handoff:false.
+  commit(dir);
+  apply(dir, "--mode", "personal", "--handoff", "on");
+  assert.equal(json(dir, ".claude/forge.local.json").handoff, true);
+});
+
 /* ---- scan ---- */
 
 test("scan: empty folder, and a remote with a password", () => {
@@ -300,6 +320,32 @@ test("design approval gate: design initializes active handoff only after PO appr
 
   const contract = fs.readFileSync(path.join(ROOT, "skills/work/references/contract.md"), "utf8");
   assert.doesNotMatch(contract, /Status:\s*approved.*or.*\.claude\/HANDOFF\.md/i);
+  assert.doesNotMatch(contract, /apply\.mjs/, "work/contract.md must not tell agents to run inaccessible apply.mjs");
+
+  const agentsTpl = fs.readFileSync(path.join(ROOT, "templates/files/AGENTS.md"), "utf8");
+  assert.match(agentsTpl, /autonomous|approved roadmap/i, "AGENTS.md must distinguish approved roadmap slices from ad-hoc large tasks");
+});
+
+test("audit: hardened factory checks (exact 100 lines, backticked/prefix Slice IDs, # Slice headings, roadmap HTML comments, strict paths, handoff-tracked, [FILL:] in factory docs)", () => {
+  const exact100 = ["State: idle", ...Array.from({ length: 99 }, (_, i) => `- l${i}`)].join("\n") + "\n";
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "<!-- roadmap.md -->\n[brief](docs/project-brief.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/project-brief.md": "Status: confirmed 2026-12-28\n| REQ-01 | A | must | ok |\n| REQ-02 | B | must | ok |\n",
+    "docs/roadmap.md": "<!-- REQ-02 -->\n| `S1.1` | Core | REQ-01 | large | `done` | demo |\n| S1.1-hotfix | Fix | REQ-01 | small | done | demo |\n",
+    "docs/architecture.md": "# Arch\n[FILL: system]\n",
+    "docs/work/login.md": "# Slice S1.1: Core\nStatus: approved 2026-12-28\n",
+    ".claude/HANDOFF.md": exact100,
+  });
+  const res = audit(dir);
+  const byCode = (c) => res.findings.filter((f) => f.code === c);
+  assert.equal(byCode("handoff-too-long").length, 0, "exact 100 lines with trailing newline must NOT warn");
+  assert.equal(byCode("handoff-tracked").length, 1, "tracked .claude/HANDOFF.md must be flagged");
+  assert.equal(byCode("roadmap-req-orphan").length, 1, "commented REQ-02 in roadmap.md must NOT hide orphan");
+  assert.equal(byCode("work-file-stale").length, 1, "# Slice S1.1: Core must match done S1.1");
+  assert.ok(byCode("factory-doc-unlinked").some((f) => f.file === "docs/roadmap.md"), "HTML comment mention must NOT satisfy factory-doc-unlinked");
+  assert.ok(byCode("placeholder").some((f) => f.file === "docs/architecture.md"), "[FILL:] in architecture.md must be caught");
 });
 
 test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {

@@ -10,6 +10,7 @@
 //     --check-windows "<command>"     only if Windows needs another one
 //     --check-timeout <seconds>       default 600
 //     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
+//     --handoff on|off                enable or disable PreCompact snapshot and SessionStart handoff digest
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
 //     --protect-branch <name>         the agent does not push to it. Repeatable
@@ -67,17 +68,18 @@ function exclude(dir, personal, dry) {
   if (p === null) return null;
   const file = path.resolve(dir, p);
   const old = readText(file) ?? "";
+  const eol = old.includes("\r\n") ? "\r\n" : "\n";
   const prefix = (git(dir, "rev-parse", "--show-prefix") ?? "").replace(/[\\*?[\]]/g, "\\$&");
   const allMine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, `/${prefix}AGENTS.override.md`, `/${prefix}.claude/HANDOFF.md`];
   const overrideTracked = git(dir, "ls-files", "--error-unmatch", "--", "AGENTS.override.md") !== null;
   const mine = personal
     ? [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, ...(overrideTracked ? [] : [`/${prefix}AGENTS.override.md`])]
     : [`/${prefix}.claude/HANDOFF.md`];
-  const block = old.match(new RegExp(`${BEGIN}\n([\\s\\S]*?)${END}\n?`));
-  const others = (block?.[1] ?? "").split("\n").filter((l) => l && !allMine.includes(l));
+  const block = old.match(new RegExp(`${BEGIN}\\r?\\n([\\s\\S]*?)${END}(?:\\r?\\n)?`));
+  const others = (block?.[1] ?? "").split(/\r?\n/).filter((l) => l && !allMine.includes(l));
   const lines = [...others, ...mine];
   let next = block ? old.replace(block[0], "") : old;
-  if (lines.length) next = `${next}${next && !next.endsWith("\n") ? "\n" : ""}${BEGIN}\n${lines.join("\n")}\n${END}\n`;
+  if (lines.length) next = `${next}${next && !next.endsWith("\n") ? eol : ""}${BEGIN}${eol}${lines.join(eol)}${eol}${END}${eol}`;
   if (next !== old && !dry) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, next); }
   return mine;
 }
@@ -117,6 +119,7 @@ main(() => {
   if (v.handoff !== undefined) {
     if (!["on", "off"].includes(v.handoff)) throw new Error("--handoff must be on or off");
     if (v.handoff === "off") forge.handoff = false;
+    else if (personal && before.shared?.handoff === false) forge.handoff = true;
     else delete forge.handoff;
   }
   for (const f of v.format) {
@@ -175,6 +178,8 @@ main(() => {
     const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && ignored(dir, r.file)).map((r) => r.file);
     if (lost.length) warnings.push(`git ignores ${lost.join(", ")}, so teammates do not get them. Allow them in .gitignore, for example with "!.claude/hooks/".`);
     if (exists(dir, LOCAL) && !ignored(dir, LOCAL)) warnings.push(`${LOCAL} is personal. Add it to .gitignore.`);
+    const handoffIgnore = git(dir, "check-ignore", "-v", "--", ".claude/HANDOFF.md") ?? "";
+    if (!/\.gitignore:\d+:/.test(handoffIgnore)) warnings.push(".claude/HANDOFF.md is local. Add it to .gitignore so fresh clones and teammates keep it untracked.");
   }
   print({ dryRun: dry, mode, files: report, hiddenFromGit: hidden ?? [], warnings, forge, settings });
 });

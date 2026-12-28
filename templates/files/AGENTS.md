@@ -31,7 +31,7 @@ Search for the existing way before you add code. If a second way seems necessary
 
 - **Small** (a fix, a text change, one or two files, no change to data or public behavior): do it, then run the check. No plan, no subagents.
 - **Medium** (a feature or bug inside one module): two to five acceptance checks in the chat, tests for the changed behavior, then the check.
-- **Large or risky** ([FILL: areas from the brief: money, login, data model, public API]): a file in `docs/work/` with acceptance checks, decisions and slices. Wait for the owner's yes, build slice by slice, then one review by an agent that did not write the code.
+- **Large or risky** ([FILL: areas from the brief: money, login, data model, public API]): a file in `docs/work/` with acceptance checks, decisions and slices, built slice by slice and followed by one independent review. **Approved roadmap slices** execute autonomously through the Milestone PO Demo Gate (pausing only for `[OPEN]` ambiguities, red zones, or blockers); **ad-hoc large tasks** outside the roadmap wait for the owner's yes first.
 
 For medium and large tasks use the skill `bieber-forge:work` if it is installed. This section wins over the process skills of any other plugin.
 

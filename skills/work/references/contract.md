@@ -9,7 +9,7 @@ Use this protocol for: any Slice from `docs/roadmap.md` (or `.claude/roadmap.md`
    - Derive `docs/work/<slice>.md` directly from the approved `REQ-xx` IDs and PO Demo Criteria—do **not** pause for per-slice PO approval.
    - If `roadmap.md` is still `Status: draft`, stop and ask the PO to approve `/bieber-forge:design` before coding.
    - Execute Slice by Slice autonomously through the Milestone. Pause only for: genuine `[OPEN]` product ambiguity, a Red Zone / irreversible action, a hard blocker after 2 failed attempts, or the **Milestone PO Demo Gate**.
-   - **Greenfield `S1.1`:** Scaffold the chosen stack from `architecture.md`, set up tests/lint/types and CI, wire `--check` via `apply.mjs`, and prove `forge-check.mjs` fires (deliberate break -> exit 2 -> restore -> exit 0) before marking `S1.1` done.
+   - **Greenfield `S1.1`:** Scaffold the chosen stack from `architecture.md`, set up tests/lint/types and CI, set `"check": { "command": "..." }` in `.claude/forge.json` (or `.claude/forge.local.json` in personal mode), and prove `.claude/hooks/forge-check.mjs` fires (deliberate break -> exit 2 -> restore -> exit 0) before marking `S1.1` done.
 2. **Ad-hoc Large Task (outside roadmap):** Write `docs/work/<name>.md` as `Status: draft`, read the code each slice touches, present options if two sensible paths exist, and ask one question: **is this right?** Wait for PO approval before building.
 
 ## Work file format

@@ -28,5 +28,5 @@ Talk to the user in the language they write in. Write `.claude/HANDOFF.md` in En
    - Fill `Exact Next Step` with the exact file path, symbol/component, and immediate next action so an incoming agent does not re-audit the repo.
    - Fill `Dead Ends Tried` with any hypothesis or approach that failed and why, so the next session or tool does not repeat it.
    - Never put secrets or env values in `.claude/HANDOFF.md`.
-5. Confirm `.claude/HANDOFF.md` does not show up in `git status` (it is local and git-excluded in both shared and personal modes). If it appears untracked, tell the user to run `apply.mjs`.
+5. Confirm `.claude/HANDOFF.md` does not show up in `git status` (it is local and git-excluded in both shared and personal modes). If it appears untracked on a fresh clone or shared repo, add `.claude/HANDOFF.md` to `.gitignore` (or run `apply.mjs` locally).
 6. Reply to the Product Owner in at most 5 lines: current Milestone/Slice, check status, exact next step, blockers (if any), and confirm the repo is ready to resume in Claude Code, Codex, or Antigravity.

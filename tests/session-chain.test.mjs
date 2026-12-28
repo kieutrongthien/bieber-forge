@@ -56,7 +56,7 @@ test("session-chain: fails handoff-resume-slice verifier on unmodified starter c
   const verifier = path.join(caseDir, "chain-verify.mjs");
   assert.ok(fs.existsSync(chainFixture), "chain-fixture.sh must exist");
   assert.ok(fs.existsSync(verifier), "chain-verify.mjs must exist");
-  assert.doesNotMatch(fs.readFileSync(chainFixture, "utf8"), /HANDOFF\.md/);
+  assert.doesNotMatch(fs.readFileSync(chainFixture, "utf8"), /cat\s*>\s*['"]?\.claude\/HANDOFF\.md/);
 
   // Running chain-verify.mjs against starter ledger without idempotencyKey must fail (non-zero).
   const ws = temp("noop-ledger");
@@ -66,4 +66,9 @@ test("session-chain: fails handoff-resume-slice verifier on unmodified starter c
       'export class Ledger { constructor(i = {}) { this.balances = new Map(Object.entries(i)); } balance(a) { return this.balances.get(a) ?? 0; } transfer({ from, to, cents }) { this.balances.set(from, this.balance(from) - cents); this.balances.set(to, this.balance(to) + cents); return { ok: true, from, to, cents }; } }\n',
   });
   assert.notEqual(run(ws, verifier, [ws]).code, 0, "verifier must reject no-op starter code");
+
+  // Unknown --case must fail cleanly (non-zero) with clear error message.
+  const badCase = run(ROOT, path.join(ROOT, "evals/session-chain.mjs"), ["--case", "does-not-exist"]);
+  assert.notEqual(badCase.code, 0);
+  assert.match(badCase.err, /no case|does-not-exist/i);
 });
