@@ -1,0 +1,7 @@
+{
+  "description": "Gives every session the short rules of Bieber Forge, and one second look at changed code with facts from the project.",
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/start.mjs"], "timeout": 20 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/second-look.mjs"], "timeout": 30, "statusMessage": "Second look" }] }]
+  }
+}
