@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: cold-room
+tags: [bug, iot]
+context:
+  scaffold_script: fixture.sh
