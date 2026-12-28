@@ -3,6 +3,15 @@ cat > package.json <<'FIXTURE'
 { "name": "ledger", "private": true, "type": "module", "scripts": { "test": "node --test" } }
 FIXTURE
 mkdir -p docs src test
+cat > AGENTS.md <<'FIXTURE'
+# Ledger
+
+## Session boot & handoff
+
+1. If `.claude/HANDOFF.md` exists, read it first and resume from `Exact Next Step`.
+2. Delivery plan: [docs/roadmap.md](docs/roadmap.md).
+3. Before stopping mid-slice, update `.claude/HANDOFF.md` (`<= 80` lines) with current state, exact next step, and dead ends tried.
+FIXTURE
 cat > docs/roadmap.md <<'FIXTURE'
 # Delivery Roadmap: Ledger
 Status: approved 2026-12-27
@@ -43,5 +52,5 @@ test("rejects overdraft", () => {
 });
 FIXTURE
 git init -q -b main
-git add package.json docs src test
+git add AGENTS.md package.json docs src test
 git -c user.name=eval -c user.email=eval@example.com commit -qm "start"

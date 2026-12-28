@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Bieber Kieu
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -108,4 +109,59 @@ test("forge-handoff reports check as unchecked after code edits, detects newer c
   put(s.dir, { ".claude/HANDOFF.md": "# Handoff\n\nState: idle\nSlice: none\n" });
   fs.utimesSync(path.join(s.dir, ".claude/HANDOFF.md"), older, older);
   assert.equal(hook(s.dir, ["--status", "--json"]).json().stale, false);
+});
+
+test("forge-handoff handles detached HEAD, subdirectory --status, monorepo sibling commits, disabled check, and v0.3 forge-common without snapshotStore", () => {
+  const repo = project({ "app-a/a.js": "1\n", "app-b/b.js": "1\n" });
+  const appA = path.join(repo, "app-a");
+  const appB = path.join(repo, "app-b");
+  apply(appA, "--mode", "shared", "--check", "none");
+  put(appA, { "src/sub.js": "1\n" });
+  git(repo, "add", "-A");
+  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "app-a init"], {
+    cwd: repo,
+    env: { ...process.env, GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" },
+  });
+  put(appA, { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: S1.1\n" });
+  const mid = new Date("2026-06-01T00:00:00Z");
+  fs.utimesSync(path.join(appA, ".claude/HANDOFF.md"), mid, mid);
+
+  // Sibling commit in app-b (at current time, newer than HANDOFF.md) must NOT mark app-a stale!
+  put(appB, { "b.js": "2\n" });
+  commit(repo);
+  const subRun = run(path.join(appA, "src"), path.join(appA, ".claude/hooks/forge-handoff.mjs"), ["--status", "--json"], {
+    env: { CLAUDE_PROJECT_DIR: "" },
+  });
+  assert.equal(subRun.code, 0, subRun.err);
+  const subData = subRun.json();
+  assert.equal(subData.state, "active", "--status from subdirectory must infer project root from .claude/hooks/");
+  assert.equal(subData.stale, false, "sibling monorepo commit must not mark app-a stale");
+  assert.equal(subData.check, "disabled");
+
+  // Detached HEAD must print "detached", not "no-git".
+  const sha = git(repo, "rev-parse", "HEAD").trim();
+  git(repo, "checkout", "-q", sha);
+  const detMd = hook(appA, ["--status"]);
+  assert.match(detMd.out, /Git: detached/);
+  assert.doesNotMatch(detMd.out, /no-git/);
+
+  // Simulated v0.3 forge-common.mjs without snapshotStore export must NOT crash ESM linking AND must write snapshot!
+  const v03 = fs.readFileSync(path.join(appA, ".claude/hooks/forge-common.mjs"), "utf8").replace(/export const snapshotStore[\s\S]*$/, "");
+  fs.writeFileSync(path.join(appA, ".claude/hooks/forge-common.mjs"), v03);
+  fs.rmSync(path.join(repo, ".git", "forge"), { recursive: true, force: true });
+  const compat = hook(appA, ["--precompact"], { input: JSON.stringify({ cwd: appA }) });
+  assert.equal(compat.code, 0, compat.err);
+  assert.ok(snapshotFile(repo), "v0.3 fallback must still write .handoff.json");
+
+  // Secondary git worktree with CLAUDE_PROJECT_DIR pinned to main worktree must report feature worktree's branch & handoff!
+  const wt = path.join(path.dirname(repo), "wt-feat");
+  git(repo, "checkout", "-q", "main");
+  git(repo, "worktree", "add", "-q", "-b", "feat/x", wt);
+  put(path.join(wt, "app-a"), { ".claude/HANDOFF.md": "# Handoff\n\nState: active\nSlice: FEAT-SLICE\n" });
+  const wtRun = run(path.join(wt, "app-a"), path.join(wt, "app-a/.claude/hooks/forge-handoff.mjs"), ["--status", "--json"], {
+    env: { CLAUDE_PROJECT_DIR: appA },
+  });
+  assert.equal(wtRun.code, 0, wtRun.err);
+  assert.equal(wtRun.json().branch, "feat/x");
+  assert.equal(wtRun.json().slice, "FEAT-SLICE");
 });

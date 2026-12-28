@@ -80,24 +80,23 @@ Only `work` can start by itself. The others run when you type them. Without any 
 | --- | --- | --- |
 | Small | A typo, a clear one-file fix that no other code calls | Change, check, done |
 | Medium | A feature or bug in one part | Two to five acceptance checks in the chat, build, use the result like its user does |
-| Large or risky | Several parts, a vague request, money, login, personal data | One file in `docs/work/` with checks, decisions and slices. You approve it. Build slice by slice, prove, one independent review |
+| Large or risky | Several parts, a vague request, money, login, personal data | One file in `docs/work/` with checks, decisions and slices. Approved roadmap slices run autonomously through the Milestone PO Demo Gate; ad-hoc large tasks wait for PO approval. Build slice by slice, prove, one independent 5-dimension review |
 
-The file in `docs/work/` also lets a later session continue without your explaining it again. The reasons for this method, with sources, are in [docs/design.md](docs/design.md).
+The work file plus `.claude/HANDOFF.md` lets a later session, Codex, or Antigravity continue without your explaining it again. The reasons for this method, with sources, are in [docs/design.md](docs/design.md).
 
-## What `init` does
+## What `init` and `design` do
 
 ```mermaid
 flowchart LR
-  A[Scan<br/>read only] --> B[Ground rules:<br/>shared or personal,<br/>git]
-  B --> C[Interview]
+  A[Scan & audit<br/>read only] --> B[Ground rules:<br/>shared or personal,<br/>git]
+  B --> C[PO Interview<br/>REQ-xx]
   C -- open questions --> C
-  C -- brief confirmed --> D[Propose<br/>the setup]
-  D -- approved --> E[Write files<br/>and hooks]
-  E --> F[Prove it:<br/>break something,<br/>see the hook fire]
-  F -- new project --> G[Build the<br/>first version]
+  C -- brief confirmed --> D[Propose & wire<br/>AGENTS.md, hooks]
+  D -- approved --> E["/bieber-forge:design<br/>Architecture, UI prototype,<br/>Roadmap"]
+  E -- PO approves --> F["/bieber-forge:work<br/>Autonomous slices<br/>to PO Demo"]
 ```
 
-It asks for your approval when the brief is complete, before it writes the setup, and before it builds a first version. You can stop during the interview and run the command again later. It continues with the open questions.
+It asks for PO approval when the brief is complete, before wiring the setup, and before starting autonomous slice execution after `/bieber-forge:design`. You can stop during the interview and run the command again later. It continues with the open questions.
 
 ## What you get
 
@@ -123,7 +122,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.4 is early. The scripts, hooks, and factory hygiene checks have automated tests. The v0.3 single-task rules are measured with [evals](docs/design.md#what-the-evals-show); the new v0.4 `evals-factory/` suite (continuity, multi-requirement fidelity, SOLID architecture, brownfield, UI craft) has not yet been run on paid models. Expect wording and generated files to change.
+Version 0.4 is early. The scripts, hooks, and factory hygiene checks have automated tests (`npm test`). The v0.3 single-task rules are measured on 34 unseen cases below; initial v0.4 `evals-factory/` runs on Haiku 5.5 (`--no-shell`, 5 known cases) scored **90%** (7/10 perfect) vs **80%** (4/10) for no plugin at the same mean cost (\$0.07), while unseen factory holdout cases and Sonnet/Opus benchmarks remain to be run. Expect wording and generated files to change.
 
 On 34 small tasks that it was not designed on, all with Haiku 5.5:
 

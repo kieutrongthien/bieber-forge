@@ -105,22 +105,39 @@ export function audit(dir) {
 
   const docRoot = forge.mode === "personal" ? ".claude" : "docs";
   const roadmap = exists(dir, docRoot, "roadmap.md") ? `${docRoot}/roadmap.md` : ["docs/roadmap.md", ".claude/roadmap.md"].find((f) => exists(dir, f)) ?? null;
-  const roadmapText = roadmap ? (text(roadmap) ?? "") : "";
-  const isSliceDone = (id) => Boolean(id && roadmapText && new RegExp(`^\\|\\s*${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[^\\n]*\\|\\s*done\\s*\\|`, "mi").test(roadmapText));
+  const roadmapText = roadmap ? (text(roadmap) ?? "").replace(/<!--[\s\S]*?-->/g, "") : "";
+  const cleanId = (raw) => raw?.replace(/^[`*\s]+|[`*\s:]+$/g, "") || null;
+  const isSliceDone = (id) => {
+    const clean = cleanId(id);
+    if (!clean || !roadmapText) return false;
+    const esc = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`^\\|\\s*[\`*]*${esc}[\`*]*\\s*\\|[^\\n]*\\|\\s*[\`*]*done[\`*]*\\s*\\|`, "mi").test(roadmapText);
+  };
+
+  for (const name of ["architecture.md", "design-system.md", "roadmap.md"]) {
+    const rel = `${docRoot}/${name}`;
+    if (exists(dir, rel) && TODO.test(text(rel) ?? "")) {
+      add("error", "placeholder", rel, "A template placeholder [FILL: ...] was left in the file.", "Fill it in or delete the line.");
+    }
+  }
 
   if (exists(dir, ".claude/HANDOFF.md")) {
+    if (isRepo && git(dir, "ls-files", "--error-unmatch", "--", ".claude/HANDOFF.md") !== null) {
+      add("error", "handoff-tracked", ".claude/HANDOFF.md", ".claude/HANDOFF.md is tracked by git. It should stay local so handoffs never dirty branches or cause merge conflicts.", "Run git rm --cached .claude/HANDOFF.md and add .claude/HANDOFF.md to .gitignore.");
+    }
     const handoffText = text(".claude/HANDOFF.md") ?? "";
-    const handoffLines = handoffText.split(/\r?\n/).length;
+    if (TODO.test(handoffText)) add("error", "placeholder", ".claude/HANDOFF.md", "A template placeholder [FILL: ...] was left in the file.", "Run /bieber-forge:handoff to fill it in.");
+    const handoffLines = handoffText.replace(/\r?\n$/, "").split(/\r?\n/).length;
     if (handoffLines > 100) add("warn", "handoff-too-long", ".claude/HANDOFF.md", `${handoffLines} lines. Keep .claude/HANDOFF.md under 80 lines so any agent can boot fast.`, "Run /bieber-forge:handoff to compact it.");
     const state = (handoffText.match(/^State:\s*(\S+)/mi)?.[1] ?? "").toLowerCase();
     if (state === "active") {
-      const sliceId = handoffText.match(/^Slice:\s*([A-Za-z0-9._-]+)/mi)?.[1] ?? null;
+      const sliceId = cleanId(handoffText.match(/^Slice:\s*([`*]*[A-Za-z0-9._-]+[`*]*)/mi)?.[1]);
       let staleReason = isSliceDone(sliceId) ? `Points to Slice ${sliceId}, which is already marked done in ${roadmap}.` : null;
       if (!staleReason && isRepo) {
         try {
           const handoffMtime = fs.statSync(path.join(dir, ".claude/HANDOFF.md")).mtimeMs;
           const top = git(dir, "rev-parse", "--show-toplevel") ?? dir;
-          const headTimeSec = Number((git(dir, "log", "-1", "--format=%ct") ?? "").trim() || 0);
+          const headTimeSec = Number((git(dir, "log", "-1", "--format=%ct", "--", ".") ?? "").trim() || 0);
           if (headTimeSec > 0 && headTimeSec * 1000 > handoffMtime + 1000) {
             staleReason = "Newer commits landed after .claude/HANDOFF.md was updated.";
           } else {
@@ -132,14 +149,14 @@ export function audit(dir) {
               if (!rec || rec.length < 4) continue;
               const xy = rec.slice(0, 2);
               const f = rec.slice(3);
-              if (xy[0] === "R" || xy[0] === "C") i++;
+              if (xy.includes("R") || xy.includes("C")) i++;
               if (!f || f === ".claude/HANDOFF.md" || f.endsWith("/.claude/HANDOFF.md")) continue;
               const full = path.resolve(top, f);
               try {
-                if (fs.statSync(full).mtimeMs > handoffMtime) newer.push(f);
+                if (fs.lstatSync(full).mtimeMs > handoffMtime) newer.push(f);
               } catch {
                 if (xy.includes("D")) {
-                  try { if (fs.statSync(path.dirname(full)).mtimeMs > handoffMtime) newer.push(f); } catch { /* ignore */ }
+                  try { if (fs.lstatSync(path.dirname(full)).mtimeMs > handoffMtime) newer.push(f); } catch { /* ignore */ }
                 }
               }
             }
@@ -158,12 +175,14 @@ export function audit(dir) {
     if (missingReqs.length) add("warn", "roadmap-req-orphan", roadmap, `Brief requirement(s) not mapped in ${roadmap}: ${missingReqs.join(", ")}.`, `Map each requirement to a Slice or mark it deferred in ${roadmap}.`);
   }
 
-  const indexFile = forge.mode === "personal" ? (exists(dir, "CLAUDE.local.md") ? "CLAUDE.local.md" : null) : (exists(dir, "AGENTS.md") ? "AGENTS.md" : null);
+  const indexFile = forge.mode === "personal"
+    ? (exists(dir, "CLAUDE.local.md") ? "CLAUDE.local.md" : null)
+    : (exists(dir, "AGENTS.md") ? "AGENTS.md" : exists(dir, "CLAUDE.md") ? "CLAUDE.md" : null);
   if (indexFile) {
-    const indexBody = text(indexFile) ?? "";
+    const indexBody = (text(indexFile) ?? "").replace(/<!--[\s\S]*?-->/g, "");
     for (const name of ["architecture.md", "design-system.md", "roadmap.md"]) {
       const rel = `${docRoot}/${name}`;
-      if (exists(dir, rel) && !indexBody.includes(rel) && !indexBody.includes(name)) {
+      if (exists(dir, rel) && !indexBody.includes(rel)) {
         add("warn", "factory-doc-unlinked", rel, `${rel} exists, but ${indexFile} does not link to it.`, `Add ${rel} to "Read when needed" in ${indexFile}.`);
       }
     }
@@ -173,8 +192,11 @@ export function audit(dir) {
   for (const name of fs.existsSync(workDir) ? fs.readdirSync(workDir).filter((f) => f.endsWith(".md")) : []) {
     const rel = `${docRoot}/work/${name}`;
     const body = text(rel) ?? "";
-    const headingId = body.match(/^#\s+([A-Za-z0-9._-]+)/m)?.[1] ?? null;
-    if (/^Status:\s*done\b/mi.test(body) || isSliceDone(headingId)) {
+    const sliceId = cleanId(
+      body.match(/^Slice:\s*([`*]*[A-Za-z0-9._-]+[`*]*)/mi)?.[1]
+      ?? body.match(/^#\s+(?:Slice\s+)?([`*]*[A-Za-z0-9._-]+[`*]*)/mi)?.[1],
+    );
+    if (/^Status:\s*done\b/mi.test(body) || isSliceDone(sliceId)) {
       add("warn", "work-file-stale", rel, "This work file belongs to completed work and can mislead later sessions.", "Move lasting decisions to architecture.md or project-brief.md and delete it.");
     }
   }

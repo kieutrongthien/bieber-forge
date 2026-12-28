@@ -11,7 +11,7 @@ import { ROOT } from "./helpers.mjs";
 
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
 const tokens = (text) => Math.ceil(Buffer.byteLength(text) / 4);
-const field = (text, name) => text.match(/^---\n([\s\S]*?)\n---/)[1].match(new RegExp(`^${name}:\\s*(.+)$`, "m"))?.[1] ?? "";
+const field = (text, name) => text.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1].match(new RegExp(`^${name}:\\s*(.+)$`, "m"))?.[1] ?? "";
 const skills = fs.readdirSync(path.join(ROOT, "skills")).map((name) => ({ name, text: read(`skills/${name}/SKILL.md`) }));
 const references = fs.readdirSync(path.join(ROOT, "skills/work/references")).map((f) => ({ f, size: tokens(read(`skills/work/references/${f}`)) }));
 const work = tokens(read("skills/work/SKILL.md"));
@@ -50,7 +50,17 @@ test("every file a skill links to exists, and every reference is linked", () => 
   }
 });
 
-test("the plugin depends on no other plugin", () => {
+test("the plugin depends on no other plugin, and references never use CLAUDE_PLUGIN_ROOT", () => {
   assert.equal(JSON.parse(read(".claude-plugin/plugin.json")).dependencies, undefined);
-  for (const { name, text } of skills) assert.doesNotMatch(text, /superpowers|ponytail|caveman|context7|claude plugin install/i, name);
+  const forbidden = /superpowers|ponytail|caveman|context7|claude plugin install/i;
+  for (const { name, text } of skills) {
+    assert.doesNotMatch(text, forbidden, name);
+    const refDir = path.join(ROOT, "skills", name, "references");
+    for (const r of fs.existsSync(refDir) ? fs.readdirSync(refDir) : []) {
+      const body = read(`skills/${name}/references/${r}`);
+      assert.doesNotMatch(body, forbidden, `${name}/${r}`);
+      assert.doesNotMatch(body, /\$\{CLAUDE_PLUGIN_ROOT\}/, `${name}/${r} must write <plugin> instead`);
+    }
+  }
+  for (const text of agents) assert.doesNotMatch(text, forbidden, "agent");
 });

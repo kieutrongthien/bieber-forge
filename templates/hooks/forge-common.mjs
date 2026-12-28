@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Bieber Kieu
 //
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
-// Shared by forge-check.mjs and forge-format.mjs.
+// Shared by forge-check.mjs, forge-format.mjs and forge-handoff.mjs.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";

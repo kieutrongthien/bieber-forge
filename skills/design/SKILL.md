@@ -51,7 +51,7 @@ Read [references/roadmap.md](references/roadmap.md) and write `roadmap.md` from 
 
 ## 5. Wire links & verify
 
-1. Link the new living docs (`architecture.md`, `design-system.md` if created, `roadmap.md`) inside the `Read when needed` table of `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) so Claude Code, Codex, and Antigravity all discover them automatically.
+1. Link the new living docs (`architecture.md`, `design-system.md` if created, `roadmap.md`) inside the `Read when needed` table of `AGENTS.md` (shared) or `CLAUDE.local.md` and `AGENTS.override.md` (personal, if present) so Claude Code, Codex, and Antigravity all discover them automatically.
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` and fix any error or `factory-doc-unlinked` / `roadmap-req-orphan` warning.
 
 ## 6. PO approval gate

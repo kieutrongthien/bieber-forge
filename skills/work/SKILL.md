@@ -18,7 +18,7 @@ First find every caller of the code you will change.
 | --- | --- | --- |
 | Small | One or two files, the result is clear, nothing else calls the code you change, no risk area | Change, run the check, report. Skip steps 2 to 5 |
 | Medium | A feature or bug inside one part of the system, a refactor, or code that other code calls | Steps 2 to 6, checks in the chat, no waiting |
-| Large | Several parts, more than one session, a request that can be read in two ways, or a risk area: login, permissions, money, personal data, data model, public interface | Steps 2 to 6 with a work file and the user's yes. "Go on without asking" is a yes: write down what you decided |
+| Large | Several parts, multi-session, vague request, or risk area: login, permissions, money, personal data, data model, public API | Steps 2–6 with a work file. Approved roadmap slices run autonomously to Milestone Demo; ad-hoc tasks wait for PO yes |
 
 Say the size in one line. If it turns out larger, stop and say so.
 
@@ -33,9 +33,9 @@ Say the size in one line. If it turns out larger, stop and say so.
 
 ## 2. Agree on the checks
 
-Write two to five acceptance checks before any code. Each one is something to do and what is then seen, and at least one is a failure: "Refund the same order twice: the second one is refused and no money moves."
+Write two to five acceptance checks before code—each an action and visible outcome, with at least one failure: "Refund the same order twice: second is refused, no money moves."
 
-If the request does not say what is wrong, name the concrete problems you find in the code, each with its place. Answer from the code and the brief what they can answer. Ask only what changes the result and only the user can know, in one round, each with your recommendation. If nobody can answer now, take the safest reading and write it down as an assumption.
+If the request is vague, name concrete problems in the code with locations. Answer from code/brief first; ask only what changes the result in one round with recommendations. Otherwise take the safest reading as an assumption.
 
 ## 3. Build in slices
 

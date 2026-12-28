@@ -9,7 +9,7 @@
 // with a temporary home folder, so read them first. Every run is a real session on your account.
 //
 //   node evals/compare.mjs --plugin none --plugin forge=. --plugin superpowers=<folder> [--case <name>]...
-//        [--set dev|holdout] [--runs 3] [--jobs 4] [--model <id>] [--judge <id>] [--max-usd 10 for each call] [--out <file.json>]
+//        [--set dev|holdout|factory] [--runs 3] [--jobs 4] [--model <id>] [--judge <id>] [--max-usd 10 for each call] [--out <file.json>]
 //        [--fill] [--no-shell]
 //   --plugin name=<folder>+<overlay> tries a variant: the folder, with the files of the overlay on top.
 //   --set holdout runs the cases of evals-holdout/, which check a change on work it was not designed on.
