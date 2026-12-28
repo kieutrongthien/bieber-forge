@@ -23,13 +23,13 @@ Walk through every heading of the brief. A point is closed when it is answered, 
 | Goal | The change in the world, not the feature list | What is different for whom when this works? How would you notice after a month? |
 | Users | Each kind of user, their main task, device and language | Who opens it on a normal day? What do they do first? |
 | Success | Two to five checks that can be seen or measured | What would you try first to see if it is finished? |
-| Scope | What the first version has, and what it leaves out on purpose | If only one thing could work at launch, which one? What do people expect that you will not build? |
+| Scope & `REQ-xx` | Every concrete capability numbered (`REQ-01`, `REQ-02`, ...) with priority and acceptance signal, plus what is left out on purpose | If only one thing could work at launch, which one? What do people expect that you will not build? |
 | Quality bar | A product or project that shows the level they want, and what they will not accept | Which product feels right to you, and what exactly about it? What would make this look unprofessional? |
 | Rules of the domain | Rules, words and limits an outsider gets wrong | Which mistake would embarrass you in front of the business? |
 | Data | What is stored, where it comes from, what is personal or secret | What must never be lost, shown or deleted? |
 | Connections | Outside systems, who owns them, whether a test account exists | What happens to our users when that system is down? |
 | Risk | What must never happen, and which areas need the user's approval | Which part should an agent never change alone? |
-| Technology | Fixed choices and the reason, free choices and your proposal | What does the team already run and know how to operate? |
+| Technology constraints | PO-fixed hosting, platform, or stack choices and the reason (detailed architecture and code patterns belong to `/bieber-forge:design`) | Are there any fixed technology, hosting, or budget constraints we must build within? |
 | Running it | Where it runs, who deploys, how to go back, expected load | Who gets the call when it breaks at night? |
 | Way of working | Alone or team, branches, reviews, commit style, deadlines | What may the agent do without asking: commit, push, open a pull request? |
 | Proof | How to see that it works: commands, a page to open, a person to ask | How do you check it by hand today? |
@@ -38,9 +38,9 @@ A small tool may need one round. A system with money, personal data or several t
 
 ## Look it up before you recommend
 
-Your knowledge of versions, prices, limits and library status is out of date. Before the round on technology, connections or legal rules, search the web and read the primary source: official docs, release notes, the law itself. Recommend what is current, maintained and already proven for this kind of product, and give the link. Prefer what the team runs today over what is new. If you cannot look it up, say that your recommendation is from memory.
+Your knowledge of versions, prices, limits and library status is out of date. Before the round on technology constraints, connections or legal rules, search the web and read the primary source: official docs, release notes, the law itself. Recommend what is current, maintained and already proven for this kind of product, and give the link. Prefer what the team runs today over what is new. If you cannot look it up, say that your recommendation is from memory.
 
-Settle once, now, the choices that make a project look patched together when each feature decides them again: folder layout, how errors are handled and shown, how data is validated, how the interface gets its components and styles, how tests are written. One way for each. Propose the convention of the framework and move on. These are rarely worth a question.
+Keep the interview in Product Owner language: focus on goals, numbered `REQ-xx` requirements, domain rules, quality bar, and constraints. Defer module architecture, SOLID boundaries, design patterns, and UI design tokens to `/bieber-forge:design` so the brief stays readable and PO-focused.
 
 ## Extra points for a project that already exists
 

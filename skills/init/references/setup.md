@@ -17,9 +17,9 @@ Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never 
 - "Process by task size" names the risk areas of this project. The skill `bieber-forge:work` reads them, and people without the plugin still get the short version.
 - `CLAUDE.md` holds `@AGENTS.md` and nothing else, unless something is only for Claude Code. Without this line Claude Code skips `AGENTS.md` whenever a `CLAUDE.md` exists.
 
-**Other tools,** only those the user or the team really uses. Codex reads `AGENTS.md`, up to 32 KiB. Gemini CLI reads `GEMINI.md` unless `.gemini/settings.json` says otherwise: `{ "context": { "fileName": ["AGENTS.md", "GEMINI.md"] } }`. The hooks work only in Claude Code, so for people with other tools CI is the guard.
+**Other tools (Codex, Antigravity, Gemini CLI).** In shared mode, `AGENTS.md` is the universal entry point read by Claude Code, Codex, and Antigravity, and its Session Boot section points every tool to `.claude/HANDOFF.md` and the living factory docs (`docs/project-brief.md`, `docs/architecture.md`, `docs/design-system.md`, `docs/roadmap.md` once `/bieber-forge:design` creates them). Codex stops reading `AGENTS.md` at 32 KiB. Gemini CLI reads `GEMINI.md` unless `.gemini/settings.json` lists `AGENTS.md`. The Claude Code hooks run only in Claude Code; other tools rely on `AGENTS.md`, `node .claude/hooks/forge-handoff.mjs --status`, and CI.
 
-**Personal setup.** Write `CLAUDE.local.md` instead. A `CLAUDE.local.md` turns off the automatic reading of `AGENTS.md`, so if the repository has an `AGENTS.md` that no `CLAUDE.md` imports, the first line of `CLAUDE.local.md` must be `@AGENTS.md`. All of `.claude/` is hidden from git in this mode. If the user later wants to commit something new there, they need `git add -f`.
+**Personal setup.** Write `CLAUDE.local.md` instead. A `CLAUDE.local.md` turns off the automatic reading of `AGENTS.md`, so if the repository has an `AGENTS.md` that no `CLAUDE.md` imports, the first line of `CLAUDE.local.md` must be `@AGENTS.md`. To support Codex in personal mode without touching team files, `apply.mjs --mode personal` also excludes `AGENTS.override.md` (when not already tracked by the team), so write a minimal `AGENTS.override.md` pointing to `.claude/HANDOFF.md` and `.claude/project-brief.md`. In personal mode, Antigravity does not read `CLAUDE.local.md` or `AGENTS.override.md`; tell the user to point an Antigravity session to `.claude/HANDOFF.md` directly. All of `.claude/` is hidden from git in personal mode; in shared mode, `.claude/HANDOFF.md` alone stays local and git-excluded.
 
 **The repository already has instructions.** Fix what the audit reports first: dead paths, files the agent never sees, files too long to be read. Then add what is missing. If a file is far too long, move whole sections to `docs/` unchanged and leave a table that says which task needs which file. Do not rewrite facts you have not checked.
 
@@ -54,6 +54,7 @@ Never change the rounding here: see docs/project-brief.md, Domain rules. Write a
 
 - **Check on stop.** Runs the check command when files changed, and sends the agent back to work when it fails.
 - **Format on edit.** Runs the project's own formatter on the edited file. Only if the project has one.
+- **Handoff on pre-compact.** `forge-handoff.mjs --precompact` captures a non-blocking mechanical snapshot (branch, dirty files, staleness vs `.claude/HANDOFF.md`) before context compaction so `SessionStart(compact)` immediately surfaces stale handoff state. Switch it off with `--handoff off`.
 
 `--check-windows` gives Windows another command, for example `mvnw.cmd -q test` beside `./mvnw -q test`. Another hook needs a rule with no exceptions and a mistake that really happened.
 

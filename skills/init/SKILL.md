@@ -31,10 +31,10 @@ Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" .` It only reads. Then take t
 
 - `setup.brief` is set and `setup.briefConfirmed` is false: an earlier interview stopped halfway. Read the brief, keep `setup.mode`, and go on at stage 4 with the open questions.
 - `setup.briefConfirmed` is true: this project is set up. Say so, show `setup.findings`, and ask what the user wants: repair it (follow `/bieber-forge:doctor`), change the goal (stage 4, for the parts that change), or finish what is missing. Do not start over.
-- `kind: "existing"`: before asking anything, read the README, the existing instruction files, the CI configuration, the main entry points and the last 30 commits. Then run the test or build command you found, if it runs locally and touches no shared database or service. Write down what really happened, not what the docs claim.
+- `kind: "existing"`: before asking anything, read the README, the existing instruction files, the CI configuration, the main entry points and the last 30 commits. Run the test or build command you found, if it runs locally and touches no shared database or service. Perform a **brownfield baseline audit**: record what builds or fails today, coupling hotspots, duplicated domain rules, missing test harnesses, and risk folders. Note whether Milestone `M0` (Stabilization & Safety Net) is needed before adding features.
 - `kind: "new"`: there is nothing to read yet.
 
-Give the user a short picture: what this is, what works, what is broken.
+Give the Product Owner a short plain-language picture: what exists today, what works, what is broken or risky, and whether stabilization should come first.
 
 ## 2. Ground rules
 
@@ -96,18 +96,19 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protec
 
 Say plainly what you could not prove.
 
-## 8. First version
+## 8. Next stage: Architecture, UI Design & Roadmap
 
-Only for a new project. Offer to build it now, and wait for the answer: the smallest version that runs from end to end, one real path through every layer the brief names, with the structure that the "one way to do each thing" section settled, and one check command that covers types, lint and a test of that path. Nothing beyond it. When the check passes, wire it with `apply.mjs --check`, and do stage 7 again.
-
-If the user wants to do it later, say that the hook will ask for the check command once there is code.
+- For any product beyond a tiny single-purpose script, route the Product Owner to `/bieber-forge:design` next: it turns the confirmed brief into `architecture.md` (SOLID, DRY, patterns), `design-system.md` plus a standalone PO-approved visual prototype (if UI), and `roadmap.md` (with `M0` stabilization for brownfield repos and `S1.1` stack scaffolding + check-hook proof for greenfield repos).
+- **Fast-track for tiny tools only (new projects):** If the PO explicitly wants to skip `/bieber-forge:design` for a small single-purpose script, offer to build the smallest runnable version with one check command, wire `--check` via `apply.mjs`, and repeat stage 7.
 
 ## 9. Hand over
 
-In a few lines: what now exists, what is enforced by a machine, what is only written down, what is still unknown, and the first task. Then tell the user what is theirs to do:
+In a few lines, in Product Owner language: what now exists, what is enforced by a machine, what is only written down, what is still unknown, and the exact next command. Then tell the user:
 
-- Just ask for features and fixes from now on. The skill `bieber-forge:work` starts by itself when a task is more than a small edit. `/bieber-forge:release` is for releases and for trouble in production, and only the user can start it.
-- Type `/run-skill-generator` once the project runs. Claude Code then records how to start it, and its own `/run` and `/verify` use that.
-- `/bieber-forge:learn` when the agent makes a mistake it should never repeat, `/bieber-forge:doctor` to check the setup now and then.
+- Run `/bieber-forge:design` next to settle architecture, UI prototype (if any), and the Milestone/Slice roadmap.
+- Once the roadmap is approved, `bieber-forge:work` executes slices autonomously through each Milestone PO Demo (and starts by itself for ad-hoc tasks).
+- Run `/bieber-forge:handoff` before ending a session or switching to Codex or Antigravity (`.claude/HANDOFF.md` stays local and git-excluded in both modes).
+- `/bieber-forge:release` handles production readiness, releases, and incidents (user-invoked only); `/bieber-forge:learn` turns mistakes into permanent guards; `/bieber-forge:doctor` audits setup and factory drift.
+- Type `/run-skill-generator` once the project runs so Claude Code records how to start it.
 
 Commit only if the user asks.
