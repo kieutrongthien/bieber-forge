@@ -26,14 +26,14 @@ Bieber Forge does that step with you at the start, and keeps the work honest aft
 - **Checks before code, proof after it.** Each piece of work starts with a few acceptance checks and ends with somebody having seen them work.
 - **Process follows risk.** A typo is just fixed. A payment change gets a plan you approve, and a second pair of eyes.
 - **Checks over prose.** A rule that a machine can enforce becomes a hook, a permission rule or a test. Only the rest is written down.
-- **Nothing to remember.** Every session starts with a few rules, and before the agent stops it is told who else uses the code it changed. Neither waits for the model to choose a skill.
+- **Nothing to remember.** Every session starts with a few rules for changing code. They do not wait for the model to choose a skill.
 - **Small on purpose.** It needs no other plugin, adds under 600 tokens to a session, and has [limits that tests enforce](docs/design.md#token-budget).
 - **Careful in shared repositories.** Your team's instruction and settings files are edited, not replaced, and you see the change first. A personal mode hides the whole setup from git.
 
 ## Requirements
 
 - [Claude Code](https://code.claude.com/docs) and git
-- Node.js 22 or later on the `PATH`. The hooks of the plugin need it in every session, and teammates need it for the generated hooks
+- Node.js 22 or later on the `PATH`. The hook of the plugin needs it in every session, and teammates need it for the generated hooks
 
 ## Install
 
@@ -70,7 +70,7 @@ Then ask for features and fixes as usual. The text after the command is optional
 | `/bieber-forge:learn` | When the agent makes a mistake it should never repeat | Finds the cause and turns it into the strongest guard that fits |
 | `/bieber-forge:doctor` | Now and then, and after a model upgrade | Finds dead references, files the agent never sees, missing checks, competing plugins and readable secrets |
 
-Only `work` can start by itself. The others run when you type them. Without any command, the [rules and the second look](docs/how-it-works.md#the-rules-and-the-second-look) work in every project. The plugin also brings one agent, `bieber-forge:reviewer`, which reviews large or risky changes once, without having seen how they were made.
+Only `work` can start by itself. The others run when you type them. Without any command, the [rules of every session](docs/how-it-works.md#the-rules-of-every-session) work in every project. The plugin also brings one agent, `bieber-forge:reviewer`, which reviews large or risky changes once, without having seen how they were made.
 
 ## How work gets done
 
@@ -119,7 +119,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.2 is early. The scripts and hooks have automated tests. The skills are instructions for the model, so they are measured with [evals](docs/design.md#what-the-evals-show), which are still few. Expect wording and generated files to change.
+Version 0.3 is early. The scripts and hooks have automated tests. The skills are instructions for the model, so they are measured with [evals](docs/design.md#what-the-evals-show), which are still few and do not yet show a sure lead over plain Claude Code. Expect wording and generated files to change.
 
 Known limits:
 

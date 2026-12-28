@@ -31,7 +31,7 @@ Read these numbers with care. Most tests are small, some were run on other tools
 3. **Facts are the agent's job, decisions are the user's.** The interview never asks what a file can answer.
 4. **Start small and grow from real mistakes.** `learn` adds one guard for one mistake.
 5. **Process follows risk.** A text change needs no design document. A payment change needs agreed checks, tests and a second pair of eyes.
-6. **Pay only when used.** One skill can start by itself. Details are in references that open when the task needs them.
+6. **What must always happen is always there.** It stands in the short rules of every session. The rest is paid only when used: one skill that can start by itself, and references that open when the task needs them.
 7. **Say what good is, not how to think.** Strong models lose when a skill dictates steps they can choose themselves.
 8. **Every part has to earn its place.** After a model upgrade, switch parts off, run the evals, and delete what makes no difference.
 
@@ -39,7 +39,7 @@ Read these numbers with care. Most tests are small, some were run on other tools
 
 | When | Limit | Now |
 | --- | --- | --- |
-| Every session: names and descriptions of `work` and `reviewer` | 300 | 121 |
+| Every session: the rules, and names and descriptions of `work` and `reviewer` | 600 | 572 |
 | Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,495 |
 | Large work: `work` and all references | 6,000 | 2,836 |
 
@@ -47,26 +47,50 @@ Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the
 
 ## What the evals show
 
-**The plugin is not shown to be better than plain Claude Code or than Superpowers, and its skill `work` rarely starts on Haiku.** The work that follows is in [improvement-plan.md](improvement-plan.md).
+**On work it was not designed on, the plugin no longer scores below Superpowers. It is not proven to be better than Superpowers or than plain Claude Code: the lead is smaller than the noise.**
 
-Measured on 27 December 2026 with Claude Code 2.1.358, on Haiku 5.5, 13 cases with 3 runs each, without a shell:
+Measured on 28 December 2026 on Haiku 5.5 with two sets of cases that nobody had seen while the rules were written. An agent that did not know the rules wrote the second set, with 47 checks in JavaScript and Python. Sonnet judged each case without knowing which plugin made which result, and ran the code to check behavior.
 
-| | No plugin | Bieber Forge | Superpowers 7.0.2 |
+| | No plugin | Bieber Forge | Superpowers 7.1.0 |
+| --- | --- | --- | --- |
+| First unseen set, 8 cases, 2 runs each | 86.5% | 88.0% | 80.2% |
+| Second unseen set, 10 cases, 2 runs each, final rules | 90.2% | 92.7% | 89.8% |
+| Perfect runs, both sets | 21 of 36 | 23 of 36 | 18 of 36 |
+| Median tokens of a run, second set | 72,900 | 79,400 | 76,100 |
+| Median time of a run, second set | 47 s | 65 s | 53 s |
+
+- **How sure this is.** Drawing the cases and runs of both sets again at random, the difference to Superpowers lies between -2 and +13 points in 95 of 100 draws, and the difference to no plugin between -3 and +7.
+- **About 55,000 of the tokens are the same for all:** the context of the test environment. The rest is work, and there Forge needs more than the others. Its time and tokens still include the second look, which was removed afterwards.
+- **How it was run.** Each run was a fresh subagent with a clean copy of the project, a shell, and the text that the plugin puts into a session. Skills were files that the agent could open. The sessions were not started by `claude plugin eval`, so these numbers do not compare with the table below. In a first round on known cases, the agents could also see a message about this benchmark. Later rounds told them to ignore it.
+
+### What was tried on the way
+
+| Version | Result | Decision |
+| --- | --- | --- |
+| Rules in every session instead of a skill that has to start | The rules are always there. `work` had started in 7 of 36 runs | Kept |
+| "Correct the wrong code itself, so that the next caller cannot repeat the mistake" | The leak between tenants was closed in 2 of 2 runs. Before that in 0 of 1, and in 0 of 1 for each of the others | Kept |
+| "A reported case is one example of a fault" | The shared parser was corrected in 4 of 4 runs, before in 0 of 4 | Kept |
+| An open request starts with "You did not say what ..." | 4 of 4 runs name their reading, before 0 of 3. Three of the four were read by hand and not judged | Kept |
+| Try real inputs, and name the damage already done | Three weak cases of the first unseen set went from 63, 75 and 67% to 88, 88 and 100%. That set was known by then | Kept |
+| A second look before the agent stops: first a general "check again", then facts from the project, such as other files that use the changed code | "Check again" changed 1 of 41 checks. The facts changed 0 of 78 checks in 18 runs and cost time | Removed. The code is in the commit "name the damage a fault left behind and try the change with real inputs" |
+
+This agrees with what others measured. A session hook raised the share of prompts that start the right skill [from 15% to 62%](https://towardsdatascience.com/a-session-start-hook-raised-claude-code-skill-firing-from-15-to-62/), and on Haiku a better description changed nothing. In a [comparison of verification loops](https://aidive.dev/club/free-resources/claude-code-verification-loops/), Haiku 4.5 missed the same requirement with and without a hook that asked for proof.
+
+### The benchmark before this change
+
+27 December 2026, Claude Code 2.1.358 through `evals/compare.mjs`, Haiku 5.5, the first 13 cases with 3 runs each, without a shell:
+
+| | No plugin | Bieber Forge 0.2.0 | Superpowers 7.0.2 |
 | --- | --- | --- | --- |
 | Mean score, `work` at commit 3268d35 | 75% | 79% | 82% |
 | Perfect runs | 19 of 39 | 23 of 39 | 22 of 39 |
-| Mean score in an earlier round, older wording | 77% | 76% | 81% |
 | Runs that change behavior in which an own skill started | - | 7 of 36 | 13 of 36 |
 | Mean cost of a run | $0.04 | $0.04 | $0.04 |
-| Added to every session, estimated tokens | 0 | about 120 | about 1,570 |
 
-- **Differences on one case are mostly noise.** Between the two rounds, the runs without a plugin moved by up to 33 points on a case. In the newer round `work` never started on the vague request, and Forge still scored 50% where no plugin scored 0%.
-- `work` started on the leaking cache, the law that forbids the request, the new list field and the refactor, and on none of: shared bug, refund, unfinished work, vague request. When it started, it read a reference in at most 2 of 7 runs.
-- In the first round feature-dev scored 73%. Ponytail and the skills of Matt Pocock stopped at a usage limit, so they have no result. So did most runs on Opus.
-- An earlier run on Opus 5.6, 8 cases, against no plugin only: 94% against 92%, at 14% higher cost. `work` did not start on four of the six cases where it should have.
+An earlier run on Opus 5.6, 8 cases, against no plugin only: 94% against 92%, at 14% higher cost.
 
 ```sh
-node evals/compare.mjs --plugin none --plugin forge=. --plugin superpowers=<folder> --out evals/results/forge.json
+node evals/compare.mjs --plugin none --plugin forge=. --plugin superpowers=<folder> --model claude-haiku-5-5 --out evals/results/forge.json
 ```
 
 Every run is a real session on your account and counts against its usage limits. `--max-usd` caps each call.
@@ -111,7 +135,8 @@ Version 0.1 installed other plugins. Now:
 | `release` cannot be started by the agent | It has effects that others see |
 | Hooks are copied into the project | Teammates and CI do not need the plugin |
 | Plain Node.js, no dependencies | One language on Linux, macOS and Windows, nothing to install or update |
-| No session hook in the plugin itself | It would cost context in projects that never use it |
+| A hook of the plugin puts the rules into every session | It costs about 450 tokens. The skill alone did not start on small models, and a rule that is not read does nothing |
+| The hook gives rules and does not say "use your skills" | The text itself is what the agent needs. A skill that is started costs a call and its whole text |
 | The check hook never skips in silence | A guard that is off without anyone knowing is worse than none |
 | Failures from before the session are reported, not handed to the agent | The agent should not start repairing work you have in progress |
 | The hook lets go after three attempts without a change, or ten in a row | A check that cannot pass must not trap the user |

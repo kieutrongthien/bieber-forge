@@ -4,7 +4,25 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
-Version 0.2.0: one plugin for the whole life of a project.
+Version 0.3.0: the rules are in every session.
+
+### Added
+
+- A hook that puts [short rules for changing code](hooks/rules.md) into every session, about 450 tokens. Before, the method stood only in the skill `work`, which rarely started on small models. Switch it off with `"rules": false` in `.claude/forge.json` or with `BIEBER_FORGE=off`.
+- Ten new holdout cases, six in JavaScript and four in Python. The eight before them are now development cases.
+
+### Changed
+
+- Node.js has to be on the `PATH` in every session, not only in projects that `init` prepared.
+- The limit for what every session pays went from 300 to 600 estimated tokens.
+
+### Removed
+
+- The benchmark variant `remind`. The rules replace it.
+
+## [0.2.0]
+
+One plugin for the whole life of a project.
 
 ### Added
 

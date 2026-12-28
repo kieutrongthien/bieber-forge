@@ -6,25 +6,16 @@
 | Design, building, testing, debugging, refactoring, review | `work` and the agent `reviewer` |
 | Release, rollback, incidents | `release` |
 | Upkeep of the rules and the setup | `learn` and `doctor` |
-| Every session, without `init` | The rules at the start and the second look at the end |
+| Every session, without `init` | The rules at the start |
 | All the time in a project that `init` prepared | The check hook, the format hook and the permission rules |
 
-## The rules and the second look
+## The rules of every session
 
-These two hooks belong to the plugin. They work in every project, also where nobody ran `init`.
+A hook of the plugin puts [hooks/rules.md](../hooks/rules.md) into each session when it starts, and again after its context was compacted. It works in every project, also where nobody ran `init`.
 
-**The rules** ([hooks/rules.md](../hooks/rules.md)) are put into the session when it starts and again after its context was compacted. A skill has to be chosen by the model, and small models rarely do. This text is simply there.
+A skill has to be chosen by the model, and small models rarely do. This text is simply there. It says what to read before a change, to correct the wrong code itself and not only the place that was reported, how to answer an open request, which inputs to try, and what the report must name. For large or risky work it points to the skill `work`.
 
-**The second look** runs when the agent wants to stop. It compares the project with the start of the session and sends the agent back once, only if it finds one of these facts:
-
-| Fact | Example |
-| --- | --- |
-| Files that use what was changed, and were not changed | `src/parse.js` is also used by `src/stock.js` |
-| A shared function that the change avoids instead of correcting | A call of `num()` was replaced, `src/stock.js` still calls it |
-| A name that is gone from the changed code and still stands elsewhere, also in templates and SQL | `phone` in `templates/customer.html` |
-| New behavior without a test | |
-
-It finds them by searching text, so it can point at a file that turns out to be fine. It is silent for a typo, for documents, for work that was open before the session, outside git, and when something goes wrong. It never speaks twice in a row or twice about the same state. [Customizing](customizing.md#without-a-fork) says how to switch both off.
+[Customizing](customizing.md#without-a-fork) says how to switch it off.
 
 ## Stages of `init`
 

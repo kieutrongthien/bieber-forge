@@ -22,7 +22,7 @@ claude --plugin-dir .    # a session with your working copy
 ## Making a change
 
 - **Scripts and hooks:** write a test that fails without your change, in `tests/forge-check.test.mjs` for the check hook and in `tests/forge.test.mjs` for the rest.
-- **Skills:** the tests only guard their size and links. For `work` and the reviewer, run the evals before and after, and put both results in the pull request. See [Evals](#evals).
+- **Rules and skills:** the tests only guard their size and links. For `hooks/rules.md`, `work` and the reviewer, run the evals before and after, and put both results in the pull request. See [Evals](#evals).
 - **Templates and the interview:** try them in a real or sample project, and describe what the agent did before and after.
 - **Dependencies on other plugins** are not accepted.
 - Add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
