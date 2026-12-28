@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { nextSlice, parseRoadmap } from "../scripts/roadmap-lib.mjs";
+import { ROOT } from "./helpers.mjs";
+
+test("parseRoadmap parses templates/files/roadmap.md (draft, M0 5-col, M1 6-col)", () => {
+  const raw = fs.readFileSync(path.join(ROOT, "templates/files/roadmap.md"), "utf8");
+  const r = parseRoadmap(raw);
+  assert.equal(r.status, "draft");
+  assert.equal(r.milestones.length, 3);
+  assert.equal(r.milestones[0].id, "M0");
+  assert.equal(r.milestones[0].slices[0].id, "M0.1");
+  assert.equal(r.milestones[1].id, "M1");
+  assert.equal(r.milestones[1].slices[0].id, "S1.1");
+  assert.deepEqual(r.milestones[1].slices[0].reqs, ["REQ-01"]);
+  assert.equal(r.milestones[1].slices[0].risk, "medium");
+  assert.equal(r.milestones[1].slices[0].status, "todo");
+});
+
+test("parseRoadmap strips HTML comments, handles backtick/bold markdown, and nextSlice picks in_progress before todo", () => {
+  const md = `# Delivery Roadmap: App
+Status: approved 2026-12-28
+
+<!--
+### M9 — Ignored
+| S9.1 | Fake | REQ-99 | large | todo | nope |
+-->
+
+## Milestones
+
+### M1 — Core MVP
+
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| \`S1.1\` | Auth | REQ-01 | **large** | \`done\` | User signs in |
+| S1.2 | Billing | REQ-02, REQ-03 | large | todo | Charges card |
+| S1.3 | Receipts | REQ-04 | medium | in_progress | Downloads PDF |
+
+### M2 — Polish
+
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| S2.1 | Export | REQ-05 | small | done | CSV downloads |
+`;
+  const r = parseRoadmap(md);
+  assert.equal(r.status, "approved");
+  assert.equal(r.milestones.length, 2);
+  const pick = nextSlice(r, "M1");
+  assert.equal(pick.slice.id, "S1.3", "in_progress slice must resume before todo");
+  assert.equal(pick.milestone.id, "M1");
+  assert.equal(nextSlice(r, "M2"), null, "completed milestone returns null");
+});
