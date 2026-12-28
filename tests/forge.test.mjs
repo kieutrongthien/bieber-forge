@@ -431,6 +431,52 @@ test("audit: reports unscoped-rules-bloat when .claude/rules/*.md without paths:
   assert.ok(!codes(scoped, "warn").includes("unscoped-rules-bloat"));
 });
 
+test("apply --holdout-dir .forge-holdouts configures repo holdout mode and adds Read/Edit/Write/shell deny rules", () => {
+  const dir = project({ "a.js": "" });
+  apply(dir, "--mode", "shared", "--check", "true", "--holdout-dir", ".forge-holdouts");
+  assert.deepEqual(json(dir, ".claude/forge.json").holdout, { mode: "repo", dir: ".forge-holdouts" });
+  const deny = json(dir, ".claude/settings.json").permissions.deny;
+  for (const rule of [
+    "Read(./.forge-holdouts/**)",
+    "Edit(./.forge-holdouts/**)",
+    "Write(./.forge-holdouts/**)",
+    "Bash(* .forge-holdouts*)",
+    "PowerShell(* .forge-holdouts*)",
+  ]) assert.ok(deny.includes(rule), `missing deny rule ${rule}`);
+  assert.ok(fs.existsSync(path.join(dir, ".claude/hooks/forge-holdout.mjs")));
+});
+
+test("audit flags holdout-unprotected when repo holdout folder lacks deny rules, and clears once apply protects it", () => {
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".forge-holdouts/manifest.json": '{"version":1,"scenarios":[]}\n',
+  });
+  assert.ok(codes(dir, "error").includes("holdout-unprotected"));
+  apply(dir, "--mode", "shared", "--check", "true", "--holdout-dir", ".forge-holdouts");
+  assert.ok(!codes(dir, "error").includes("holdout-unprotected"));
+});
+
+test("holdoutDir resolves identical external path across git worktrees of the same repo", async () => {
+  const { holdoutDir, locate } = await import("../templates/hooks/forge-common.mjs");
+  const repo = project({ "a.js": "1\n" });
+  const wt = path.join(path.dirname(repo), "wt-holdout");
+  git(repo, "worktree", "add", "-q", "-b", "feat/h", wt);
+  const baseHome = temp("holdout-home");
+  const prev = process.env.BIEBER_FORGE_HOLDOUT_HOME;
+  process.env.BIEBER_FORGE_HOLDOUT_HOME = baseHome;
+  try {
+    const p1 = holdoutDir(repo, locate(repo), {});
+    const p2 = holdoutDir(wt, locate(wt), {});
+    assert.ok(p1 && p1.startsWith(baseHome), p1);
+    assert.equal(p1, p2, "worktrees of same repo must share external holdout dir");
+    assert.equal(holdoutDir(repo, locate(repo), { holdout: false }), null);
+  } finally {
+    if (prev === undefined) delete process.env.BIEBER_FORGE_HOLDOUT_HOME; else process.env.BIEBER_FORGE_HOLDOUT_HOME = prev;
+  }
+});
+
 test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {
   const shared = project({
     "a.js": "1\n",

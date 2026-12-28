@@ -99,6 +99,16 @@ export function audit(dir) {
   if (!isRepo) add("warn", "no-git", null, "This folder is not a git repository, so there is no history to go back to.", "Run git init.");
 
   const denies = all.flatMap((s) => s.permissions?.deny ?? []);
+  const repoHoldout = forge.config.holdout?.mode === "repo"
+    ? (forge.config.holdout.dir || ".forge-holdouts").replace(/^\.\/+|\/+$/g, "")
+    : exists(dir, ".forge-holdouts") ? ".forge-holdouts" : null;
+  if (repoHoldout) {
+    const hasRead = denies.includes(`Read(./${repoHoldout}/**)`);
+    const hasEdit = denies.includes(`Edit(./${repoHoldout}/**)`);
+    if (!hasRead || !hasEdit) {
+      add("error", "holdout-unprotected", repoHoldout, `Repo holdout folder "${repoHoldout}" is not protected by Read/Edit deny rules, so the builder agent can peek at or alter holdout tests.`, `Run apply.mjs --dir . --holdout-dir ${repoHoldout} (or switch to external mode with --holdout external).`);
+    }
+  }
   const env = envFiles(dir);
   for (const e of env.filter((x) => x.tracked)) {
     const personal = /^\.env(\.local|\..+\.local)?$/.test(path.posix.basename(e.file));
