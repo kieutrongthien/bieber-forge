@@ -95,6 +95,43 @@ test("apply denies reading env files that git does not track, wherever they are"
   assert.ok(!codes(dir).includes("secret-readable"));
 });
 
+test("apply excludes .claude/HANDOFF.md in shared mode so updating it never dirties git or re-runs checks", () => {
+  const repo = project({ "app [x]/a.js": "1\n" });
+  const dir = path.join(repo, "app [x]");
+  apply(dir, "--mode", "shared", "--check", FAILS_ON_BAD);
+  commit(repo);
+  const s = session(dir);
+  s.start();
+  assert.equal(s.stop().code, 0);
+  const runsBefore = s.runs();
+  put(dir, { ".claude/HANDOFF.md": "State: active\nSlice: S1.1\n" });
+  assert.equal(status(repo), "");
+  assert.equal(s.stop().code, 0);
+  assert.equal(s.runs(), runsBefore);
+  const settings = json(dir, ".claude/settings.json");
+  const preCompact = settings.hooks?.PreCompact?.flatMap((g) => g.hooks ?? []) ?? [];
+  assert.ok(preCompact.some((h) => /forge-handoff\.mjs$/.test(h.args?.[0] ?? "") && h.args.includes("--precompact")));
+});
+
+test("apply in personal mode excludes untracked AGENTS.override.md but leaves a tracked team AGENTS.override.md alone", () => {
+  const untracked = project({ "a.js": "" });
+  apply(untracked, "--mode", "personal", "--prepare");
+  put(untracked, { "AGENTS.override.md": "local\n", ".claude/HANDOFF.md": "State: active\n" });
+  assert.equal(status(untracked), "");
+
+  const tracked = project({ "a.js": "", "AGENTS.override.md": "team\n" });
+  apply(tracked, "--mode", "personal", "--prepare");
+  assert.doesNotMatch(read(tracked, ".git/info/exclude"), /AGENTS\.override\.md/);
+});
+
+test("apply copies forge-handoff.mjs and respects --handoff off", () => {
+  const dir = project({ "a.js": "" });
+  apply(dir, "--mode", "shared", "--check", "true", "--handoff", "off");
+  assert.equal(json(dir, ".claude/forge.json").handoff, false);
+  assert.equal(json(dir, ".claude/settings.json").hooks?.PreCompact, undefined);
+  assert.ok(fs.existsSync(path.join(dir, ".claude/hooks/forge-handoff.mjs")));
+});
+
 /* ---- scan ---- */
 
 test("scan: empty folder, and a remote with a password", () => {
@@ -197,6 +234,97 @@ test("audit: another process plugin is named, unless the project switched it off
   assert.deepEqual(found(project({ ".claude/settings.json": '{"enabledPlugins":{"superpowers@market":false}}', ".claude/settings.local.json": '{"enabledPlugins":{"superpowers@market":true}}' })), ["superpowers@market"]);
 });
 
+test("audit: mentioning .claude/HANDOFF.md in AGENTS.md is never a dead-reference when absent", () => {
+  const dir = project({ "a.js": "", "AGENTS.md": "Read `.claude/HANDOFF.md` first.\n", "CLAUDE.md": "@AGENTS.md\n" });
+  assert.ok(!codes(dir).includes("dead-reference"));
+});
+
+test("audit: reports handoff-too-long and handoff-stale accurately", () => {
+  const longBody = ["State: active", "Slice: S1.1", ...Array.from({ length: 105 }, (_, i) => `- line ${i}`)].join("\n");
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "[roadmap](docs/roadmap.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/roadmap.md": "| S1.1 | Core | REQ-01 | medium | done | demo |\n",
+  });
+  put(dir, { ".claude/HANDOFF.md": longBody });
+  const c = codes(dir, "warn");
+  assert.ok(c.includes("handoff-too-long"));
+  assert.ok(c.includes("handoff-stale"));
+
+  put(dir, { ".claude/HANDOFF.md": "State: idle\nSlice: none\n" });
+  const cIdle = codes(dir, "warn");
+  assert.ok(!cIdle.includes("handoff-stale"));
+  assert.ok(!cIdle.includes("handoff-too-long"));
+});
+
+test("audit: reports roadmap-req-orphan and work-file-stale", () => {
+  const dir = project({
+    "a.js": "1\n",
+    "AGENTS.md": "[brief](docs/project-brief.md) [roadmap](docs/roadmap.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/project-brief.md": "Status: confirmed 2026-12-28\n<!-- Example: REQ-99 -->\n| REQ-01 | Login | must | ok |\n| REQ-02 | Billing | must | ok |\n",
+    "docs/roadmap.md": "| S1.1 | Login | REQ-01 | medium | todo | demo |\n",
+    "docs/work/s1-0.md": "# S1.0\nStatus: done\n",
+  });
+  const res = audit(dir);
+  const orphan = res.findings.find((f) => f.code === "roadmap-req-orphan");
+  assert.ok(orphan, "expected roadmap-req-orphan");
+  assert.match(orphan.message, /REQ-02/);
+  assert.doesNotMatch(orphan.message, /REQ-99/, "HTML comment REQ IDs must be ignored");
+  assert.ok(res.findings.some((f) => f.code === "work-file-stale"));
+});
+
+test("audit: handoff-stale handles monorepo subfolder, Vietnamese filenames, and newer commits accurately", () => {
+  const repo = project({ "app/a.js": "1\n", "app/AGENTS.md": "# App\n", "app/CLAUDE.md": "@AGENTS.md\n" });
+  const sub = path.join(repo, "app");
+  put(sub, { "thử.js": "2\n" });
+  const past = new Date(Date.now() - 20_000);
+  fs.utimesSync(path.join(sub, "thử.js"), past, past);
+  put(sub, { ".claude/HANDOFF.md": "State: active\nSlice: S1.1\n" });
+  // Newer HANDOFF.md than dirty file in subfolder + Vietnamese name must NOT be stale.
+  assert.ok(!codes(sub, "warn").includes("handoff-stale"));
+
+  // Committing newer work after HANDOFF.md MUST flag handoff-stale.
+  const older = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(sub, ".claude/HANDOFF.md"), older, older);
+  commit(repo);
+  assert.ok(codes(sub, "warn").includes("handoff-stale"));
+});
+
+test("design approval gate: design initializes active handoff only after PO approval and contract requires approved roadmap", () => {
+  const designSkill = fs.readFileSync(path.join(ROOT, "skills/design/SKILL.md"), "utf8");
+  const idxApproval = designSkill.indexOf("## 6. PO approval gate");
+  const idxActive = designSkill.indexOf("State: active");
+  assert.ok(idxApproval > 0 && idxActive > idxApproval, "State: active handoff must only be initialized after PO approval gate");
+
+  const contract = fs.readFileSync(path.join(ROOT, "skills/work/references/contract.md"), "utf8");
+  assert.doesNotMatch(contract, /Status:\s*approved.*or.*\.claude\/HANDOFF\.md/i);
+});
+
+test("audit: factory-doc-unlinked checks AGENTS.md in shared mode and CLAUDE.local.md in personal mode", () => {
+  const shared = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/architecture.md": "# Arch\n",
+  });
+  apply(shared, "--mode", "shared", "--check", "true");
+  assert.ok(codes(shared, "warn").includes("factory-doc-unlinked"));
+  put(shared, { "AGENTS.md": "# App\nSee [arch](docs/architecture.md)\n" });
+  assert.ok(!codes(shared, "warn").includes("factory-doc-unlinked"));
+
+  const personal = project({ "a.js": "1\n" });
+  apply(personal, "--mode", "personal", "--check", "true");
+  put(personal, {
+    "CLAUDE.local.md": "# Local\nSee [.claude/architecture.md](.claude/architecture.md)\n",
+    ".claude/architecture.md": "# Arch\n",
+  });
+  assert.ok(!codes(personal, "warn").includes("factory-doc-unlinked"));
+  put(personal, { "CLAUDE.local.md": "# Local\n" });
+  assert.ok(codes(personal, "warn").includes("factory-doc-unlinked"));
+});
+
 /* ---- templates, format hook ---- */
 
 test("an answered brief has no open question left, and a finished setup has no findings", () => {
@@ -206,6 +334,16 @@ test("an answered brief has no open question left, and a finished setup has no f
   const dir = project({ "a.js": "", "docs/project-brief.md": answer(t("project-brief.md")).replace("Status: draft", "Status: confirmed 2026-12-27"), "AGENTS.md": answer(t("AGENTS.md")), "CLAUDE.md": "@AGENTS.md\n" });
   apply(dir, "--mode", "shared", "--check", "true");
   const a = audit(dir); assert.deepEqual(a.findings, []); assert.equal(a.briefConfirmed, true); assert.equal(a.mode, "shared");
+});
+
+test("factory templates exist, carry REQ-01 traceability, and have no broken placeholders when filled", () => {
+  for (const name of ["architecture.md", "design-system.md", "roadmap.md", "HANDOFF.md"]) {
+    const file = path.join(ROOT, "templates/files", name);
+    assert.ok(fs.existsSync(file), `${name} must exist`);
+    assert.ok(fs.readFileSync(file, "utf8").trim().length > 100, `${name} must be non-empty`);
+  }
+  const brief = fs.readFileSync(path.join(ROOT, "templates/files/project-brief.md"), "utf8");
+  assert.match(brief, /REQ-01/);
 });
 
 test("the format hook runs the project's own tool, never downloads, and leaves other files alone", () => {

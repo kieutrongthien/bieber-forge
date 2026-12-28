@@ -156,20 +156,28 @@ export function fingerprint(root, place, ignore) {
 }
 
 /** One small state file for each project folder in each worktree, outside the project's own files. */
-export function stateStore(root, place) {
+export function stateStore(root, place, suffix = ".json") {
   const key = crypto.createHash("sha1").update(place ? path.relative(place.top, root) : root).digest("hex").slice(0, 12);
   let dir = place ? path.join(place.gitDir, "forge") : path.join(os.tmpdir(), `forge-${os.userInfo().username}`);
-  const file = () => path.join(dir, `${key}.json`);
+  const file = () => path.join(dir, `${key}${suffix}`);
   const read = () => { try { return JSON.parse(fs.readFileSync(file(), "utf8")); } catch { return {}; } };
+  const write = (value) => {
+    const temp = `${file()}.${process.pid}`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(temp, JSON.stringify(value));
+    fs.renameSync(temp, file());
+  };
   return {
+    file,
     read,
+    write,
     update(change) {
       const state = read();
       change(state);
-      const temp = `${file()}.${process.pid}`;
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(temp, JSON.stringify(state));
-      fs.renameSync(temp, file());
+      write(state);
     },
   };
 }
+
+/** Mechanical handoff snapshot written on PreCompact and read by SessionStart(compact). */
+export const snapshotStore = (root, place) => stateStore(root, place, ".handoff.json");

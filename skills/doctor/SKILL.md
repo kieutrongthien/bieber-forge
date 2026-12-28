@@ -1,25 +1,29 @@
 ---
 name: doctor
-description: Check the agent setup of a project for dead references, files the agent never sees, oversized instructions, missing checks and readable secrets, then fix what the user approves.
+description: Audit the agent setup and factory artifacts of a project for dead references, stale handoffs, unmapped requirements, missing checks, and readable secrets, then fix what the user approves.
 disable-model-invocation: true
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
 ---
 
-# Check the setup
+# Check the setup and factory hygiene
 
 Talk to the user in the language they write in.
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` It only reads. `mode` says if the setup is shared or personal. If it is `null`, this project was never set up: offer `/bieber-forge:init`, or go on with the steps below if the user only wants advice.
-2. Look at what a script cannot judge. Read the instruction files and skills, and mark a line when:
-   - it is no longer true: compare with the code and run the commands it names, if they are safe to run
-   - it says what the code already shows, or what any good agent does anyway
-   - a machine could enforce it
-   - it contradicts another line
-3. **No check is wired:** find the command that proves the project works, run it, and offer to wire it only if it passes: `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --check "<command>"` (with `--mode shared` or `--mode personal` if `mode` is `null`; ask which). Then break something on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, see exit code 2, and undo it.
-4. **The hooks are older than the plugin:** run `apply.mjs --dir . --dry-run`. If it reports hook files as `update`, offer to run it for real.
-5. Compare the brief, if there is one, with what the project has become. A goal or a rule that changed is a question for the user, not an edit.
-6. Look into `docs/work/` or `.claude/work/`: a file that is done, or that nobody touched for weeks, misleads the next session. Propose to delete it after moving lasting decisions to the brief.
-7. Report errors first, then lines to delete, then lines to move. For each: the file, the problem, the fix. Prefer deleting to adding. Say which files belong to the team.
-8. Change only what the user approves, run the audit again and show the result.
+2. Inspect what a script cannot judge. Read the instruction files, `architecture.md`, `design-system.md`, `roadmap.md`, and skills, and mark a line when:
+   - it is no longer true: compare with the code and run safe commands it names
+   - it repeats what the code already shows, or what any good agent does anyway
+   - a machine (linter, type check, test, boundary check) could enforce it
+   - it contradicts another doc or rule
+3. **Factory drift findings (`audit.mjs` warnings):**
+   - `handoff-stale` / `handoff-too-long`: propose running `/bieber-forge:handoff` to refresh and compact `.claude/HANDOFF.md` under 80 lines.
+   - `roadmap-req-orphan`: show which `REQ-xx` IDs in `project-brief.md` have no Slice in `roadmap.md` and ask the PO whether to map or defer them.
+   - `factory-doc-unlinked`: propose linking `architecture.md`, `design-system.md`, or `roadmap.md` in `AGENTS.md` (shared) or `CLAUDE.local.md` (personal).
+   - `work-file-stale`: move lasting decisions to `architecture.md` or `project-brief.md` and propose deleting completed or abandoned files in `docs/work/` (or `.claude/work/`).
+4. **No check is wired:** find the command that proves the project works, run it, and offer to wire it only if it passes: `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --check "<command>"` (with `--mode shared` or `--mode personal` if `mode` is `null`; ask which). Then break something on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, see exit code 2, and undo it.
+5. **Hooks are older than the plugin (including `forge-handoff.mjs`):** run `apply.mjs --dir . --dry-run`. If it reports hook files as `create` or `update`, offer to run it for real.
+6. Compare `project-brief.md` with what the project has become. A goal or rule that changed is a question for the PO, not a silent edit.
+7. Report errors first, then factory drift, then lines to delete or move. For each: the file, the problem, the fix. Prefer deleting to adding. Say which files belong to the team.
+8. Change only what the user approves, run `audit.mjs` again, and show the result.
 
-If the setup is fine, say so in one sentence and stop.
+If the setup is clean, say so in one sentence and stop.

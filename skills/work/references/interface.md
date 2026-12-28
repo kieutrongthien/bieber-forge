@@ -1,7 +1,7 @@
 # Something a person looks at
 
-- **Start from what is there.** Use the project's components, spacing, colors and words. If there is no system yet, take the quality bar from the brief, choose a few values for type, space and color once, put them in one place, and show the user one screen before you build the others.
-- **Every state, not only the full one:** loading, empty, error with a way forward, no permission, one item, very many, a very long name.
-- **Real content** in the user's language. No filler text, no invented numbers or customer quotes.
-- **Usable by everyone:** labels on fields, everything reachable by keyboard with a visible focus, readable contrast, information never by color alone.
-- **Look at it.** Open it in a browser or simulator with the tools the project or this session has, at phone and desktop width. Take a screenshot, look at it, and fix what is off. Read the console. If nothing here can show it, say that you have not seen it.
+- **Follow `design-system.md`:** Use the project's tokens, typography, spacing, and components from `docs/design-system.md` (or `.claude/design-system.md`). Never hardcode ad-hoc hex colors or inline spacing. If no design system exists yet, define a small token set once and show one screen before building the rest.
+- **No AI-slop aesthetics:** Reject unrequested purple-indigo gradients, cookie-cutter uniform 3-column icon-card grids, glowing neon borders, generic SaaS filler, or unstyled default clones. Honor the aesthetic direction and signature anchor.
+- **All 7 states:** Loading skeleton, helpful empty state, actionable error with recovery, no permission, single item, high density, and very long text/names.
+- **Real content & accessibility:** Real copy in the user's language (zero Lorem Ipsum or fake metrics). Semantic landmarks, labeled fields, full keyboard navigation with visible focus, WCAG AA contrast, status never by color alone, `prefers-reduced-motion` respected.
+- **Visual proof:** Open in a browser or simulator at desktop and mobile widths, inspect rendered screenshots and console logs, and fix visual flaws before saying done. If no visual tool exists here, state clearly that visual proof is pending.

@@ -2,6 +2,12 @@
 
 [FILL: One or two sentences: what it does, for whom, main technology.] Goal, scope and domain rules: [docs/project-brief.md](docs/project-brief.md).
 
+## Session boot & handoff
+
+1. If `.claude/HANDOFF.md` exists, read it first, check `git status` and recent commits, and resume from `Exact Next Step` instead of re-auditing the repository.
+2. Read the living docs below before changing architecture, UI, or delivery order.
+3. Before stopping or switching tools (Claude Code, Codex, Antigravity), update `.claude/HANDOFF.md` (`<= 80` lines) with current state, exact next step, check status, and any dead ends tried.
+
 ## Commands
 
 | Command | Does |

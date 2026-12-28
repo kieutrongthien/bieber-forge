@@ -40,8 +40,8 @@ Read these numbers with care. Most tests are small, some were run on other tools
 | When | Limit | Now |
 | --- | --- | --- |
 | Every session: the rules, and names and descriptions of `work` and `reviewer` | 600 | 572 |
-| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,495 |
-| Large work: `work` and all references | 6,000 | 2,836 |
+| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,497 |
+| Large work: `work` and all references | 6,000 | 3,647 |
 
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
@@ -158,3 +158,7 @@ Version 0.1 installed other plugins. Now:
 | The hook lets go after three attempts without a change, or ten in a row | A check that cannot pass must not trap the user |
 | No own skill for running the app | Claude Code brings `/run`, `/verify` and `/run-skill-generator` |
 | Competing plugins are reported, not disabled | They are the user's |
+| Deep design playbooks live in `/bieber-forge:design` (on-demand) and roadmap execution routes through `contract.md` | Keeps always-on session tokens `<= 600` and medium work `<= 1,500`, preventing prompt bloat from hurting model accuracy |
+| `.claude/HANDOFF.md` stays local and git-excluded in both shared and personal modes | Instant handoff across Claude Code, Codex, and Antigravity on one machine without dirtying git, invalidating check fingerprints, or tripping release clean-tree checks |
+| Approved roadmap slices execute autonomously through the Milestone PO Demo Gate | Keeps the Product Owner at product-level gates (Brief, Architecture/Prototype/Roadmap, Milestone Demo, Release) instead of micromanaging every slice |
+| Non-blocking `PreCompact` mechanical snapshot (`forge-handoff.mjs`) | Captures live dirty files into `.git/forge/` before compaction without risking trapping a session at full context |

@@ -4,7 +4,26 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
-Version 0.3.0: the rules are in every session.
+Version 0.4.0: Veteran Software Factory — full lifecycle from zero or brownfield to production release, with cross-tool handoff across Claude Code, Codex, and Antigravity.
+
+### Added
+
+- `/bieber-forge:design` skill with on-demand references for SOLID/DRY/Design Pattern architecture (`docs/architecture.md`), anti-AI-slop UI design systems with a standalone HTML/CSS PO prototype gate (`docs/design-system.md`), and Milestone/Slice roadmapping traced to `REQ-xx` IDs (`docs/roadmap.md`).
+- `/bieber-forge:handoff` skill, local git-excluded `.claude/HANDOFF.md` baton (in both shared and personal modes), universal cross-tool Session Boot Protocol in `AGENTS.md` (and excluded `AGENTS.override.md` in personal mode for Codex), non-blocking `PreCompact` mechanical snapshot + `--status` CLI (`templates/hooks/forge-handoff.mjs`), and automatic `SessionStart` handoff digest injection (`<= 1,000` bytes) in `hooks/start.mjs`.
+- `skills/work/references/craft.md` (SOLID, pragmatic DRY, Design Patterns), rebuilt `skills/work/references/interface.md` (anti-AI-slop execution checklist, 7 states, visual proof), autonomous Milestone slice loop + PO Milestone Demo Gate in `skills/work/references/contract.md`.
+- 5 deterministic factory hygiene checks in `scripts/audit.mjs`: `handoff-stale`, `handoff-too-long`, `roadmap-req-orphan`, `factory-doc-unlinked`, `work-file-stale`.
+- Two-layer `evals-factory/` suite (5 multi-pillar factory cases via `evals/compare.mjs --set factory` + live two-session continuity runner `evals/session-chain.mjs`).
+
+### Changed
+
+- `/bieber-forge:init` upgraded for Product Owner discovery (`REQ-xx` numbering), brownfield baseline deep audit (`M0` stabilization diagnosis), and clean greenfield handoff to `/bieber-forge:design`.
+- `bieber-forge:reviewer` upgraded to a 5-dimension independent audit (Goal Fidelity, Safety, Architecture/SOLID/DRY/Patterns, UI/Visual Craft, Proof Integrity).
+- `/bieber-forge:release` upgraded with a 5-part Production Readiness Gate and PO Go/No-Go sign-off; `/bieber-forge:learn` and `/bieber-forge:doctor` updated for architecture/UI/factory drift.
+- Static session budget remains unchanged (`572 / 600` tokens), medium work `1,497 / 1,500`, large work `3,647 / 6,000`.
+
+## [0.3.0]
+
+The rules are in every session.
 
 ### Added
 

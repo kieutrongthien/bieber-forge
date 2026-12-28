@@ -7,7 +7,9 @@ Fork or clone the repository, change these files, and install from your copy.
 | Your defaults for every project: commits, language, branches | [skills/init/house-rules.md](../skills/init/house-rules.md) |
 | What the interview must cover | [skills/init/references/interview.md](../skills/init/references/interview.md) |
 | How facts are divided between hooks, instructions and skills | [skills/init/references/setup.md](../skills/init/references/setup.md) |
-| How work is sized, built and proven | [skills/work/SKILL.md](../skills/work/SKILL.md) and its [references](../skills/work/references/) |
+| Architecture (SOLID/DRY/patterns), anti-AI-slop UI craft, and roadmapping | [skills/design/SKILL.md](../skills/design/SKILL.md) and its [references](../skills/design/references/) |
+| How work is sized, built, crafted, and proven | [skills/work/SKILL.md](../skills/work/SKILL.md) and its [references](../skills/work/references/) |
+| Cross-session and cross-tool handoff baton | [skills/handoff/SKILL.md](../skills/handoff/SKILL.md) and [templates/hooks/forge-handoff.mjs](../templates/hooks/forge-handoff.mjs) |
 | How a release or a rollback goes | [skills/release/SKILL.md](../skills/release/SKILL.md). For one project, a release skill in its `.claude/skills/` wins |
 | Which plugins are reported as competing | `PROCESS_PLUGINS` in [scripts/audit.mjs](../scripts/audit.mjs) |
 | The generated files | [templates/files/](../templates/files/) |
@@ -22,6 +24,7 @@ Most changes belong in the project, not in the plugin. `AGENTS.md` and the proje
 - Other risk areas or sizes: the section "Process by task size" in `AGENTS.md`
 - Another home for work files: name the folder in `AGENTS.md`
 - No rules at the start of a session: `"rules": false` in `.claude/forge.json`, or in `.claude/forge.local.json` for you alone. On one machine: the environment variable `BIEBER_FORGE=off`
+- No automatic handoff digest or `PreCompact` snapshot: `"handoff": false` in `.claude/forge.json` (or `apply.mjs --handoff off`)
 - No automatic start of `work`: write "Use `bieber-forge:work` only when I ask for it" into `AGENTS.md`
 
 ## Token budget

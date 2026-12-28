@@ -24,9 +24,10 @@ Say the size in one line. If it turns out larger, stop and say so.
 
 | Task, whatever its size | Read first |
 | --- | --- |
-| Large, or `docs/work/` or `.claude/work/` has a file for it | [references/contract.md](references/contract.md) |
+| Roadmap slice, active `.claude/HANDOFF.md`, large work, or `docs/work/` | [references/contract.md](references/contract.md) |
+| Feature, refactor, or architecture-touching work | [references/craft.md](references/craft.md) |
 | Something is broken | [references/debug.md](references/debug.md) |
-| A refactor, or a change in code without tests | [references/existing-code.md](references/existing-code.md) |
+| A refactor, or code without tests | [references/existing-code.md](references/existing-code.md) |
 | A risk area, or input from outside | [references/risk.md](references/risk.md) |
 | Something a person looks at | [references/interface.md](references/interface.md) |
 
@@ -45,7 +46,7 @@ If the request does not say what is wrong, name the concrete problems you find i
 - Test the behavior you changed. The expected value comes from the acceptance check, never from the output of the code. See the test fail without the change.
 - Never weaken a test, a type or a check to get green. If one is wrong, say so and ask.
 - Two failed attempts at the same problem mean that a belief is wrong. Undo them, write down what you know, and go on with [references/debug.md](references/debug.md).
-- Work alone. A subagent rereads everything you know, so use one only for a wide search whose output you do not need.
+- Work alone. Use a subagent only for a wide search whose output you do not need.
 
 ## 4. Prove it
 
@@ -59,4 +60,4 @@ Start the agent `bieber-forge:reviewer` once. Give it the base to compare with a
 
 ## 6. Report
 
-Short: each acceptance check with what you saw, assumptions, what is not done. Commit only as the project's rules say. If the user had to correct something that can happen again, name `/bieber-forge:learn`.
+Short: each check with what you saw, assumptions, what is missing. Follow the project's commit rules. For a repeat mistake, name `/bieber-forge:learn`.

@@ -1,36 +1,60 @@
-# The work file
+# The work file, roadmap slices, and handoff
 
-One file holds a large piece of work: `docs/work/<name>.md`, or `.claude/work/<name>.md` in a personal setup (`mode` is `personal` in `.claude/forge.local.json`). No separate spec, plan and task list. If the project already has a home for these, use that.
+Use this protocol for: any Slice from `docs/roadmap.md` (or `.claude/roadmap.md`), an active `.claude/HANDOFF.md`, any Large/risky task, or an existing file in `docs/work/` (`.claude/work/` in personal mode).
+
+## Two paths: Roadmap Slice vs Ad-hoc Large Task
+
+1. **Roadmap Slice (autonomous execution):** Only when `roadmap.md` has `Status: approved`:
+   - Resume the active Slice from `.claude/HANDOFF.md` first (if present), or pick the next `todo` Slice whose dependencies are `done`.
+   - Derive `docs/work/<slice>.md` directly from the approved `REQ-xx` IDs and PO Demo Criteria—do **not** pause for per-slice PO approval.
+   - If `roadmap.md` is still `Status: draft`, stop and ask the PO to approve `/bieber-forge:design` before coding.
+   - Execute Slice by Slice autonomously through the Milestone. Pause only for: genuine `[OPEN]` product ambiguity, a Red Zone / irreversible action, a hard blocker after 2 failed attempts, or the **Milestone PO Demo Gate**.
+   - **Greenfield `S1.1`:** Scaffold the chosen stack from `architecture.md`, set up tests/lint/types and CI, wire `--check` via `apply.mjs`, and prove `forge-check.mjs` fires (deliberate break -> exit 2 -> restore -> exit 0) before marking `S1.1` done.
+2. **Ad-hoc Large Task (outside roadmap):** Write `docs/work/<name>.md` as `Status: draft`, read the code each slice touches, present options if two sensible paths exist, and ask one question: **is this right?** Wait for PO approval before building.
+
+## Work file format
 
 ```
-# <name>
+# <Slice ID or task name>
 Status: draft | approved <date> | done
+Requirements: REQ-01, REQ-02
 
 ## Why
-Two or three sentences: who needs it, what is different afterwards. Left out on purpose: ...
+Two or three sentences: who needs it, what changes afterwards. Left out on purpose: ...
 
 ## Acceptance checks
-- [ ] 1. <do this> -> <see that>
+- [ ] 1. [REQ-01] <do this> -> <see that>
 
 ## Decisions
-- <choice, and the reason in half a sentence. Mark what is an assumption>
+- <choice and reason in half a sentence; mark assumptions>
 
 ## Slices
-- [ ] 1. <a path that can be used> (checks 1, 2)
+- [ ] 1. <a vertical path that can be used> (checks 1, 2)
 
 ## Now
-<the next step, and anything a new session would trip over>
+<the exact next step and anything a new session would trip over>
 ```
 
-**Before the user says yes,** read the code each slice touches, so the slices are real. If there is more than one sensible way, name two with what each costs, and recommend one. Keep the file under a page or two: it is read by a person. No code in it that the build will write anyway. Then ask one question: is this right?
+Keep it under 1–2 pages, no boilerplate code.
 
-**While you build:**
+## While you build & handoff discipline
 
-- One slice at a time. Do not start the next with the check red.
-- Tick an acceptance check only after you saw it work, and write what you saw behind it. After the yes, do not change the text of a check without asking.
-- After each slice update `Now`. If the project's rules let you commit, commit the slice, so there is a way back.
-- If the code shows that the file is wrong, change the file first, and tell the user when it changes what they get.
+- On starting a Slice: mark it `in_progress` in `roadmap.md` and update `.claude/HANDOFF.md`.
+- One vertical sub-slice at a time; never start the next while the check is red.
+- Tick an acceptance check only after seeing it work, noting what you saw. Never soften approved check text without asking the PO.
+- Update `.claude/HANDOFF.md` (`<= 80` lines) after each green sub-slice/commit, when blocked, or after 2 failed debug attempts (record **Dead Ends Tried** so tomorrow's session, Codex, or Antigravity never repeats them).
+- On Slice completion: move lasting decisions to `architecture.md` or `project-brief.md`, record new pattern exemplar paths in `architecture.md`, mark the Slice `done` in `roadmap.md`, delete `docs/work/<slice>.md`, and update `.claude/HANDOFF.md` to the next Slice (or `State: milestone_demo` / `idle`).
 
-**Continuing in a new session:** read the file, `git status` and the last commits. Run the check before you change anything, and trust it more than the ticks. Then go on at `Now`.
+## Continuing in a new session or another agent
 
-**When everything is ticked:** move decisions that stay true to the project brief or `docs/`, set `Status: done`, and propose to delete the file. An old plan that nobody updates misleads the next session.
+Read `.claude/HANDOFF.md`, `git status`, and the last commits. Run the project's check before changing code—trust real check output over ticks. Resume at `Exact Next Step`.
+
+## Milestone PO Demo Gate
+
+When the last Slice of a Milestone finishes:
+1. Run the full check and ensure every Slice in the Milestone is `done`.
+2. Present a plain-language **PO Milestone Demo Report**:
+   - **Requirement Coverage Table:** `REQ-xx` | Slice | Proof (test / live run / screenshot) | Status
+   - **How to Try It:** Exact steps, URL, or user flow for the PO
+   - **Known Limits & Trade-offs:** Honest gaps or deferred items
+3. Set `.claude/HANDOFF.md` to `State: milestone_demo` and wait for PO sign-off before starting the next Milestone.

@@ -1,0 +1,1 @@
+Add an Express carrier provider (`express`, base 1200 cents + 300 cents per started 500g, plus 200 cents fragile surcharge when `fragile: true`) and a cheapest-quote selector across a list of providers, following docs/architecture.md.

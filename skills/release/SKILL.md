@@ -1,36 +1,38 @@
 ---
 name: release
-description: Release finished work, or stop the harm when a release went wrong.
+description: Run a production readiness gate and release finished work with a tested way back, or stop the harm when production is broken.
 disable-model-invocation: true
 argument-hint: "[version or target, or what is broken in production]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
 ---
 
 # Release, or roll back
 
 Input: $ARGUMENTS
 
-Talk to the user in the language they write in.
+Talk to the user (the Product Owner) in the language they write in.
 
-**The project's way wins.** Look for it first: a release skill in `.claude/skills/`, "Running it" in the project brief, the CI configuration, a release script, the last tags. If there is none, work it out with the user, and afterwards offer to write it down as a skill of the project.
+**The project's way wins.** Look for it first: a release skill in `.claude/skills/`, "Running it" in `project-brief.md`, the CI configuration, a release script, the last tags. If none exists, work it out with the PO and afterwards offer to record it as a project skill.
 
-Every action that leaves this machine (push, tag, publish, deploy, a migration on a shared database) needs the user's yes. One yes can cover a list you showed.
+Every action that leaves this machine (push, tag, publish, deploy, migration on a shared database) needs the PO's explicit yes. One yes can cover a list you showed.
 
-If something is broken in production now, go to "It is broken".
+If production is broken now, jump directly to **It is broken**.
 
-## Release
+## Production Readiness Gate & Release
 
-1. **What goes out.** Everything since the last release: `git log <last tag>..HEAD`. Nothing uncommitted, nothing half finished. An open file in `docs/work/` is a question for the user.
-2. **Is it ready.** The full check is green on exactly this commit, in CI if there is one. No secret in the diff. New settings exist in the target. The changelog says what users will notice, in their words, and the version follows the project's scheme.
-3. **The way back, before the way forward.** Write down the command that restores the last version, and when to use it. A migration must leave the running version working. If it cannot be undone, say so, and make sure there is a backup that somebody has restored before.
-4. **Show the list:** the steps, the way back, how you will see that it works. Wait for the yes.
-5. **Do it, one step at a time.** Stop at the first surprise.
-6. **Look at the real thing.** Walk the main path from the brief in the target, check the version there, and read the errors of the first minutes. A green pipeline only says that it was copied.
-7. **Report:** what is out, what you saw, what to watch.
+1. **Goal & roadmap gate.** Inspect `git log <last tag>..HEAD`. Confirm nothing is uncommitted, no active work file remains open without PO acknowledgement, `.claude/HANDOFF.md` is clean (no half-finished Slice), and every Slice of the target Milestone in `roadmap.md` is `done` with its `REQ-xx` verified.
+2. **Quality & security gate.** Confirm the full check is green on this exact commit (in CI if configured). Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` and confirm 0 errors (no tracked/readable secrets, no placeholders, no open brief questions). Verify changed risk areas (auth, payments, input validation, personal data) have passing tests and no secrets in the diff.
+3. **Environment & data gate.** Confirm new env vars or settings exist in the target environment. Any database migration must dry-run on realistic data and stay backward-compatible with the currently running version (expand -> backfill -> switch; remove old columns only in a later release).
+4. **Observability & rollback gate (way back first).** Verify error logging and health checks work. Write down the exact rollback command and when to trigger it *before* going forward. If a change cannot be undone, say so and confirm a verified, restorable backup exists.
+5. **PO Go/No-Go sign-off.** Show a plain-language summary: what users get (changelog/version), known risks, release steps, rollback command, and how success will be observed in the first minutes. Wait for explicit PO yes.
+6. **Execute one step at a time.** Stop immediately at the first surprise.
+7. **Verify the real target.** Walk the primary user path from the brief in the deployed target, verify the running version, and inspect logs/errors during the first minutes. A green pipeline only proves artifacts were copied.
+8. **Report & reset handoff.** Report what shipped, what you verified, and what to watch. Set `.claude/HANDOFF.md` to `State: idle` if no further slice is active.
 
 ## It is broken
 
-1. **Stop the harm first.** Compare the start of the trouble with the last release or change of settings. If they fit, propose to go back now. Otherwise the smallest thing that helps: switch the feature off, stop the job, block the call. Do not repair forward in a hurry.
-2. **Keep the evidence** before you restart or clean up: logs, the time, the version, an example record.
-3. **See that it is over,** with the same view that showed the trouble. Say what is still damaged, such as wrong records.
-4. **Then the cause,** as normal work with `bieber-forge:work`: reproduce, a test that fails, the fix, a normal release.
-5. **Then the guard:** `/bieber-forge:learn` for the reason it got through.
+1. **Stop the harm first.** Compare the start of trouble with the last release or config change. If they match, propose rolling back immediately. Otherwise take the smallest action that stops the harm (disable feature flag, pause job, block failing endpoint). Do not rush a forward fix while users are bleeding.
+2. **Preserve evidence** before restarting or cleaning up: logs, timestamp, running version, and an example affected record.
+3. **Confirm recovery** using the same view that showed the failure. Name any damage already left behind (corrupt records, stuck orders, and how to find them).
+4. **Fix the root cause** afterwards via normal `bieber-forge:work`: reproduce, failing test, root fix, normal release.
+5. **Add the permanent guard** via `/bieber-forge:learn` so the same failure cannot pass again.

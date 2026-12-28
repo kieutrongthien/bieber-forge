@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: architecture-solid-strategy
+tags: [factory, architecture, solid]
+context:
+  scaffold_script: fixture.sh
