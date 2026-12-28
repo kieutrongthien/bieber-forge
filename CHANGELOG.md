@@ -9,7 +9,8 @@ Version 0.3.0: the rules are in every session.
 ### Added
 
 - A hook that puts [short rules for changing code](hooks/rules.md) into every session, about 450 tokens. Before, the method stood only in the skill `work`, which rarely started on small models. Switch it off with `"rules": false` in `.claude/forge.json` or with `BIEBER_FORGE=off`.
-- Ten new holdout cases, six in JavaScript and four in Python. The eight before them are now development cases.
+- 26 new eval cases in JavaScript and Python. The 16 newest are the holdout set, the others are development cases.
+- Results on 34 unseen cases: Forge scores above Superpowers on Haiku 5.5, by more than the noise. [Design](docs/design.md#what-the-evals-show) also lists three methods that did not help and were left out.
 
 ### Changed
 

@@ -47,21 +47,34 @@ Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the
 
 ## What the evals show
 
-**On work it was not designed on, the plugin no longer scores below Superpowers. It is not proven to be better than Superpowers or than plain Claude Code: the lead is smaller than the noise.**
+**On Haiku 5.5, on work it was not designed on, the plugin scores higher than Superpowers. A lead over plain Claude Code is not proven. A larger model helps more than any of them.**
 
-Measured on 28 December 2026 on Haiku 5.5 with two sets of cases that nobody had seen while the rules were written. An agent that did not know the rules wrote the second set, with 47 checks in JavaScript and Python. Sonnet judged each case without knowing which plugin made which result, and ran the code to check behavior.
+Measured on 28 December 2026 with 34 cases in four sets. The rules were finished before their author saw the cases of the last three sets, and the first set was new to the version that was measured on it. Agents that did not know the rules wrote those three sets. Sonnet judged each case without knowing which side made which result, and ran the code to check behavior.
 
-| | No plugin | Bieber Forge | Superpowers 7.1.0 |
-| --- | --- | --- | --- |
-| First unseen set, 8 cases, 2 runs each | 86.5% | 88.0% | 80.2% |
-| Second unseen set, 10 cases, 2 runs each, final rules | 90.2% | 92.7% | 89.8% |
-| Perfect runs, both sets | 21 of 36 | 23 of 36 | 18 of 36 |
-| Median tokens of a run, second set | 72,900 | 79,400 | 76,100 |
-| Median time of a run, second set | 47 s | 65 s | 53 s |
+| Mean score | No plugin | Bieber Forge | Superpowers 7.1.0 | Sonnet, no plugin |
+| --- | --- | --- | --- | --- |
+| Set 1, 8 cases | 86.5% | 88.0% | 80.2% | - |
+| Set 2, 10 cases | 90.2% | 92.7% | 89.8% | - |
+| Set 3, 8 cases | 87.5% | 90.0% | 85.0% | 100% |
+| Set 4, 8 cases | 92.5% | 93.8% | 88.8% | 100% |
+| **All 34 cases** | **89.2%** | **91.2%** | **86.2%** | |
+| Perfect runs | 31 of 52 | 45 of 68 | 29 of 60 | 16 of 16 |
+| Seconds for a session, set 4 | 50 | 64 | 44 | 38 |
 
-- **How sure this is.** Drawing the cases and runs of both sets again at random, the difference to Superpowers lies between -2 and +13 points in 95 of 100 draws, and the difference to no plugin between -3 and +7.
-- **About 55,000 of the tokens are the same for all:** the context of the test environment. The rest is work, and there Forge needs more than the others. Its time and tokens still include the second look, which was removed afterwards.
-- **How it was run.** Each run was a fresh subagent with a clean copy of the project, a shell, and the text that the plugin puts into a session. Skills were files that the agent could open. The sessions were not started by `claude plugin eval`, so these numbers do not compare with the table below. In a first round on known cases, the agents could also see a message about this benchmark. Later rounds told them to ignore it.
+The first three columns are Haiku 5.5. Sets 3 and 4 are in `evals-holdout/`.
+
+- **How sure this is.** Drawing the cases and runs again at random, 95 of 100 draws give these differences in points:
+
+  | | Difference | Range |
+  | --- | --- | --- |
+  | Forge and Superpowers | +5.1 | +0.7 to +9.7 |
+  | Forge and no plugin | +2.0 | -1.6 to +5.6 |
+  | Sonnet and Haiku, both without a plugin, 16 cases | +10.0 | +3.7 to +18.8 |
+
+- **What it costs.** A session with Forge took about 30% longer than one without a plugin. In the second set the median run used 79,400 tokens against 72,900, of which about 55,000 are the context of the test environment.
+- **What it means for the choice of a model.** Sonnet passed all 80 checks and was the fastest, at a much higher price for a token. Text in a prompt did not close that gap. Use Haiku with the plugin for work that is cheap to check, and a larger model where a mistake is expensive.
+- **How it was run.** Each run was a subagent with a clean copy of the project, a shell, and the text that the plugin puts into a session. One subagent did up to four sessions in a row, each with its own user and project. Skills were files that the agent could open. The sessions were not started by `claude plugin eval`, so these numbers do not compare with the table further down.
+- **What it does not show.** Nothing about large work over several sessions, about the interview, or about the plugin on Sonnet and Opus. The cases are written, not taken from real repositories. The sides have different numbers of runs for some cases.
 
 ### What was tried on the way
 
@@ -73,6 +86,9 @@ Measured on 28 December 2026 on Haiku 5.5 with two sets of cases that nobody had
 | An open request starts with "You did not say what ..." | 4 of 4 runs name their reading, before 0 of 3. Three of the four were read by hand and not judged | Kept |
 | Try real inputs, and name the damage already done | Three weak cases of the first unseen set went from 63, 75 and 67% to 88, 88 and 100%. That set was known by then | Kept |
 | A second look before the agent stops: first a general "check again", then facts from the project, such as other files that use the changed code | "Check again" changed 1 of 41 checks. The facts changed 0 of 78 checks in 18 runs and cost time | Removed. The code is in the commit "name the damage a fault left behind and try the change with real inputs" |
+| **Relay:** the agent writes down what each case must give, and a script runs the old version from git and the new one. It names what is wrong, what changed unasked, which words of the request have no case and which code no case has run | Used in 36 of 36 runs, and no better: 87.5% and 90.0% on set 3 against 87.5% and 92.5% for the rules alone, 89.7% against 90.4% on 12 known cases. A session took about 40% longer. The reason was visible in the scenes: the agent wrote the code first, and then the expectation that fits the code | Removed. The code is in the commit "compare the old and the new version case by case" |
+| **Witness:** what must be true is written down before any code, by the agent itself or by a second Haiku agent that sees only the request and the project | 86.3% for both on set 3, with 16 and 12 runs: four runs were stopped by a permission check of the test environment. The agent followed the witness, also where it was wrong | Not built |
+| **Witness on a larger model:** Sonnet only reads and writes the expectations, Haiku does the work | 100% on set 3, on which it was designed. Then 91.3% on set 4, which had been kept locked, against 93.8% for the rules alone, and it took 104 seconds for a session against 64 | Not built. A result on known cases says little |
 
 This agrees with what others measured. A session hook raised the share of prompts that start the right skill [from 15% to 62%](https://towardsdatascience.com/a-session-start-hook-raised-claude-code-skill-firing-from-15-to-62/), and on Haiku a better description changed nothing. In a [comparison of verification loops](https://aidive.dev/club/free-resources/claude-code-verification-loops/), Haiku 4.5 missed the same requirement with and without a hook that asked for proof.
 
