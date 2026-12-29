@@ -118,3 +118,43 @@ test("runs optional ui.command and skips it when --static-only is passed", () =>
   assert.equal(stat.code, 0, stat.out + stat.err);
   assert.equal(stat.json().status, "pass");
 });
+
+test("ui-gate review regressions: explicit --dir, JSX arrow functions in a11y, protocol-relative URL & glob strings in comment stripper, multiline CSS gradient, border raw color, default ignores preserved (C4, C8, I7)", () => {
+  // C4: explicit --dir overrides CLAUDE_PROJECT_DIR
+  const decoy = project({ "a.js": "1\n" });
+  const target = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: { ignore: ["src/legacy/**"] } }),
+    "src/GoodReact.tsx": [
+      'const GLOB = "src/**/*.tsx";',
+      'export const Ok = ({ open, close }: any) => (',
+      '  <div>',
+      '    <img src="//cdn.example.com/hero.png" onError={(e) => e.currentTarget.remove()} alt="Hero" />',
+      '    <div onClick={() => open()} role="button" tabIndex={0}>Open</div>',
+      '    <div role="dialog" onKeyDown={(e) => close(e)} aria-label="Confirm">Body</div>',
+      '  </div>',
+      ');',
+    ].join("\n"),
+    "src/good.css": 'a:hover, #abc { color: var(--ink); content: "Order #1234"; fill: url(#fade); }\n',
+    "docs/prototypes/key-screen.html": '<div style="color: #ff0000">Prototype</div>\n',
+  });
+  const ok = run(decoy, UI_PATH, ["--dir", target, "--json"], { env: { CLAUDE_PROJECT_DIR: decoy } });
+  assert.equal(ok.code, 0, `accessible JSX / protocol-relative URL / prototype default-ignore must pass: ${ok.out}`);
+
+  // C8 + I7: unlabeled icon-only button WITH arrow onClick, multiline CSS purple-indigo gradient, and inline border hex must FAIL!
+  put(target, {
+    "src/BadReact.tsx": [
+      'export const Bad = ({ close }: any) => (',
+      '  <div style={{ border: "1px solid #ff0000" }}>',
+      '    <button onClick={() => close()}><svg><path d="M0 0" /></svg></button>',
+      '  </div>',
+      ');',
+    ].join("\n"),
+    "src/bad.css": ".hero {\n  background: linear-gradient(\n    135deg,\n    #6366f1,\n    #7c3aed\n  );\n}\n",
+  });
+  const bad = run(decoy, UI_PATH, ["--dir", target, "--json"], { env: { CLAUDE_PROJECT_DIR: decoy } });
+  assert.equal(bad.code, 2, bad.out);
+  const viols = bad.json().violations;
+  assert.ok(viols.some((v) => v.rule === "ui-a11y" && v.file === "src/BadReact.tsx"), `icon button with arrow onClick must fail ui-a11y: ${JSON.stringify(viols)}`);
+  assert.ok(viols.some((v) => v.rule === "ui-raw-color" && v.file === "src/BadReact.tsx"), `inline border hex must fail ui-raw-color: ${JSON.stringify(viols)}`);
+  assert.ok(viols.some((v) => v.rule === "ui-ai-slop" && v.file === "src/bad.css"), `multiline CSS purple-indigo gradient must fail ui-ai-slop: ${JSON.stringify(viols)}`);
+});

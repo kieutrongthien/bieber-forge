@@ -8,16 +8,37 @@ const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/^\.\/+/, ""
 
 function staticPrefix(pattern) {
   const clean = normPath(pattern);
+  // Unanchored pattern without a slash matches anywhere in the repo (conservative overlap).
+  if (!clean.includes("/")) return "";
   const idx = clean.search(/[*?[{]/);
-  const raw = idx === -1 ? clean : clean.slice(0, idx);
+  if (idx === -1) return clean;
+  // If a glob metacharacter appears mid-segment (e.g., `src/a*`), truncate back to the last directory boundary.
+  const raw = idx > 0 && clean[idx - 1] !== "/"
+    ? clean.slice(0, Math.max(0, clean.lastIndexOf("/", idx)))
+    : clean.slice(0, idx);
   return raw.replace(/\/+$/, "");
 }
 
 function globToRegex(pattern) {
   const clean = normPath(pattern);
-  const body = clean
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*\/|\*\*|\*|\?/g, (m) => ({ "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" })[m]);
+  let body = "";
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (clean.startsWith("**/", i)) { body += "(?:.*/)?"; i += 2; continue; }
+    if (clean.startsWith("**", i)) { body += ".*"; i += 1; continue; }
+    if (ch === "*") { body += "[^/]*"; continue; }
+    if (ch === "?") { body += "[^/]"; continue; }
+    if (ch === "{") {
+      const close = clean.indexOf("}", i);
+      if (close !== -1) {
+        const alts = clean.slice(i + 1, close).split(",").map((s) => s.replace(/[.+^${}()|[\]\\]/g, "\\$&"));
+        body += `(?:${alts.join("|")})`;
+        i = close;
+        continue;
+      }
+    }
+    body += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
   return new RegExp(clean.includes("/") ? `^${body}(?:/.*)?$` : `(?:^|/)${body}(?:/.*)?$`);
 }
 
@@ -54,6 +75,14 @@ export function validateRoadmapDag(roadmap) {
   for (const m of roadmap?.milestones ?? []) {
     for (const s of m.slices ?? []) {
       const key = s.id.toLowerCase();
+      if (sliceMap.has(key)) {
+        errors.push({
+          code: "roadmap-duplicate-slice",
+          slice: s.id,
+          message: `Duplicate slice ID "${s.id}" found in roadmap`,
+        });
+        continue;
+      }
       sliceMap.set(key, s);
       slices.push(s);
     }

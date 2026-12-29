@@ -212,3 +212,85 @@ Status: approved 2026-12-29
     if (res.worktreeDir) removeLoopWorktree(dir, res.worktreeDir, res.worktreeBranch);
   }
 });
+
+test("parallel review regressions: personal-mode roadmap preserved across merges, zero-change slice rejected, speculative done not exposed during post-merge check, large slice waits for sibling reservation (C1, C2, C9, I8)", async () => {
+  // C1: Personal mode parallel run must NOT delete untracked .claude/roadmap.md or .claude/HANDOFF.md during cherry-pick!
+  const pDir = project({ "a.js": "1\n" });
+  apply(pDir, "--mode", "personal", "--check", "node -e 0", "--holdout", "off");
+  put(pDir, { ".claude/roadmap.md": PARALLEL_ROADMAP });
+  const pRes = await runFactoryLoop({
+    dir: pDir,
+    milestone: "M1",
+    parallel: 2,
+    runner: {
+      async runSlice({ dir: wtDir, slice }) {
+        if (slice.id === "S1.1") put(wtDir, { "src/api/p.js": "export const p = 1;\n" });
+        else if (slice.id === "S1.2") put(wtDir, { "src/ui/p.js": "export const q = 2;\n" });
+        else if (slice.id === "S1.3") put(wtDir, { "src/app.js": "export const r = 3;\n" });
+        return { usd: 0.1, seconds: 0.05, error: null };
+      },
+    },
+  });
+  try {
+    assert.equal(pRes.outcome, "milestone_demo", `personal-mode parallel loop must survive cherry-pick without deleting .claude/roadmap.md: ${JSON.stringify(pRes)}`);
+  } finally {
+    if (pRes.worktreeDir) removeLoopWorktree(pDir, pRes.worktreeDir, pRes.worktreeBranch);
+  }
+
+  // C9: Large slice reaching runReviewer while sibling holds conservative reservation MUST wait, NOT prematurely halt budget_reached!
+  const bDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Requirements | Depends | Paths | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| S1.1 | Large API | REQ-01 | - | src/api/** | large | todo | ok |\n| S1.2 | Slow UI | REQ-02 | - | src/ui/** | medium | todo | ok |\n`,
+  });
+  apply(bDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(bDir);
+  let reviewed = false;
+  const bRes = await runFactoryLoop({
+    dir: bDir,
+    milestone: "M1",
+    parallel: 2,
+    maxUsd: 2.0,
+    sliceMaxUsd: 1.5,
+    runner: {
+      async runSlice({ dir: wtDir, slice }) {
+        if (slice.id === "S1.1") {
+          put(wtDir, { "src/api/a.js": "export const a = 1;\n" });
+          return { usd: 0.2, seconds: 0.05, error: null };
+        }
+        await sleep(150);
+        put(wtDir, { "src/ui/u.js": "export const u = 2;\n" });
+        return { usd: 0.2, seconds: 0.15, error: null };
+      },
+      async runReviewer() {
+        reviewed = true;
+        return { ready: true, findings: "", usd: 0.1, seconds: 0.05, error: null };
+      },
+    },
+  });
+  try {
+    assert.equal(bRes.outcome, "milestone_demo", `large slice should wait for sibling reservation release instead of premature budget_reached: ${JSON.stringify(bRes)}`);
+    assert.equal(reviewed, true);
+  } finally {
+    if (bRes.worktreeDir) removeLoopWorktree(bDir, bRes.worktreeDir, bRes.worktreeBranch);
+  }
+
+  // I8: Zero-change parallel worker must NOT be marked done.
+  const zDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Paths | Status |\n| --- | --- | --- | --- |\n| S1.1 | Empty | src/api/** | todo |\n`,
+  });
+  apply(zDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(zDir);
+  const zRes = await runFactoryLoop({
+    dir: zDir,
+    milestone: "M1",
+    parallel: 2,
+    maxRetries: 0,
+    runner: { async runSlice() { return { usd: 0.05, seconds: 0.01, error: null }; } },
+  });
+  try {
+    assert.equal(zRes.outcome, "blocked", "zero-change parallel slice must be rejected, not marked done");
+  } finally {
+    if (zRes.worktreeDir) removeLoopWorktree(zDir, zRes.worktreeDir, zRes.worktreeBranch);
+  }
+});

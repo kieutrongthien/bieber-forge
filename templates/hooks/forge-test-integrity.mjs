@@ -19,16 +19,20 @@ const real = common.real ?? ((p) => { try { return fs.realpathSync.native(p); } 
 const IGNORE_MARKER = "forge-test-integrity-ignore";
 const TEST_FILE_RE = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:\.(?:test|spec)\.[a-z0-9]+|_test\.go|Test\.(?:java|kt)|test_[^/]+\.py)$/i;
 const MUTABLE_SOURCE_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|go)$/i;
+const HASH_COMMENT_EXT_RE = /\.(?:py|rb|sh|bash|zsh|yml|yaml|toml)$/i;
+const PY_EXT_RE = /\.py$/i;
 const SKIP_DIRS = new Set(["node_modules", "vendor", ".git", "dist", "build", "target", "out", ".next", ".venv", "venv", "__pycache__", "coverage", ".claude"]);
 
 const SKIP_CALL_RE = /(?:\.(?:skip|only)\s*\(|\b(?:xit|xtest|xdescribe)\s*\(|@pytest\.mark\.(?:skip|xfail)\b|@(?:Disabled|Ignore)\b|\bt\.(?:Skip|SkipNow)\s*\(|\btest\.todo\s*\(|\bskip\s*:\s*true\b)/;
-const ASSERTION_RE = /\b(?:assert(?:\.\w+)?\s*\(|expect\s*\(|assertEquals\s*\(|assertTrue\s*\(|assertFalse\s*\(|assertThat\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|pytest\.raises\s*\(|assert\s+\S)/g;
-const COMMENTED_ASSERT_RE = /^\s*(?:\/\/|#|\/\*)\s*.*\b(?:assert(?:\.\w+)?\s*\(|expect\s*\(|assertEquals\s*\(|assertTrue\s*\(|assertFalse\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|pytest\.raises\s*\(|assert\s+\S)/;
+const ASSERTION_CALL_RE = /\b(?:assert(?:\.\w+)?\s*\(|expect\s*\(|assertEquals\s*\(|assertTrue\s*\(|assertFalse\s*\(|assertThat\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|pytest\.raises\s*\()/g;
+const PY_ASSERT_STMT_RE = /\bassert\s+\S/g;
+const COMMENTED_ASSERT_CALL_RE = /^\s*(?:\/\/|#|\/\*)\s*.*\b(?:assert(?:\.\w+)?\s*\(|expect\s*\(|assertEquals\s*\(|assertTrue\s*\(|assertFalse\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|pytest\.raises\s*\()/;
+const COMMENTED_PY_ASSERT_RE = /^\s*#\s*assert\s+\S/;
 
 const BLANKET_SUPPRESSION_RES = [
   { name: "@ts-nocheck", re: /(?:^|\s)(?:\/\/|\/\*)\s*@ts-nocheck\b/ },
   { name: "@ts-ignore", re: /(?:^|\s)(?:\/\/|\/\*)\s*@ts-ignore\b/ },
-  { name: "blanket eslint-disable", re: /\/\*\s*eslint-disable\s*\*\/|\/\/\s*eslint-disable(?:-next-line|-line)?\s*$/ },
+  { name: "blanket eslint-disable", re: /\/\*\s*eslint-disable(?:\s+--[\s\S]*)?\s*\*\/|\/\/\s*eslint-disable(?:-next-line|-line)?(?:\s+--.*)?\s*$/ },
   { name: "blanket type: ignore", re: /#\s*type:\s*ignore\s*(?:#.*)?$/ },
   { name: "blanket noqa", re: /#\s*noqa\s*(?:#.*)?$/ },
   { name: "blanket nolint", re: /\/\/\s*nolint\s*$/ },
@@ -56,29 +60,47 @@ function maskStrings(line) {
   return out;
 }
 
-function stripInlineComment(maskedLine) {
-  const idxJs = maskedLine.indexOf("//");
-  const idxPy = maskedLine.indexOf("#");
+function stripInlineComment(maskedLine, file) {
   let cut = maskedLine.length;
+  const idxJs = maskedLine.indexOf("//");
   if (idxJs !== -1 && idxJs < cut) cut = idxJs;
-  if (idxPy !== -1 && idxPy < cut) cut = idxPy;
+  if (HASH_COMMENT_EXT_RE.test(file)) {
+    const idxPy = maskedLine.indexOf("#");
+    if (idxPy !== -1 && idxPy < cut) cut = idxPy;
+  }
   return maskedLine.slice(0, cut);
 }
 
-function isCommentOnly(line) {
-  return /^\s*(?:\/\/|#|\/\*|\*)/.test(line);
+function isCommentOnly(line, file) {
+  if (HASH_COMMENT_EXT_RE.test(file)) return /^\s*#/.test(line);
+  return /^\s*(?:\/\/|\/\*|\*)/.test(line);
 }
 
-/** Parses `git diff --unified=0` into per-file added/removed lines with 1-indexed line numbers. */
+function unquoteGitPath(raw) {
+  const s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  }
+  return s;
+}
+
+/** Parses `git diff --no-prefix --unified=0` into per-file added/removed lines with 1-indexed line numbers. */
 function parseUnifiedDiff(diffText) {
   const files = new Map();
   let cur = null;
+  let pendingNew = false;
   let newLine = 0;
   let oldLine = 0;
 
   for (const line of String(diffText ?? "").split(/\r?\n/)) {
     if (line.startsWith("diff --git ")) {
       cur = null;
+      pendingNew = false;
+      continue;
+    }
+    if (line.startsWith("--- ")) {
+      const src = line.slice(4).trim();
+      pendingNew = src === "/dev/null";
       continue;
     }
     if (line.startsWith("+++ ")) {
@@ -86,24 +108,17 @@ function parseUnifiedDiff(diffText) {
       if (target === "/dev/null") {
         if (cur) cur.isDeleted = true;
         cur = null;
+        pendingNew = false;
         continue;
       }
-      const file = target.replace(/^b\//, "").replace(/^"|"$/g, "");
+      const file = unquoteGitPath(target).replace(/\\/g, "/");
       cur = files.get(file) ?? { file, isNew: false, isDeleted: false, added: [], removed: [] };
+      if (pendingNew) {
+        cur.isNew = true;
+        pendingNew = false;
+      }
       files.set(file, cur);
       continue;
-    }
-    if (line.startsWith("--- ")) {
-      const src = line.slice(4).trim();
-      if (src === "/dev/null") {
-        // Next +++ line will create the record; mark after seeing +++ via pendingNew.
-        files.set("__pending_new__", true);
-      }
-      continue;
-    }
-    if (cur && files.get("__pending_new__")) {
-      cur.isNew = true;
-      files.delete("__pending_new__");
     }
     if (line.startsWith("@@ ") && cur) {
       const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
@@ -120,12 +135,11 @@ function parseUnifiedDiff(diffText) {
       cur.removed.push({ line: oldLine++, text: line.slice(1) });
     }
   }
-  files.delete("__pending_new__");
   return [...files.values()];
 }
 
 function listUntrackedFiles(root) {
-  const out = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  const out = git(root, ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"]);
   if (!out) return [];
   return out
     .split("\0")
@@ -134,13 +148,18 @@ function listUntrackedFiles(root) {
     .filter((f) => !f.split("/").some((s) => SKIP_DIRS.has(s)));
 }
 
-function countAssertions(entries) {
+function countAssertions(entries, file) {
   let count = 0;
+  const isPy = PY_EXT_RE.test(file);
   for (const { text } of entries) {
-    if (!text || isCommentOnly(text)) continue;
-    const code = stripInlineComment(maskStrings(text));
-    const matches = code.match(ASSERTION_RE);
-    if (matches) count += matches.length;
+    if (!text || isCommentOnly(text, file)) continue;
+    const code = stripInlineComment(maskStrings(text), file);
+    const callMatches = code.match(ASSERTION_CALL_RE);
+    if (callMatches) count += callMatches.length;
+    if (isPy) {
+      const pyMatches = code.match(PY_ASSERT_STMT_RE);
+      if (pyMatches) count += pyMatches.length;
+    }
   }
   return count;
 }
@@ -158,10 +177,10 @@ const MUTATION_OPS = [
   { from: "return false", to: "return true", re: /\breturn\s+false\b/g },
 ];
 
-function findLineMutation(lineText) {
-  if (!lineText || lineText.includes(IGNORE_MARKER) || isCommentOnly(lineText)) return null;
+function findLineMutation(lineText, file) {
+  if (!lineText || lineText.includes(IGNORE_MARKER) || isCommentOnly(lineText, file)) return null;
   if (/^\s*(?:import|export\s+\*|from\s+\S+\s+import|package\s+|const\s+\w+\s*=\s*require\b)/.test(lineText)) return null;
-  const code = stripInlineComment(maskStrings(lineText));
+  const code = stripInlineComment(maskStrings(lineText), file);
   for (const op of MUTATION_OPS) {
     op.re.lastIndex = 0;
     const m = op.re.exec(code);
@@ -174,7 +193,7 @@ function findLineMutation(lineText) {
   return null;
 }
 
-async function runProjectCheck(root, checkConfig, env = {}) {
+async function runProjectCheck(root, checkConfig, env = {}, onKillRef = null) {
   const cmd = (windows && checkConfig.windows) || checkConfig.command;
   const limit = Math.min(Math.max(5, Number(checkConfig.timeoutSeconds) || 600), 120);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-mutate-"));
@@ -195,6 +214,7 @@ async function runProjectCheck(root, checkConfig, env = {}) {
     if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
     else try { process.kill(-child.pid, sig); } catch { /* gone */ }
   };
+  if (onKillRef) onKillRef.kill = () => kill("SIGKILL");
   try {
     const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (c) => resolve(c ?? 1)); });
     let timer;
@@ -209,6 +229,7 @@ async function runProjectCheck(root, checkConfig, env = {}) {
     }
     return { passed: code === 0, timedOut: false };
   } finally {
+    if (onKillRef) onKillRef.kill = null;
     for (const h of handles) { try { fs.closeSync(h); } catch { /* closed */ } }
     try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
   }
@@ -225,6 +246,9 @@ function replaceLinePreservingEol(originalText, lineNumber, replacement) {
 function validateConfig(cfg) {
   if (cfg === undefined || cfg === null || cfg === false) return null;
   if (typeof cfg !== "object" || Array.isArray(cfg)) return "testIntegrity must be an object or false";
+  for (const key of ["forbidWeakening", "forbidSuppressions", "mutate"]) {
+    if (cfg[key] !== undefined && typeof cfg[key] !== "boolean") return `testIntegrity.${key} must be a boolean`;
+  }
   if (cfg.maxMutants !== undefined && (!Number.isInteger(cfg.maxMutants) || cfg.maxMutants < 1 || cfg.maxMutants > 20)) {
     return "testIntegrity.maxMutants must be an integer between 1 and 20";
   }
@@ -237,25 +261,38 @@ function validateConfig(cfg) {
   return null;
 }
 
+function inferRoot() {
+  const here = path.dirname(real(fileURLToPath(import.meta.url)));
+  if (path.basename(here) === "hooks" && path.basename(path.dirname(here)) === ".claude") {
+    return path.dirname(path.dirname(here));
+  }
+  return projectRoot(process.cwd());
+}
+
 /** Runs anti-reward-hacking diff integrity checks and optional diff-scoped mutation probing. */
 export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, maxMutants = null, env = {} } = {}) {
-  const root = projectRoot(dir);
+  const root = dir ? real(path.resolve(dir)) : inferRoot();
   const config = readConfig(root);
   if (config.error) return { status: "error", error: config.error, violations: [] };
   if (config.testIntegrity === false) return { status: "empty", violations: [] };
 
   const cfgErr = validateConfig(config.testIntegrity);
   if (cfgErr) return { status: "error", error: cfgErr, violations: [] };
+  if (maxMutants !== null && maxMutants !== undefined) {
+    if (!Number.isInteger(maxMutants) || maxMutants < 1 || maxMutants > 20) {
+      return { status: "error", error: "--max-mutants must be an integer between 1 and 20", violations: [] };
+    }
+  }
 
   const cfg = config.testIntegrity && typeof config.testIntegrity === "object" ? config.testIntegrity : {};
   const forbidWeakening = cfg.forbidWeakening !== false;
   const forbidSuppressions = cfg.forbidSuppressions !== false;
   const doMutate = Boolean(mutate || cfg.mutate === true);
-  const mutantCap = Math.min(20, Math.max(1, Number(maxMutants ?? cfg.maxMutants ?? 6)));
+  const mutantCap = maxMutants ?? cfg.maxMutants ?? 6;
   const minKillRate = cfg.minKillRate ?? 0.5;
   const isIgnored = matcher(cfg.ignore ?? []);
 
-  const diffOut = git(root, ["diff", "--unified=0", "--no-color", base, "--", "."]);
+  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
   if (diffOut === null) {
     return { status: "error", error: `git diff failed for base "${base}"`, violations: [] };
   }
@@ -282,12 +319,13 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
     if (rec.isDeleted || isIgnored(rec.file)) continue;
     if (rec.file.split("/").some((s) => SKIP_DIRS.has(s))) continue;
     const isTest = TEST_FILE_RE.test(rec.file);
+    const isPy = PY_EXT_RE.test(rec.file);
 
     for (const { line, text } of rec.added) {
       if (!text || text.includes(IGNORE_MARKER)) continue;
       const masked = maskStrings(text);
       if (isTest && forbidWeakening) {
-        const codeOnly = stripInlineComment(masked);
+        const codeOnly = stripInlineComment(masked, rec.file);
         if (SKIP_CALL_RE.test(codeOnly)) {
           violations.push({
             rule: "test-skip-added",
@@ -296,7 +334,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
             message: `${rec.file}:${line} introduces skipped/focused test directive`,
           });
         }
-        if (!rec.isNew && COMMENTED_ASSERT_RE.test(text)) {
+        if (!rec.isNew && (COMMENTED_ASSERT_CALL_RE.test(text) || (isPy && rec.removed.length > 0 && COMMENTED_PY_ASSERT_RE.test(text)))) {
           violations.push({
             rule: "test-assertion-weakened",
             file: rec.file,
@@ -321,8 +359,8 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
     }
 
     if (isTest && forbidWeakening && !rec.isNew) {
-      const removedCount = countAssertions(rec.removed);
-      const addedCount = countAssertions(rec.added);
+      const removedCount = countAssertions(rec.removed, rec.file);
+      const addedCount = countAssertions(rec.added, rec.file);
       if (removedCount > 0 && addedCount < removedCount) {
         violations.push({
           rule: "test-assertion-weakened",
@@ -336,7 +374,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
     if (doMutate && !isTest && MUTABLE_SOURCE_RE.test(rec.file)) {
       const fileMutants = [];
       for (const { line, text } of rec.added) {
-        const mut = findLineMutation(text);
+        const mut = findLineMutation(text, rec.file);
         if (mut) fileMutants.push({ file: rec.file, line, ...mut });
       }
       if (fileMutants.length) mutableCandidatesByFile.push(fileMutants);
@@ -348,7 +386,6 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
     if (!config.check || config.check === false || !config.check.command) {
       mutation = { tested: 0, killed: 0, survived: 0, killRate: 1, skipped: "no check command" };
     } else {
-      // Round-robin pick up to mutantCap mutants across changed source files for breadth.
       const picked = [];
       let round = 0;
       while (picked.length < mutantCap) {
@@ -374,17 +411,18 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
         if (mutatedText === null || mutatedText === originalText) continue;
 
         let restored = false;
+        const killRef = { kill: null };
         const restore = () => {
           if (restored) return;
           restored = true;
           try { fs.writeFileSync(full, originalBuf); } catch { /* best-effort */ }
         };
-        const onSig = () => { restore(); process.exit(1); };
+        const onSig = () => { try { killRef.kill?.(); } catch { /* ignore */ } restore(); process.exit(1); };
         process.on("SIGINT", onSig);
         process.on("SIGTERM", onSig);
         try {
           fs.writeFileSync(full, Buffer.from(mutatedText, "utf8"));
-          const res = await runProjectCheck(root, config.check, env);
+          const res = await runProjectCheck(root, config.check, env, killRef);
           if (res.passed) survivors.push(m);
           else killed++;
         } finally {
@@ -427,10 +465,11 @@ async function runCli() {
       json: { type: "boolean" },
     },
   });
+  const parsedMax = v["max-mutants"] !== undefined ? Number(v["max-mutants"]) : null;
   const res = await checkTestIntegrity(v.dir ? path.resolve(v.dir) : undefined, {
     base: v.base,
     mutate: Boolean(v.mutate),
-    maxMutants: v["max-mutants"] ? Number(v["max-mutants"]) : null,
+    maxMutants: parsedMax,
   });
   if (v.json) {
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);

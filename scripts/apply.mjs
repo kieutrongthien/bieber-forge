@@ -137,7 +137,7 @@ main(() => {
     if (!["on", "off"].includes(v.guard)) throw new Error("--guard must be on or off");
     if (v.guard === "off") forge.guard = false;
     else if (personal && before.shared?.guard === false) forge.guard = true;
-    else delete forge.guard;
+    else if (forge.guard === false) delete forge.guard;
   }
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
@@ -182,8 +182,12 @@ main(() => {
     if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
     if (active.handoff !== false) wanted.push(["PreCompact", null, hook("forge-handoff.mjs", 30, "--precompact")]);
     if (active.guard !== false) wanted.push(["PreToolUse", "Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
-    const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
-    setHooks(settings, teamHasHooks ? [] : wanted);
+    const sharedHookFiles = new Set(
+      Object.values(files[SHARED]?.hooks ?? {}).flat().flatMap((g) => g.hooks ?? []).filter(isOurs).map((h) => h.args?.[0]),
+    );
+    const teamHasHooks = personal && sharedHookFiles.size > 0;
+    const localWanted = teamHasHooks ? wanted.filter(([, , entry]) => !sharedHookFiles.has(entry.args?.[0])) : wanted;
+    setHooks(settings, localWanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
     const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
     addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);

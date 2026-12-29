@@ -105,3 +105,26 @@ test("loop-report v0.7 gates: counts testIntegrity, ui, and postMerge failures a
   assert.ok(report.recurringGuards.some((g) => g.source === "testIntegrity" && g.pattern === "test-skip-added" && g.count === 2), JSON.stringify(report.recurringGuards));
   assert.ok(report.recurringGuards.some((g) => g.source === "ui" && g.pattern === "ui-raw-color" && g.count === 2), JSON.stringify(report.recurringGuards));
 });
+
+test("loop-report review regressions: aborted siblings do not distort error count or First-Pass Yield, and path-lease failures are counted (I10)", () => {
+  const dir = project({ "a.js": "1\n" });
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "2026-12-29T02-00-00-000Z.json"), JSON.stringify({
+    outcome: "blocked",
+    milestone: "M1",
+    spent: 0.5,
+    runs: [
+      { milestone: "M1", slice: "S1.1", attempt: 1, usd: 0.2, seconds: 2, checkPassed: true, passed: true },
+      { milestone: "M1", slice: "S1.2", attempt: 1, usd: 0.1, seconds: 1, leasePassed: false, leaseViolations: ["src/other/x.js"], passed: false },
+      { milestone: "M1", slice: "S1.2", attempt: 2, usd: 0.1, seconds: 1, leasePassed: false, leaseViolations: ["src/other/y.js"], passed: false },
+      { milestone: "M1", slice: "S1.3", attempt: 1, usd: 0.1, seconds: 1, aborted: true, error: "aborted", passed: false },
+    ],
+  }));
+
+  const report = analyzeLoopRuns(dir, { all: true });
+  assert.equal(report.slicesAttempted, 2, "aborted sibling S1.3 must not inflate slicesAttempted");
+  assert.equal(report.gateFailures.error, 0, "aborted sibling must not increment gateFailures.error");
+  assert.equal(report.gateFailures.lease, 2, "path-lease violations must increment gateFailures.lease");
+  assert.ok(report.recurringGuards.some((g) => g.source === "lease" && g.count === 2), JSON.stringify(report.recurringGuards));
+});

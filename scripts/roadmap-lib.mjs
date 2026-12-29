@@ -17,12 +17,25 @@ function parseListCell(raw) {
     .filter((x) => x && !EMPTY_TOKEN.test(x));
 }
 
+function splitTopLevelCommas(raw) {
+  const parts = [];
+  let cur = "";
+  let depth = 0;
+  for (const ch of raw) {
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+    if (ch === "," && depth === 0) { parts.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
 function parsePathsCell(raw) {
   const stripTick = (s) => s.trim().replace(/^`+|`+$/g, "").trim();
   const clean = stripTick(raw);
   if (EMPTY_TOKEN.test(clean)) return [];
-  return clean
-    .split(",")
+  return splitTopLevelCommas(clean)
     .map((x) => stripTick(x).replace(/\\/g, "/"))
     .filter((x) => x && !EMPTY_TOKEN.test(x));
 }
@@ -125,6 +138,7 @@ export function markSliceStatus(roadmapPath, sliceId, newStatus) {
   let inComment = false;
   let statusIdx = -1;
   let sliceIdx = -1;
+  let ignoreTable = false;
   let changed = false;
 
   const lines = text.split(/\r?\n/).map((line) => {
@@ -140,17 +154,20 @@ export function markSliceStatus(roadmapPath, sliceId, newStatus) {
     if (!trimmed.startsWith("|")) {
       statusIdx = -1;
       sliceIdx = -1;
+      ignoreTable = false;
       return line;
     }
     const hasTrailing = trimmed.endsWith("|");
     const rawCells = trimmed.slice(1, hasTrailing ? -1 : undefined).split("|");
     if (rawCells.every((c) => /^\s*:?-+:?\s*$/.test(c))) return line;
-    if (statusIdx === -1) {
+    if (statusIdx === -1 && !ignoreTable) {
       const headers = rawCells.map((c) => stripMd(c).toLowerCase());
       sliceIdx = headers.findIndex((h) => h === "slice" || h === "slice id");
       statusIdx = headers.findIndex((h) => h === "status");
+      if (sliceIdx === -1 || statusIdx === -1) ignoreTable = true;
       return line;
     }
+    if (ignoreTable) return line;
     if (sliceIdx >= 0 && statusIdx >= 0 && rawCells.length > Math.max(sliceIdx, statusIdx)) {
       if (stripMd(rawCells[sliceIdx]).toLowerCase() === sliceId.toLowerCase()) {
         if (normStatus(rawCells[statusIdx]) !== normStatus(newStatus)) {

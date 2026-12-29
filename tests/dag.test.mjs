@@ -92,3 +92,18 @@ test("checkPathLeaseCompliance allows in-lease and metadata paths and flags out-
   // Exclusive empty lease allows any file
   assert.equal(checkPathLeaseCompliance(["anywhere/file.js"], [], []).ok, true);
 });
+
+test("dag review regressions: mid-segment wildcard & unanchored glob overlap, brace globs, duplicate Slice ID error (C10, I11)", () => {
+  // C10: mid-segment wildcard `src/a*` MUST overlap `src/app/**`, and unanchored `foo.json` MUST overlap `src/api/**`.
+  assert.equal(pathsOverlap(["src/a*"], ["src/app/**"]), true, "src/a* matches src/app and must overlap");
+  assert.equal(pathsOverlap(["foo.json"], ["src/api/**"]), true, "unanchored foo.json matches src/api/foo.json and must overlap");
+
+  // I11: brace glob `src/{a,b}/**` must parse intact and match both branches.
+  const braceRd = parseRoadmap(`# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Paths | Status |\n| --- | --- | --- | --- |\n| S1.1 | Multi | src/{a,b}/**, tests/ab/** | todo |\n`);
+  assert.deepEqual(braceRd.milestones[0].slices[0].paths, ["src/{a,b}/**", "tests/ab/**"]);
+  assert.equal(checkPathLeaseCompliance(["src/a/x.js", "src/b/y.js"], braceRd.milestones[0].slices[0].paths, []).ok, true);
+
+  // I11: duplicate Slice IDs must report error instead of silently overwriting.
+  const dupRd = parseRoadmap(`# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Status |\n| --- | --- | --- |\n| S1.1 | First | todo |\n| S1.1 | Second | todo |\n`);
+  assert.ok(validateRoadmapDag(dupRd).errors.some((e) => e.code === "roadmap-duplicate-slice"), "duplicate slice ID must be reported");
+});

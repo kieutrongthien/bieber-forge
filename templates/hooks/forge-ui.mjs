@@ -24,15 +24,16 @@ const DEFAULT_TOKENS = ["**/tokens.*", "**/theme.*", "**/variables.*"];
 const SKIP_DIRS = new Set(["node_modules", "vendor", ".git", "dist", "build", "target", "out", ".next", ".nuxt", ".output", ".venv", "venv", "coverage", ".claude"]);
 const STYLE_EXT_RE = /\.(?:css|scss|sass|less)$/i;
 const MARKUP_EXT_RE = /\.(?:html|htm|tsx|jsx|vue|svelte)$/i;
+const LINE_COMMENT_EXT_RE = /\.(?:tsx|jsx|ts|js|scss|sass|less)$/i;
 
-const CSS_PROP_COLOR_RE = /[a-z-]+\s*:\s*[^;}\n]*(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
-const MARKUP_INLINE_COLOR_RE = /\b(?:style|color|background|backgroundColor|borderColor|fill|stroke)\s*[:=]\s*[^\n>}]*(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
+const CSS_PROP_COLOR_RE = /(?:^|[{;\s])(?!content\s*:)([a-z-]+)\s*:\s*[^;{}\n]*(?<!url\()(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
+const MARKUP_INLINE_COLOR_RE = /\b(?:style|color|background|backgroundColor|border(?:Top|Right|Bottom|Left|Color)?|fill|stroke)\s*[:=]\s*[^\n>}]*(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
 const LOREM_RE = /\b(?:lorem\s+ipsum|dolor\s+sit\s+amet|consectetur\s+adipiscing)\b/i;
 const TW_SLOP_GRADIENT_RE = /\bfrom-(?:purple|violet|indigo)-\d{2,3}\b[^\n"']*\bto-(?:indigo|purple|violet|fuchsia|pink)-\d{2,3}\b|\bto-(?:indigo|purple|violet|fuchsia|pink)-\d{2,3}\b[^\n"']*\bfrom-(?:purple|violet|indigo)-\d{2,3}\b/i;
-const CSS_SLOP_GRADIENT_RE = /linear-gradient\([^)]*(?:#6366f1|#7c3aed|#8b5cf6|#a855f7|#4f46e5|#9333ea)[^)]*\)/i;
+const CSS_SLOP_GRADIENT_RE = /linear-gradient\([^)]*(?:#6366f1|#7c3aed|#8b5cf6|#a855f7|#4f46e5|#9333ea)[^)]*\)/gi;
 
 function listFiles(root) {
-  const out = git(root, ["ls-files", "-co", "--exclude-standard", "-z"]);
+  const out = git(root, ["-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard", "-z"]);
   if (out !== null) {
     return [...new Set(out.split("\0").filter(Boolean))]
       .map((f) => f.replace(/\\/g, "/"))
@@ -52,13 +53,101 @@ function listFiles(root) {
   return files;
 }
 
-/** Strips CSS/JS/HTML comments while keeping newlines intact so reported line numbers stay exact. */
-function stripCommentsPreserveLines(text) {
-  const blank = (m) => m.replace(/[^\n]/g, " ");
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, blank)
-    .replace(/<!--[\s\S]*?-->/g, blank)
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, (m, pre) => `${pre}${" ".repeat(m.length - pre.length)}`);
+/**
+ * Single-pass string-aware comment stripper preserving newlines so quoted URLs (`//cdn...`)
+ * and glob strings (`src/**\/*.tsx`) are never mistakenly blanked.
+ */
+function stripCommentsPreserveLines(text, { allowHtml, allowLine }) {
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  let quote = null;
+
+  while (i < n) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < n) { out += text[i + 1]; i += 2; continue; }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < n && !(text[i] === "*" && text[i + 1] === "/")) {
+        out += text[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i + 1 < n) { out += "  "; i += 2; }
+      continue;
+    }
+    if (allowHtml && text.startsWith("<!--", i)) {
+      out += "    ";
+      i += 4;
+      while (i < n && !text.startsWith("-->", i)) {
+        out += text[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (text.startsWith("-->", i)) { out += "   "; i += 3; }
+      continue;
+    }
+    if (allowLine && ch === "/" && next === "/") {
+      while (i < n && text[i] !== "\n") { out += " "; i++; }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Quote- and `{...}`-balanced opening tag scanner for HTML/JSX/Vue/Svelte so JSX arrow
+ * functions (`onClick={() => open()}`) never prematurely terminate an opening tag.
+ */
+function scanOpenTags(text) {
+  const tags = [];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    if (text[i] !== "<") { i++; continue; }
+    const start = i;
+    const m = text.slice(i).match(/^<([a-zA-Z][a-zA-Z0-9_-]*)(?=[\s/>])/);
+    if (!m) { i++; continue; }
+    const name = m[1];
+    let j = i + m[0].length;
+    let quote = null;
+    let braceDepth = 0;
+    while (j < n) {
+      const ch = text[j];
+      if (quote) {
+        if (ch === "\\" && j + 1 < n) { j += 2; continue; }
+        if (ch === quote) quote = null;
+        j++;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") { quote = ch; j++; continue; }
+      if (ch === "{") { braceDepth++; j++; continue; }
+      if (ch === "}" && braceDepth > 0) { braceDepth--; j++; continue; }
+      if (ch === ">" && braceDepth === 0) break;
+      j++;
+    }
+    if (j >= n) break;
+    const rawAttrs = text.slice(i + m[0].length, j);
+    const selfClosing = /\/\s*$/.test(rawAttrs);
+    const attrs = selfClosing ? rawAttrs.replace(/\/\s*$/, "") : rawAttrs;
+    tags.push({ name: name.toLowerCase(), attrs, start, end: j + 1, selfClosing });
+    i = j + 1;
+  }
+  return tags;
 }
 
 function lineNumberAt(text, index) {
@@ -107,6 +196,9 @@ async function runUiCommand(root, uiCfg, env = {}) {
     if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
     else try { process.kill(-child.pid, sig); } catch { /* gone */ }
   };
+  const onSig = () => { kill("SIGKILL"); process.exit(1); };
+  process.on("SIGINT", onSig);
+  process.on("SIGTERM", onSig);
   try {
     const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (c) => resolve(c ?? 1)); });
     let timer;
@@ -123,14 +215,24 @@ async function runUiCommand(root, uiCfg, env = {}) {
     const tail = files.map((f) => { try { return fs.readFileSync(f, "utf8").slice(-1500).trim(); } catch { return ""; } }).filter(Boolean).join("\n").slice(-1500);
     return { ok: false, message: `ui.command failed (${cmd}): ${tail || `exit ${code}`}` };
   } finally {
+    process.off("SIGINT", onSig);
+    process.off("SIGTERM", onSig);
     for (const h of handles) { try { fs.closeSync(h); } catch { /* closed */ } }
     try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
   }
 }
 
+function inferRoot() {
+  const here = path.dirname(real(fileURLToPath(import.meta.url)));
+  if (path.basename(here) === "hooks" && path.basename(path.dirname(here)) === ".claude") {
+    return path.dirname(path.dirname(here));
+  }
+  return projectRoot(process.cwd());
+}
+
 /** Runs static UI craft checks and optional ui.command (skipped when staticOnly is true). */
 export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
-  const root = projectRoot(dir);
+  const root = dir ? real(path.resolve(dir)) : inferRoot();
   const config = readConfig(root);
   if (config.error) return { status: "error", error: config.error, filesChecked: 0, violations: [] };
   if (config.ui === undefined || config.ui === false) return { status: "empty", filesChecked: 0, violations: [] };
@@ -140,7 +242,7 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
 
   const ui = config.ui;
   const isIncluded = matcher(ui.include?.length ? ui.include : DEFAULT_INCLUDE);
-  const isIgnored = matcher(ui.ignore ?? DEFAULT_IGNORE);
+  const isIgnored = matcher([...DEFAULT_IGNORE, ...(ui.ignore ?? [])]);
   const isTokenFile = matcher(ui.tokenFiles?.length ? ui.tokenFiles : DEFAULT_TOKENS);
   const forbidRawColors = ui.forbidRawColors !== false;
   const forbidAiSlop = ui.forbidAiSlop !== false;
@@ -159,11 +261,14 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
     const ignoredLines = new Set();
     rawLines.forEach((l, i) => { if (l.includes(IGNORE_MARKER)) ignoredLines.add(i + 1); });
 
-    const clean = stripCommentsPreserveLines(raw);
-    const cleanLines = clean.split(/\r?\n/);
     const isStyle = STYLE_EXT_RE.test(rel);
     const isMarkup = MARKUP_EXT_RE.test(rel);
     const tokenFile = isTokenFile(rel);
+    const clean = stripCommentsPreserveLines(raw, {
+      allowHtml: isMarkup,
+      allowLine: LINE_COMMENT_EXT_RE.test(rel),
+    });
+    const cleanLines = clean.split(/\r?\n/);
 
     if (isStyle) {
       if (/@keyframes\b/i.test(clean) && !firstKeyframeFile) firstKeyframeFile = rel;
@@ -177,7 +282,11 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
       if (!line.trim()) continue;
 
       if (forbidRawColors && !tokenFile) {
-        if ((isStyle && CSS_PROP_COLOR_RE.test(line)) || (isMarkup && MARKUP_INLINE_COLOR_RE.test(line))) {
+        // For CSS lines, strip selector prefixes before `{`, quoted strings (`content: "Order #1234"`), and `url(#...)` references before checking colors.
+        const cssChecked = isStyle
+          ? line.replace(/[^{};]*\{/g, "{").replace(/"[^"]*"|'[^']*'|url\([^)]*\)/g, " ")
+          : line;
+        if ((isStyle && CSS_PROP_COLOR_RE.test(cssChecked)) || (isMarkup && MARKUP_INLINE_COLOR_RE.test(line))) {
           violations.push({
             rule: "ui-raw-color",
             file: rel,
@@ -191,44 +300,50 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
         if (LOREM_RE.test(line)) {
           violations.push({ rule: "ui-ai-slop", file: rel, line: lineNo, message: `${rel}:${lineNo} contains placeholder Lorem Ipsum copy` });
         }
-        if (TW_SLOP_GRADIENT_RE.test(line) || CSS_SLOP_GRADIENT_RE.test(line)) {
+        if (TW_SLOP_GRADIENT_RE.test(line)) {
           violations.push({ rule: "ui-ai-slop", file: rel, line: lineNo, message: `${rel}:${lineNo} uses default purple/indigo AI-slop gradient` });
         }
       }
     }
 
+    if (forbidAiSlop) {
+      for (const m of clean.matchAll(CSS_SLOP_GRADIENT_RE)) {
+        const ln = lineNumberAt(clean, m.index);
+        if (ignoredLines.has(ln)) continue;
+        violations.push({ rule: "ui-ai-slop", file: rel, line: ln, message: `${rel}:${ln} uses default purple/indigo AI-slop gradient` });
+      }
+    }
+
     if (requireA11y && isMarkup) {
-      for (const m of clean.matchAll(/<img\b([^>]*)>/gi)) {
-        const ln = lineNumberAt(clean, m.index);
+      const tags = scanOpenTags(clean);
+      for (const tag of tags) {
+        const ln = lineNumberAt(clean, tag.start);
         if (ignoredLines.has(ln)) continue;
-        if (!/\b(?:alt|:alt|v-bind:alt)\s*=/i.test(m[1])) {
-          violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} <img> is missing an alt attribute` });
+        if (tag.name === "img") {
+          if (!/\b(?:alt|:alt|v-bind:alt)\s*=/i.test(tag.attrs)) {
+            violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} <img> is missing an alt attribute` });
+          }
         }
-      }
-      for (const m of clean.matchAll(/<(div|span)\b([^>]*\b(?:onClick|@click|v-on:click)\s*=[^>]*)>/gi)) {
-        const ln = lineNumberAt(clean, m.index);
-        if (ignoredLines.has(ln)) continue;
-        const attrs = m[2];
-        if (!/\brole\s*=/i.test(attrs) || !/\btabindex\s*=/i.test(attrs)) {
-          violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} clickable <${m[1]}> must declare role and tabIndex (or use <button>)` });
+        if ((tag.name === "div" || tag.name === "span") && /\b(?:onClick|@click|v-on:click)\s*=/i.test(tag.attrs)) {
+          if (!/\brole\s*=/i.test(tag.attrs) || !/\btabindex\s*=/i.test(tag.attrs)) {
+            violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} clickable <${tag.name}> must declare role and tabIndex (or use <button>)` });
+          }
         }
-      }
-      for (const m of clean.matchAll(/<[a-zA-Z0-9_-]+\b([^>]*\brole\s*=\s*["']dialog["'][^>]*)>/gi)) {
-        const ln = lineNumberAt(clean, m.index);
-        if (ignoredLines.has(ln)) continue;
-        if (!/\b(?:aria-label|aria-labelledby)\s*=/i.test(m[1])) {
-          violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} dialog is missing aria-label or aria-labelledby` });
+        if (/\brole\s*=\s*["']dialog["']/i.test(tag.attrs)) {
+          if (!/\b(?:aria-label|aria-labelledby)\s*=/i.test(tag.attrs)) {
+            violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} dialog is missing aria-label or aria-labelledby` });
+          }
         }
-      }
-      for (const m of clean.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)) {
-        const ln = lineNumberAt(clean, m.index);
-        if (ignoredLines.has(ln)) continue;
-        const attrs = m[1];
-        const inner = m[2];
-        const strippedTags = inner.replace(/<[^>]+>/g, "").trim();
-        const hasIcon = /<(?:svg|icon|i)\b/i.test(inner);
-        if (!strippedTags && hasIcon && !/\b(?:aria-label|aria-labelledby|title)\s*=/i.test(attrs)) {
-          violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} icon-only <button> is missing aria-label, aria-labelledby, or title` });
+        if (tag.name === "button" && !tag.selfClosing) {
+          const closeIdx = clean.indexOf("</button>", tag.end);
+          if (closeIdx !== -1) {
+            const inner = clean.slice(tag.end, closeIdx);
+            const strippedTags = inner.replace(/<[^>]+>/g, "").trim();
+            const hasIcon = /<(?:svg|icon|i)\b/i.test(inner);
+            if (!strippedTags && hasIcon && !/\b(?:aria-label|aria-labelledby|title)\s*=/i.test(tag.attrs)) {
+              violations.push({ rule: "ui-a11y", file: rel, line: ln, message: `${rel}:${ln} icon-only <button> is missing aria-label, aria-labelledby, or title` });
+            }
+          }
         }
       }
     }
@@ -243,7 +358,8 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
     });
   }
 
-  if (!staticOnly && ui.command) {
+  const uiCmd = (windows && ui.windows) || ui.command;
+  if (!staticOnly && uiCmd) {
     const cmdRes = await runUiCommand(root, ui, env);
     if (!cmdRes.ok) {
       violations.push({ rule: "ui-command-failed", file: null, line: null, message: cmdRes.message });

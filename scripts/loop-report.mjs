@@ -45,7 +45,7 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     meanUsdPerSlice: 0,
     totalSeconds: 0,
     failovers: 0,
-    gateFailures: { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, postMerge: 0, error: 0, blocked: 0 },
+    gateFailures: { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
     recurringGuards: [],
   };
   if (!logDir || !fs.existsSync(logDir)) return empty;
@@ -59,7 +59,7 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
   let totalUsd = 0;
   let totalSeconds = 0;
   let failovers = 0;
-  const gateFailures = { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, postMerge: 0, error: 0, blocked: 0 };
+  const gateFailures = { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 };
   const sliceMap = new Map(); // key: runIdx::milestone::slice -> { attempts, passedFirst }
   const symptomCounts = new Map(); // key: source::pattern -> { source, pattern, count }
 
@@ -86,18 +86,25 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
 
     for (const [rIdx, r] of data.runs.entries()) {
       if (!r || typeof r !== "object") continue;
-      const key = `${idx}::${r.milestone ?? ""}::${r.slice ?? ""}`;
-      const st = sliceMap.get(key) ?? { attempts: 0, firstAttemptOk: false };
-      st.attempts++;
       attemptUsdSum += Number.isFinite(r.usd) ? r.usd : 0;
       totalSeconds += (Number.isFinite(r.seconds) ? r.seconds : 0) + (Number.isFinite(r.reviewSeconds) ? r.reviewSeconds : 0);
       if (r.failoverFrom && r.failoverTo) failovers++;
       if (r.reviewFailoverFrom && r.reviewFailoverTo) failovers++;
+      if (r.aborted === true) continue;
+
+      const key = `${idx}::${r.milestone ?? ""}::${r.slice ?? ""}`;
+      const st = sliceMap.get(key) ?? { attempts: 0, firstAttemptOk: false };
+      st.attempts++;
 
       let failedGate = false;
       if (r.error || r.reviewError) {
         gateFailures.error++;
         failedGate = true;
+      }
+      if (r.leasePassed === false) {
+        gateFailures.lease++;
+        failedGate = true;
+        bumpSymptom("lease", "path-lease violation");
       }
       if (r.checkPassed === false) {
         gateFailures.check++;
@@ -156,6 +163,7 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     if (source === "arch") return `Strengthen architecture boundary guidance / exemplar in architecture.md or path-scoped .claude/rules/ for recurring [${pattern}] violations.`;
     if (source === "testIntegrity") return `Reinforce testing discipline in AGENTS.md / .claude/rules/ to prevent recurring [${pattern}] test-weakening attempts.`;
     if (source === "ui") return `Clarify design token & a11y examples in design-system.md for recurring [${pattern}] UI violations.`;
+    if (source === "lease") return "Refine slice Paths leases in roadmap.md or isolate shared modules into a prerequisite slice.";
     if (source === "postMerge") return "Tighten slice Paths leases or add explicit Depends edges in roadmap.md to prevent cross-slice integration conflicts.";
     if (source === "holdout") return `Add a targeted unit/integration test or domain rule in AGENTS.md preventing: ${pattern}`;
     if (source === "check") return "Inspect recurring check failures and add a fast pre-check or clearer command hint in AGENTS.md.";
@@ -191,7 +199,7 @@ function formatMarkdown(r) {
     `Loop telemetry (${r.runsAnalyzed} run${r.runsAnalyzed === 1 ? "" : "s"}${r.corruptedLogs ? `, ${r.corruptedLogs} corrupted skipped` : ""}):`,
     `- Slices: ${r.slicesFirstPass}/${r.slicesAttempted} first-pass (${r.firstPassYield}% First-Pass Yield)`,
     `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice), ${r.totalSeconds}s total, ${r.failovers} quota failover(s)`,
-    `- Gate failures: check=${r.gateFailures.check}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
+    `- Gate failures: check=${r.gateFailures.check}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, lease=${r.gateFailures.lease}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
   ];
   if (r.recurringGuards.length) {
     lines.push("- Recurring guard candidates for /bieber-forge:learn:");

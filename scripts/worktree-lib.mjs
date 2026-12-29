@@ -218,13 +218,13 @@ export function createWorkerWorktree(integrationDir, { sliceId, baseRef = "HEAD"
   };
 }
 
-/** Lists repo-relative POSIX paths changed since `baseRef` (working tree + untracked when headRef is null, or committed diff when headRef is set). */
+/** Lists cwd-relative POSIX paths changed since `baseRef` (working tree + untracked when headRef is null, or committed diff when headRef is set). */
 export function changedFilesBetween(repoDir, baseRef, headRef = null) {
   const diffArgs = headRef
-    ? ["diff", "--name-only", "-z", baseRef, headRef, "--", "."]
-    : ["diff", "--name-only", "-z", baseRef, "--", "."];
+    ? ["-c", "core.quotePath=false", "diff", "--relative", "--name-only", "-z", baseRef, headRef, "--", "."]
+    : ["-c", "core.quotePath=false", "diff", "--relative", "--name-only", "-z", baseRef, "--", "."];
   const diffOut = git(repoDir, ...diffArgs) ?? "";
-  const untrackedOut = headRef ? "" : (git(repoDir, "ls-files", "--others", "--exclude-standard", "-z", "--", ".") ?? "");
+  const untrackedOut = headRef ? "" : (git(repoDir, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", ".") ?? "");
   const set = new Set();
   for (const raw of `${diffOut}\0${untrackedOut}`.split("\0")) {
     if (!raw) continue;
@@ -233,7 +233,7 @@ export function changedFilesBetween(repoDir, baseRef, headRef = null) {
   return [...set];
 }
 
-/** Applies a worker commit onto `integrationDir` without committing yet, excluding metadata paths and aborting cleanly on conflict. */
+/** Applies a worker commit onto `integrationDir` without committing yet, excluding metadata paths only if touched by the commit and aborting cleanly on conflict. */
 export function cherryPickCommit(integrationDir, commitHash, { excludePaths = [] } = {}) {
   const r = spawnSync("git", ["cherry-pick", "--no-commit", commitHash], {
     cwd: integrationDir,
@@ -245,8 +245,11 @@ export function cherryPickCommit(integrationDir, commitHash, { excludePaths = []
     spawnSync("git", ["reset", "--hard", "HEAD"], { cwd: integrationDir, encoding: "utf8", windowsHide: true });
     return { ok: false, conflict: true, error: (r.stderr || r.stdout || "cherry-pick conflict").trim() };
   }
-  for (const rel of excludePaths) {
-    if (!rel) continue;
+  const stagedRaw = git(integrationDir, "-c", "core.quotePath=false", "diff", "--cached", "--relative", "--name-only", "-z") ?? "";
+  const stagedSet = new Set(stagedRaw.split("\0").filter(Boolean).map((f) => f.replace(/\\/g, "/")));
+  for (const rawRel of excludePaths) {
+    const rel = String(rawRel ?? "").replace(/\\/g, "/").replace(/^\.\/+/, "");
+    if (!rel || !stagedSet.has(rel)) continue;
     spawnSync("git", ["reset", "HEAD", "--", rel], { cwd: integrationDir, encoding: "utf8", windowsHide: true });
     const restore = spawnSync("git", ["checkout", "HEAD", "--", rel], { cwd: integrationDir, encoding: "utf8", windowsHide: true });
     if (restore.status !== 0) {

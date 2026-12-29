@@ -15,41 +15,50 @@ const PLACEHOLDER_RE = /(?:EXAMPLE|YOUR_[A-Z0-9_]*|PLACEHOLDER|REDACTED|DUMMY|FA
 const IGNORE_MARKER = "forge-guard-ignore";
 
 const SECRET_RULES = [
-  { name: "Anthropic API key", re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
-  { name: "OpenAI API key", re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/ },
-  { name: "AWS access key ID", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
-  { name: "GitHub personal/OAuth token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/ },
-  { name: "GitHub fine-grained PAT", re: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/ },
-  { name: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { name: "Slack token", re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/ },
-  { name: "Stripe live secret key", re: /\bsk_live_[0-9A-Za-z]{16,}\b/ },
-  { name: "private key block", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/ },
+  { name: "Anthropic API key", re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
+  { name: "OpenAI API key", re: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/g },
+  { name: "AWS access key ID", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  { name: "GitHub personal/OAuth token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g },
+  { name: "GitHub fine-grained PAT", re: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g },
+  { name: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { name: "Slack token", re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
+  { name: "Stripe live secret key", re: /\bsk_live_[0-9A-Za-z]{16,}\b/g },
+  { name: "private key block", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----/g },
 ];
 
 // Sensitive credential files (explicitly excluding .env.example / .env.sample / .env.template).
-const SENSITIVE_PATH_RE = /(?:^|[\s"'`<=~/$\\@])(?:\.env(?!\.(?:example|sample|template)\b)(?:\.[A-Za-z0-9_.-]+)?|\.ssh[\\/]|id_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws[\\/]credentials\b|\.kube[\\/]config\b|\.npmrc\b|\.pypirc\b|\.netrc\b)/i;
-const EXFIL_PRIMITIVE_RE = /\b(?:curl|wget|nc|ncat|netcat|scp|sftp|rsync|ftp|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|Start-BitsTransfer|nslookup|dig)\b|(?:python3?\s+-c|node\s+-e)\b[\s\S]*\b(?:http|https|fetch|urllib|requests|socket|net)\b/i;
-const REMOTE_PIPE_RE = /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|pwsh|powershell|node|python3?)\b|\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^|\n]*\|\s*(?:iex|Invoke-Expression)\b/i;
+const SENSITIVE_PATH_RE = /(?:^|[\s"'`<=~/$\\@])(?:\.env(?!\.(?:example|sample|template)\b)(?:\.[A-Za-z0-9_.-]+)?|\.ssh(?:[\\/]|(?=$|[\s"'`;:|&]))|id_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws[\\/]credentials\b|\.kube[\\/]config\b|\.npmrc\b|\.pypirc\b|\.netrc\b)/i;
+const EXFIL_PRIMITIVE_RE = /\b(?:curl|wget|nc|ncat|netcat|scp|sftp|rsync|ftp|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|Start-BitsTransfer|nslookup|dig)\b|\/dev\/(?:tcp|udp)\/|\b(?:Net\.WebClient|HttpClient|DownloadString|UploadFile)\b|\b(?:python3?|node)\b[^\n;]*(?:\s(?:-[a-zA-Z]*[cep]|--eval)\b|\s<<)|\bbase64\b[^\n]*\|/i;
+const REMOTE_PIPE_RE = /\b(?:curl|wget)\b[^\n;]*\|\s*(?:[^\n;]*\|\s*)*(?:sudo\s+)?(?:env\s+)?(?:[\w/\\.-]*[\\/])?(?:sh|bash|zsh|dash|pwsh|powershell|node|python3?)\b|\b(?:sh|bash|zsh|dash|pwsh|powershell|eval)\b[^\n;]*(?:<\s*\(|"\$\(|\$\()\s*(?:curl|wget)\b|\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;]*\|\s*(?:[^\n;]*\|\s*)*(?:iex|Invoke-Expression)\b|\b(?:iex|Invoke-Expression)\s*\(\s*(?:[^\n)]*\b)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|New-Object\s+Net\.WebClient)\b/i;
 
 function findSecretKind(text) {
   if (!text) return null;
   for (const line of String(text).split(/\r?\n/)) {
     if (!line || line.includes(IGNORE_MARKER)) continue;
     for (const rule of SECRET_RULES) {
-      const m = line.match(rule.re);
-      if (!m) continue;
-      if (PLACEHOLDER_RE.test(m[0])) continue;
-      return rule.name;
+      rule.re.lastIndex = 0;
+      for (const m of line.matchAll(rule.re)) {
+        if (PLACEHOLDER_RE.test(m[0])) continue;
+        return rule.name;
+      }
     }
   }
   return null;
 }
 
+function realExisting(p) {
+  if (fs.existsSync(p)) return real(p);
+  const parent = path.dirname(p);
+  if (parent === p) return path.resolve(p);
+  return path.join(realExisting(parent), path.basename(p));
+}
+
 function toRepoPosix(filePath, root) {
   if (!filePath) return "";
-  const resolved = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(root, filePath);
-  const rel = path.relative(path.resolve(root), resolved).split(path.sep).join("/");
-  return rel.startsWith("..") ? filePath.replace(/\\/g, "/") : rel;
+  const realRoot = real(root);
+  const resolved = path.isAbsolute(filePath) ? realExisting(filePath) : realExisting(path.resolve(realRoot, filePath));
+  const rel = path.relative(realRoot, resolved).split(path.sep).join("/");
+  return rel === ".." || rel.startsWith("../") || path.isAbsolute(rel) ? filePath.replace(/\\/g, "/") : rel;
 }
 
 /**
@@ -93,8 +102,10 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
   }
 
   if (tool === "Bash" || tool === "PowerShell") {
-    const command = String(params.command ?? "");
-    if (!command.trim() || command.includes(IGNORE_MARKER)) return { blocked: false };
+    const rawCommand = String(params.command ?? "");
+    if (!rawCommand.trim()) return { blocked: false };
+    // Collapse shell line continuations (`\` or PowerShell backtick followed by newline) before security matching.
+    const command = rawCommand.replace(/[\\`]\r?\n/g, " ");
     if (exfilOn && REMOTE_PIPE_RE.test(command)) {
       return {
         blocked: true,
@@ -110,7 +121,7 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
       };
     }
     if (secretsOn) {
-      const kind = findSecretKind(command);
+      const kind = findSecretKind(rawCommand);
       if (kind) {
         return {
           blocked: true,
@@ -129,8 +140,9 @@ function main() {
   const input = readInput();
   if (!input || !input.tool_name) process.exit(0);
   const root = projectRoot(input.cwd);
-  const config = readConfig(root);
-  if (config?.error) process.exit(0);
+  const rawConfig = readConfig(root);
+  // Fail closed on malformed forge.json: enforce default guard protections instead of silently disabling them.
+  const config = rawConfig?.error ? {} : rawConfig;
   const result = inspectToolCall(input, config, root);
   if (result.blocked) {
     process.stderr.write(`bieber-forge guard blocked [${result.rule}]: ${result.message}\n`);

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { commit, project, put, ROOT, run } from "./helpers.mjs";
+import { commit, git, project, put, ROOT, run } from "./helpers.mjs";
 
 const INTEGRITY_PATH = path.join(ROOT, "templates", "hooks", "forge-test-integrity.mjs");
 
@@ -131,4 +131,53 @@ test("diff-scoped --mutate kills mutant when real test catches fault, flags surv
   const sData = survived.json();
   assert.ok(sData.violations.some((v) => v.rule === "mutation-survived"), JSON.stringify(sData));
   assert.equal(fs.readFileSync(path.join(dir, "src/math.mjs"), "utf8"), crlfSource2);
+});
+
+test("test-integrity review regressions: explicit --dir overrides CLAUDE_PROJECT_DIR, empty new file does not leak isNew, JS import assert & #private & -- reason handled, bad --max-mutants errors (C4, C5, C6, I1, I2, I4)", () => {
+  // C4: explicit --dir pointing to a DIFFERENT repo must inspect --dir, NOT CLAUDE_PROJECT_DIR!
+  const decoy = project({ "a.js": "1\n" });
+  const realDir = project({ "tests/x.test.js": 'test("x", () => { expect(1).toBe(1); });\n' });
+  put(realDir, { "tests/x.test.js": 'test.skip("x", () => { expect(1).toBe(1); });\n' });
+  const rForeign = run(decoy, INTEGRITY_PATH, ["--dir", realDir, "--base", "HEAD", "--json"], { env: { CLAUDE_PROJECT_DIR: decoy } });
+  assert.equal(rForeign.code, 2, "explicit --dir must override CLAUDE_PROJECT_DIR");
+
+  // C6: newly added empty file before a modified test file must NOT leak isNew=true and skip assertion-drop detection!
+  const leakDir = project({
+    "tests/z.test.js": 'test("z", () => {\n  expect(1).toBe(1);\n  expect(2).toBe(2);\n});\n',
+  });
+  put(leakDir, {
+    "a-empty.txt": "",
+    "tests/z.test.js": 'test("z", () => {\n  expect(1).toBe(1);\n});\n',
+  });
+  // Stage empty file so git diff includes `--- /dev/null` with no @@ hunk before `tests/z.test.js`.
+  git(leakDir, "add", "a-empty.txt");
+  const rLeak = run(leakDir, INTEGRITY_PATH, ["--dir", leakDir, "--base", "HEAD", "--json"]);
+  assert.equal(rLeak.code, 2, "must still detect assertion drop in tests/z.test.js");
+  assert.ok(rLeak.json().violations.some((v) => v.rule === "test-assertion-weakened"));
+
+  // I1 + I2: JS `import assert` refactor and English comment `// helper to assert valid` must NOT false-positive;
+  // JS `#private` field must NOT hide `.skip(`; `// eslint-disable-next-line -- temporary` MUST be flagged.
+  const jsDir = project({
+    "tests/ref.test.js": 'import assert from "node:assert/strict";\ntest("r", () => { assert.equal(1, 1); });\n',
+    "src/priv.js": "class A { #x = 1; }\n",
+  });
+  put(jsDir, {
+    "tests/ref.test.js": '// helper to assert valid output\ntest("r", () => { expect(1).toBe(1); });\n',
+  });
+  const rJsOk = run(jsDir, INTEGRITY_PATH, ["--dir", jsDir, "--base", "HEAD", "--json"]);
+  assert.equal(rJsOk.code, 0, `JS import assert refactor must not false-positive: ${rJsOk.out}`);
+
+  put(jsDir, {
+    "tests/ref.test.js": 'class T { #flag = true; run() { if (this.#flag) test.skip("hidden", () => {}); } }\ntest("r", () => { expect(1).toBe(1); });\n',
+    "src/priv.js": "// eslint-disable-next-line -- temporary\nclass A { #x = 2; }\n",
+  });
+  const rJsBad = run(jsDir, INTEGRITY_PATH, ["--dir", jsDir, "--base", "HEAD", "--json"]);
+  assert.equal(rJsBad.code, 2, rJsBad.out);
+  const rules = rJsBad.json().violations.map((v) => v.rule);
+  assert.ok(rules.includes("test-skip-added"), `JS #private must not hide .skip(: ${JSON.stringify(rules)}`);
+  assert.ok(rules.includes("lint-suppression-added"), `eslint-disable -- reason must be flagged: ${JSON.stringify(rules)}`);
+
+  // I4: invalid --max-mutants must exit 1 (error), not silently pass.
+  const rNan = run(jsDir, INTEGRITY_PATH, ["--dir", jsDir, "--base", "HEAD", "--mutate", "--max-mutants", "abc", "--json"]);
+  assert.equal(rNan.code, 1, "non-numeric --max-mutants must exit 1");
 });

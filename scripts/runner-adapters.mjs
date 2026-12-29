@@ -151,7 +151,16 @@ function spawnBinAsync({ bin, useShell, prefixArgs = [] }, args, { cwd, input, e
       if (isAbort) aborted = true;
       if (!errObj) errObj = new Error(reason);
       killTree(child.pid, "SIGTERM");
-      setTimeout(() => { if (!settled) killTree(child.pid, "SIGKILL"); }, 1200).unref();
+      setTimeout(() => {
+        if (!settled) killTree(child.pid, "SIGKILL");
+      }, 1200).unref();
+      // Hard settle guard in case a detached grandchild keeps stdio pipes open after SIGKILL.
+      setTimeout(() => {
+        if (!settled) {
+          try { child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* ignore */ }
+          finish(null);
+        }
+      }, 3200).unref();
     };
 
     const onAbort = () => terminate("aborted", true);
