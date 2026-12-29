@@ -159,7 +159,10 @@ export function commitSlice(worktreeDir, { sliceId, goal, excludePaths = [] }) {
   if (diff.status === 0) return { committed: false, hash: git(worktreeDir, "rev-parse", "HEAD") };
   const cleanGoal = String(goal || "complete slice").replace(/\s+/g, " ").trim().slice(0, 72);
   const msg = `feat(${sliceId}): ${cleanGoal}`;
-  const r = spawnSync("git", ["commit", "-m", msg], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
+  const identityArgs = [];
+  if (!process.env.GIT_AUTHOR_NAME && !git(worktreeDir, "config", "user.name")) identityArgs.push("-c", "user.name=bieber-forge");
+  if (!process.env.GIT_AUTHOR_EMAIL && !git(worktreeDir, "config", "user.email")) identityArgs.push("-c", "user.email=bieber-forge@local");
+  const r = spawnSync("git", [...identityArgs, "commit", "-m", msg], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
   if (r.status !== 0) {
     throw new Error(`Failed to commit Slice ${sliceId}: ${(r.stderr || r.stdout || "git commit failed").trim()}`);
   }
