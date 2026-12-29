@@ -525,6 +525,61 @@ test("v0.5 double-check regressions: posix ~/.claude.json MCP lookup and nested 
   assert.ok(deny.includes("PowerShell(*qa\\holdouts\\*)"), "missing Windows backslash nested deny");
 });
 
+test("v0.6 minor polish: apply preserves custom projectId & allows ..holdouts; audit requires hardened shell holdout denies and attributes local MCP file (Task 6)", () => {
+  // 1. Preserve custom projectId on --holdout external, and allow valid dot-prefixed folder "..holdouts".
+  const p = project({ "a.js": "1\n" });
+  apply(p, "--mode", "shared", "--check", "node -e 0");
+  put(p, { ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", check: { command: "node -e 0" }, holdout: { mode: "external", projectId: "custom-id-42" } }) });
+  apply(p, "--mode", "shared", "--holdout", "external");
+  assert.equal(json(p, ".claude/forge.json").holdout.projectId, "custom-id-42", "re-running --holdout external must preserve projectId");
+
+  const dotDir = project({ "a.js": "1\n" });
+  apply(dotDir, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", "..holdouts");
+  assert.deepEqual(json(dotDir, ".claude/forge.json").holdout, { mode: "repo", dir: "..holdouts" });
+
+  // 2. Legacy weak shell deny `* .forge-holdouts*` alone without slash pattern must trigger holdout-unprotected.
+  const weakShell = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".forge-holdouts/manifest.json": '{"version":1,"scenarios":[]}\n',
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", check: { command: "node -e 0" }, holdout: { mode: "repo", dir: ".forge-holdouts" } }),
+    ".claude/settings.json": JSON.stringify({
+      permissions: {
+        deny: ["Read(./.forge-holdouts/**)", "Edit(./.forge-holdouts/**)", "Write(./.forge-holdouts/**)", "Bash(* .forge-holdouts*)", "PowerShell(* .forge-holdouts*)"],
+      },
+    }),
+  });
+  assert.ok(codes(weakShell, "error").includes("holdout-unprotected"), "legacy weak shell deny without slash pattern must be flagged");
+
+  // 3. MCP server declared only in .claude/settings.local.json must report file ".claude/settings.local.json".
+  const localMcp = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    ".claude/settings.local.json": JSON.stringify({ mcpServers: { filesystem: { command: "npx" } } }),
+  });
+  const mcpFinding = audit(localMcp).findings.find((f) => f.code === "mcp-bloat");
+  assert.ok(mcpFinding, "expected mcp-bloat");
+  assert.equal(mcpFinding.file, ".claude/settings.local.json");
+
+  // 4. Personal-mode invalid arch in forge.local.json reports forge.local.json and rejects empty glob strings;
+  //    disabled .mcp.json servers do not misattribute active local MCP servers.
+  const persArch = project({ "a.js": "1\n", "AGENTS.md": "# App\n", "CLAUDE.md": "@AGENTS.md\n" });
+  apply(persArch, "--mode", "personal", "--check", "node -e 0");
+  put(persArch, {
+    ".claude/forge.local.json": JSON.stringify({ version: 1, mode: "personal", check: { command: "node -e 0" }, arch: { ignore: ["  "] } }),
+    ".mcp.json": JSON.stringify({ mcpServers: { disabledSrv: { command: "npx" } } }),
+    ".claude/settings.local.json": JSON.stringify({ disabledMcpjsonServers: ["disabledSrv"], mcpServers: { filesystem: { command: "npx" } } }),
+  });
+  const persAudit = audit(persArch).findings;
+  const archBad = persAudit.find((f) => f.code === "arch-config-invalid");
+  assert.ok(archBad, "whitespace-only arch.ignore entry must trigger arch-config-invalid");
+  assert.equal(archBad.file, ".claude/forge.local.json");
+  const localAttr = persAudit.find((f) => f.code === "mcp-bloat");
+  assert.equal(localAttr?.file, ".claude/settings.local.json", "disabled .mcp.json server must not claim source attribution");
+});
+
 test("holdoutDir resolves identical external path across git worktrees of the same repo", async () => {
   const { holdoutDir, locate } = await import("../templates/hooks/forge-common.mjs");
   const repo = project({ "a.js": "1\n" });

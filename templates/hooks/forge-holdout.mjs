@@ -14,7 +14,7 @@ import { parseArgs } from "node:util";
 import * as common from "./forge-common.mjs";
 
 const { locate, projectRoot, readConfig, windows } = common;
-const real = common.real ?? ((p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } });
+const real = common.real ?? ((p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } });
 
 function resolveHoldoutDir(root, place, config) {
   if (typeof common.holdoutDir === "function") return common.holdoutDir(root, place, config);
@@ -55,12 +55,24 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds, captureOutput)
     if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
     else try { process.kill(-child.pid, signal); } catch { /* already gone */ }
   };
-  const onSig = () => { kill("SIGTERM"); process.exit(130); };
-  process.once("SIGINT", onSig);
-  process.once("SIGTERM", onSig);
   const clean = () => {
     for (const h of handles) { try { fs.closeSync(h); } catch { /* already closed */ } }
     try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* temp dir cleanup best-effort */ }
+  };
+  const onSig = () => { kill("SIGTERM"); clean(); process.exit(130); };
+  process.once("SIGINT", onSig);
+  process.once("SIGTERM", onSig);
+  const readTail = (file, maxBytes = 4000) => {
+    let fd;
+    try {
+      fd = fs.openSync(file, "r");
+      const size = fs.fstatSync(fd).size;
+      if (!size) return "";
+      const len = Math.min(size, maxBytes);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      return buf.toString("utf8").trim();
+    } catch { return ""; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
   };
   try {
     const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (code) => resolve(code ?? 1)); });
@@ -76,7 +88,7 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds, captureOutput)
       code = 1;
     }
     const output = captureOutput
-      ? files.map((f) => { try { return fs.readFileSync(f, "utf8").slice(-4000).trim(); } catch { return ""; } }).filter(Boolean).join("\n")
+      ? files.map((f) => readTail(f, 4000)).filter(Boolean).join("\n").slice(-4000)
       : "";
     return { code, timedOut, output };
   } finally {
@@ -108,11 +120,11 @@ function emit(payload, asJson) {
 }
 
 const { values: v } = parseArgs({ options: {
-  slice: { type: "string" }, milestone: { type: "string" }, all: { type: "boolean" },
+  dir: { type: "string" }, slice: { type: "string" }, milestone: { type: "string" }, all: { type: "boolean" },
   json: { type: "boolean" }, reveal: { type: "boolean" }, "print-dir": { type: "boolean" },
 } });
 
-const root = inferRoot();
+const root = v.dir ? real(path.resolve(v.dir)) : inferRoot();
 const place = locate(root);
 const config = readConfig(root);
 if (config?.error) {
@@ -153,13 +165,9 @@ try {
 
 const match = (a, b) => !b || (a ?? "").toLowerCase() === b.toLowerCase();
 const isUnscoped = (s) => !s?.slice && !s?.milestone;
-const selected = v.all
-  ? manifest.scenarios
-  : manifest.scenarios.filter((s) => s && typeof s === "object" && (
-    (v.slice || v.milestone)
-      ? (isUnscoped(s) || (match(s.slice, v.slice) && match(s.milestone, v.milestone)))
-      : true
-  ));
+const selected = manifest.scenarios
+  .filter((s) => s && typeof s === "object")
+  .filter((s) => v.all ? true : ((v.slice || v.milestone) ? (isUnscoped(s) || (match(s.slice, v.slice) && match(s.milestone, v.milestone))) : true));
 
 if (!selected.length) {
   emit({ status: "empty", total: 0, passed: 0, failed: 0, results: [] }, v.json);

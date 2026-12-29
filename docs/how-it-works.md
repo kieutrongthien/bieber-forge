@@ -75,15 +75,21 @@ Visible unit tests live in the repository where the implementing agent can read 
 
 ## Autonomous fresh-context Ralph Loop (`scripts/factory-loop.mjs`)
 
-For multi-slice milestones where a single long session would accumulate context rot, `scripts/factory-loop.mjs` executes an approved `roadmap.md` **one Slice per fresh `claude -p` session** (Claude Code CLI in v0.5, with a pluggable `RunnerAdapter` ready for additional tools in v0.6):
+For multi-slice milestones where a single long session would accumulate context rot, `scripts/factory-loop.mjs` executes an approved `roadmap.md` **one Slice per fresh CLI session** across **Claude Code** (`claude -p`) and **OpenAI Codex** (`codex exec`), backed by `scripts/runner-adapters.mjs`, `scripts/worktree-lib.mjs`, and `scripts/loop-report.mjs`:
 
-- **Hard preconditions:** Refuses `Status: draft` roadmaps and dirty git working trees (unless `--allow-dirty`).
-- **Deterministic backpressure:** After each slice session, runs the project check (`forge.json`), blind `forge-holdout.mjs --slice <id>`, verifies `roadmap.md` marks the slice `done`, and for `large` slices runs **1 independent `reviewer` pass**. Failures feed only the failure symptom into the next fresh retry prompt up to `--max-retries`.
-- **Safety rails:** Stops immediately (`exit 3`) on `State: blocked` in `.claude/HANDOFF.md` (Red Zones / open PO questions), stops before launching a slice when `--max-usd` is reached, writes JSON run logs to `.git/forge/loop-runs/`, and halts cleanly at `State: milestone_demo` after `--milestone` holdouts pass.
+- **Hard preconditions:** Refuses `Status: draft` roadmaps, unknown milestones, invalid numeric caps, and dirty git working trees (unless `--allow-dirty` or `--worktree`).
+- **4-stage deterministic backpressure:** After each slice session, runs (1) the project check (`forge.json`), (2) zero-dependency architecture fitness (`forge-arch.mjs`: layer boundaries, `noCycles`, `maxFileLines`), (3) blind `forge-holdout.mjs --slice <id>`, and (4) for `large` slices, **1 independent structured-JSON `reviewer` pass** (`--json-schema` on Claude / `--output-schema` on Codex; supports cross-model review via `--reviewer-runner`). Failures roll back `done -> in_progress` in `roadmap.md` and feed only the concrete violation/symptom into the next retry prompt up to `--max-retries`.
+- **Automatic quota failover (`--fallback codex|claude`):** When the primary runtime hits rate limits or quota exhaustion, the loop switches cleanly to the fallback runtime without losing `.claude/HANDOFF.md` or git state.
+- **Worktree isolation (`--worktree`, `--commit-slices`, `--rollback-on-fail`):** Runs the milestone inside `<gitCommonDir>/forge/worktrees/<milestone>-<stamp>` on a fresh local `forge/<milestone>-<stamp>` branch, safely copies gitignored files listed in `.worktreeinclude` (rejecting `..` and `.git` traversal), commits each verified slice cleanly, and leaves your main checkout untouched.
+- **Safety rails & telemetry:** Stops immediately (`exit 3`) on `State: blocked` in `.claude/HANDOFF.md`, enforces `--max-usd`, writes JSON run logs to `.git/forge/loop-runs/` (summarized with `scripts/loop-report.mjs` and `/bieber-forge:learn --from-loop`), and halts cleanly at `State: milestone_demo`.
+
+## Deterministic architecture fitness (`forge-arch.mjs`)
+
+`templates/hooks/forge-arch.mjs` is copied into `.claude/hooks/forge-arch.mjs` by `apply.mjs` and enforces optional `"arch"` rules from `.claude/forge.json` (`layers` with `from`/`forbid`/`allow`, `noCycles`, `maxFileLines`, `ignore`) across JS/TS, Python, Go, Java, Kotlin, and PHP with zero external dependencies. It runs automatically inside `factory-loop.mjs` and the `/bieber-forge:release` Quality & Security Gate.
 
 ## `release`
 
-Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`audit.mjs` + `forge-holdout.mjs --all`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
+Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`forge-arch.mjs` + `forge-holdout.mjs --all` + `audit.mjs`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
 
 ## New and existing projects
 
@@ -190,7 +196,8 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `roadmap-req-orphan` | warning | A `REQ-xx` in `project-brief.md` is not mapped in `roadmap.md` |
 | `factory-doc-unlinked` | warning | `architecture.md`, `design-system.md`, or `roadmap.md` exists on disk but is not linked in `AGENTS.md` (shared) or `CLAUDE.local.md` (personal) |
 | `work-file-stale` | warning | A file in `docs/work/` (or `.claude/work/`) belongs to completed work |
-| `holdout-unprotected` | error | Repo-mode holdout directory (`holdout.mode === "repo"` or `.forge-holdouts/`) is missing `permissions.deny` rules in `.claude/settings.json` |
+| `holdout-unprotected` | error | Repo-mode holdout directory (`holdout.mode === "repo"` or `.forge-holdouts/`) is missing hardened `permissions.deny` rules (`Read`, `Edit`, `Write`, `Bash`, `PowerShell`) in `.claude/settings.json` |
+| `arch-config-invalid` | error | The optional `arch` fitness block in `.claude/forge.json` has invalid types or malformed `layers` / `maxFileLines` rules |
 | `mcp-bloat` | warning | Five or more active MCP servers are enabled, or an MCP server duplicates built-in local CLI tools (`git`, `github`, `filesystem`, `fs`, `shell`, `terminal`, `bash`, `command`). Reads server names only, never env values |
 | `cache-buster-in-instructions` | warning | Always-loaded instruction files (`AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`) contain volatile timestamps, current-commit headers, or `## Current Status` / `## Now` sections that bust prompt prefix caches |
 | `unscoped-rules-bloat` | warning | `.claude/rules/*.md` files without `paths:` frontmatter exceed 2,000 estimated tokens |

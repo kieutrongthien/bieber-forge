@@ -349,3 +349,119 @@ test("factory-loop double-check regressions: blocker extraction, Windows shim se
   assert.ok(parsedErr.error, "is_error with empty result must be treated as an error");
   assert.equal(parsedErr.usd, 1.23);
 });
+
+test("factory-loop enforces forge-arch backpressure on retry and records failover runtime telemetry (Task 3)", async () => {
+  const dir = project({
+    "src/domain/cart.js": 'import { db } from "../infra/db.js";\nexport const x = () => db();\n',
+    "src/infra/db.js": "export const db = () => 1;\n",
+    "docs/roadmap.md": APPROVED_ROADMAP,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "node -e 0" },
+      holdout: false,
+      arch: { layers: [{ from: "src/domain/**", forbid: ["src/infra/**"] }] },
+    }),
+  });
+  commit(dir);
+
+  const prompts = [];
+  let attempt = 0;
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxSlices: 1,
+    maxRetries: 2,
+    runner: {
+      runSlice: ({ slice, prompt }) => {
+        prompts.push(prompt);
+        attempt++;
+        if (attempt === 2) put(dir, { "src/domain/cart.js": "export const x = () => 1;\n" });
+        markDone(dir, slice.id);
+        return { usd: 0.25, seconds: 3, runtime: attempt === 1 ? "codex" : "claude", failoverFrom: attempt === 1 ? "claude" : undefined, failoverTo: attempt === 1 ? "codex" : undefined, error: null };
+      },
+      runReviewer: () => ({ ready: true, findings: "", usd: 0.1, seconds: 1, error: null }),
+    },
+  });
+
+  assert.equal(attempt, 2, "arch violation on attempt 1 must trigger retry");
+  assert.match(prompts[1], /layer-violation|src\/domain\/cart\.js/);
+  assert.equal(res.outcome, "max_slices_reached");
+  assert.equal(res.runs[0].archPassed, false);
+  assert.equal(res.runs[0].failoverFrom, "claude");
+  assert.equal(res.runs[0].failoverTo, "codex");
+  assert.equal(res.runs[1].archPassed, true);
+});
+
+test("factory-loop review regressions: reviewer error does NOT skip review on retry and records rev failover telemetry (I3)", async () => {
+  const dir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": APPROVED_ROADMAP.replace("| S1.1 | Basic cart | REQ-01 | medium | todo | Adds item to cart |\n", ""),
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dir);
+
+  let revCalls = 0;
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxRetries: 2,
+    runner: {
+      runSlice: ({ slice }) => { markDone(dir, slice.id); return { usd: 0.2, seconds: 2, error: null }; },
+      runReviewer: () => {
+        revCalls++;
+        if (revCalls === 1) return { ready: false, findings: "HTTP 500", usd: 0.05, seconds: 1, error: "HTTP 500" };
+        return { ready: true, findings: "", usd: 0.1, seconds: 2, runtime: "codex", failoverFrom: "claude", failoverTo: "codex", error: null };
+      },
+    },
+  });
+  assert.equal(revCalls, 2, "reviewer error on attempt 1 MUST NOT set reviewed=true and skip review on attempt 2");
+  assert.equal(res.outcome, "milestone_demo");
+  assert.equal(res.runs[1].reviewFailoverFrom, "claude");
+  assert.equal(res.runs[1].passed, true);
+});
+
+test("factory-loop v0.6 hardening: rollbackOnFail requires commitSlices even with worktree, and revertSliceToInProgress only rewrites Status column", async () => {
+  const dir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Delivery Roadmap: Shop
+Status: approved 2026-12-28
+
+## Milestones
+
+### M1 — Core
+
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| S1.1 | Basic cart | REQ-01 | medium | todo | done |
+`,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e \"process.exit(1)\"", "--holdout", "off");
+  commit(dir);
+
+  // worktree: true + commitSlices: false + rollbackOnFail: true must be rejected.
+  await assert.rejects(
+    () => runFactoryLoop({ dir, milestone: "M1", worktree: true, commitSlices: false, rollbackOnFail: true, runner: {} }),
+    /rollback-on-fail.*commit-slices/i,
+  );
+
+  // When PO Demo Criteria literally equals "done", rollback must revert Status column ONLY, preserving PO Demo Criteria.
+  const r = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxRetries: 0,
+    runner: {
+      runSlice: () => {
+        const f = path.join(dir, "docs/roadmap.md");
+        fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("| todo | done |", "| done | done |"));
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.equal(r.outcome, "blocked");
+  const after = fs.readFileSync(path.join(dir, "docs/roadmap.md"), "utf8");
+  assert.match(after, /\|\s*S1\.1\s*\|\s*Basic cart\s*\|\s*REQ-01\s*\|\s*medium\s*\|\s*in_progress\s*\|\s*done\s*\|/, "must revert Status column, NOT PO Demo Criteria");
+});

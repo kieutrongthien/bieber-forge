@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { analyzeLoopRuns } from "../scripts/loop-report.mjs";
+import { project, put } from "./helpers.mjs";
+
+test("loop-report computes First-Pass Yield, costs, failovers, gate breakdown, and recurring guard suggestions", () => {
+  const dir = project({ "a.js": "1\n" });
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+
+  fs.writeFileSync(path.join(logDir, "2026-12-28T10-00-00-000Z.json"), JSON.stringify({
+    outcome: "milestone_demo",
+    milestone: "M1",
+    spent: 1.5,
+    runs: [
+      { milestone: "M1", slice: "S1.1", attempt: 1, usd: 0.5, seconds: 10, runtime: "claude", checkPassed: true, archPassed: true, holdoutPassed: true },
+      { milestone: "M1", slice: "S1.2", attempt: 1, usd: 0.4, seconds: 8, runtime: "codex", failoverFrom: "claude", failoverTo: "codex", checkPassed: true, archPassed: false, archViolations: ["[layer-violation] src/domain/a.js imports src/infra/b.js"] },
+      { milestone: "M1", slice: "S1.2", attempt: 2, usd: 0.6, seconds: 12, runtime: "claude", checkPassed: true, archPassed: true, holdoutPassed: true, reviewReady: true },
+    ],
+  }));
+
+  fs.writeFileSync(path.join(logDir, "2026-12-28T11-00-00-000Z.json"), JSON.stringify({
+    outcome: "blocked",
+    milestone: "M2",
+    spent: 0.9,
+    runs: [
+      { milestone: "M2", slice: "S2.1", attempt: 1, usd: 0.4, seconds: 9, runtime: "claude", checkPassed: true, archPassed: false, archViolations: ["[layer-violation] src/domain/c.js imports src/infra/d.js"] },
+      { milestone: "M2", slice: "S2.1", attempt: 2, usd: 0.5, seconds: 11, runtime: "claude", checkPassed: true, archPassed: true, holdoutPassed: false, holdoutSymptoms: ["H-01 (REQ-02): Duplicate charge allowed"] },
+    ],
+  }));
+
+  // Also add one corrupted JSON file to prove graceful resilience.
+  fs.writeFileSync(path.join(logDir, "2026-12-28T12-00-00-000Z.json"), "{corrupted-json");
+
+  const report = analyzeLoopRuns(dir, { all: true });
+  assert.equal(report.runsAnalyzed, 2);
+  assert.equal(report.corruptedLogs, 1);
+  assert.equal(report.slicesAttempted, 3);
+  assert.equal(report.slicesFirstPass, 1);
+  assert.equal(report.firstPassYield, 33);
+  assert.equal(Number(report.totalUsd.toFixed(2)), 2.4);
+  assert.equal(report.failovers, 1);
+  assert.equal(report.gateFailures.arch, 2);
+  assert.equal(report.gateFailures.holdout, 1);
+  assert.equal(report.gateFailures.blocked, 1);
+  assert.ok(report.recurringGuards.some((g) => g.source === "arch" && g.count >= 2), "must surface recurring arch violations as learn guard candidates");
+});
+
+test("loop-report survives missing loop-runs directory with zero runs", () => {
+  const dir = project({ "a.js": "1\n" });
+  const report = analyzeLoopRuns(dir);
+  assert.equal(report.runsAnalyzed, 0);
+  assert.equal(report.corruptedLogs, 0);
+  assert.equal(report.firstPassYield, 0);
+});
+
+test("loop-report review regressions: blocked attempt 1 is NOT counted as first-pass, and malformed symptom arrays never crash (I5)", () => {
+  const dir = project({ "a.js": "1\n" });
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "2026-12-28T13-00-00-000Z.json"), JSON.stringify({
+    outcome: "blocked",
+    milestone: "M1",
+    spent: 0.5,
+    runs: [
+      // Attempt 1 declared State: blocked -> passed: false (no gatePassed === false flags)
+      { milestone: "M1", slice: "S1.1", attempt: 1, usd: 0.2, seconds: 2, error: null, passed: false },
+      // Malformed non-array archViolations & null element inside holdoutSymptoms must not crash
+      { milestone: "M1", slice: "S1.2", attempt: 1, usd: 0.3, seconds: 3, archPassed: false, archViolations: 123, holdoutPassed: false, holdoutSymptoms: [null] },
+    ],
+  }));
+
+  const report = analyzeLoopRuns(dir, { all: true });
+  assert.equal(report.slicesAttempted, 2);
+  assert.equal(report.slicesFirstPass, 0, "blocked slice on attempt 1 must NOT count as first-pass success");
+  assert.equal(report.firstPassYield, 0);
+});

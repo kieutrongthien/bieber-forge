@@ -72,4 +72,13 @@ test("benchmark: the factory cases are a set of their own with valid fixtures, p
     assert.ok(fs.existsSync(path.join(factory.dir, c, "prompt.md")), `${c}/prompt.md`);
     assert.ok(fs.readdirSync(path.join(factory.dir, c, "graders")).filter((g) => g.endsWith(".md")).length >= 3, `${c}/graders`);
   }
+
+  const hard = casesOf("factory-hard");
+  assert.ok(hard.cases.length >= 3, `expected >= 3 factory-hard cases, got ${hard.cases.length}`);
+  for (const c of hard.cases) {
+    assert.ok(fs.existsSync(path.join(hard.dir, c, "case.yaml")), `${c}/case.yaml`);
+    assert.ok(fs.existsSync(path.join(hard.dir, c, "fixture.sh")), `${c}/fixture.sh`);
+    assert.ok(fs.existsSync(path.join(hard.dir, c, "prompt.md")), `${c}/prompt.md`);
+    assert.ok(fs.readdirSync(path.join(hard.dir, c, "graders")).filter((g) => g.endsWith(".md")).length >= 3, `${c}/graders`);
+  }
 });

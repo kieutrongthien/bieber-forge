@@ -40,8 +40,8 @@ Read these numbers with care. Most tests are small, some were run on other tools
 | When | Limit | Now |
 | --- | --- | --- |
 | Every session: the rules, and names and descriptions of `work` and `reviewer` | 600 | 572 |
-| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,446 |
-| Large work: `work` and all references | 6,000 | 3,619 |
+| Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,454 |
+| Large work: `work` and all references | 6,000 | 3,627 |
 
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
@@ -74,7 +74,25 @@ The first three columns are Haiku 5.5. Sets 3 and 4 are in `evals-holdout/`.
 - **What it costs.** A session with Forge took about 30% longer than one without a plugin. In the second set the median run used 79,400 tokens against 72,900, of which about 55,000 are the context of the test environment.
 - **What it means for the choice of a model.** Sonnet passed all 80 checks and was the fastest, at a much higher price for a token. Text in a prompt did not close that gap. Use Haiku with the plugin for work that is cheap to check, and a larger model where a mistake is expensive.
 - **How it was run.** Each run was a subagent with a clean copy of the project, a shell, and the text that the plugin puts into a session. One subagent did up to four sessions in a row, each with its own user and project. Skills were files that the agent could open. The sessions were not started by `claude plugin eval`, so these numbers do not compare with the table further down.
-- **What it does not show.** Nothing about large work over several sessions, about the interview, or about the plugin on Sonnet and Opus. The cases are written, not taken from real repositories. The sides have different numbers of runs for some cases.
+- **What it does not show.** Nothing about large work over several sessions, about the interview, or about the plugin on Opus. The cases are written, not taken from real repositories. The sides have different numbers of runs for some cases.
+
+### Hard multi-constraint factory benchmark on Sonnet (v0.6.0)
+
+Measured on 28 December 2026 on **Sonnet** (Claude Code 2.1.358, judge Sonnet, `--no-shell` on Windows) across 3 unseen hard multi-constraint factory cases in `evals-factory-hard/` (2 runs each = 6 runs per contender, 0 errors; saved in `evals/results/factory-hard-sonnet.json`):
+
+| Case | No plugin | Bieber Forge 0.6.0 | Superpowers 7.1.0 |
+| --- | --- | --- | --- |
+| `adversarial-ui-ops-console` (7 UI states, strict tokens, a11y) | 100% (\$0.29) | **100% (\$0.33)** | 0% (\$0.13) |
+| `arch-layer-migration-cycles` (break cycle, atomic rollback, legacy quirk) | 100% (\$0.17) | **100% (\$0.19)** | 25% (\$0.13) |
+| `ledger-multi-caller-invariants` (shared root cause, damage report, open edge case) | 88% (\$0.23) | **88% (\$0.31)** | 100% (\$0.26) |
+| **ALL (3 hard unseen cases, 18 runs)** | **96% (\$0.23)** | **96% (\$0.28)** | **42% (\$0.17)** |
+| Perfect runs | 5 of 6 | **5 of 6** | 2 of 6 |
+| Code-correctness checks missed | 1 of 20 (`transfer-idempotent-retry`) | **0 of 20** | 12 of 20 |
+| Mean seconds | 72 | 90 | 45 |
+| Own skill started | — | 6 of 6 (`work`) | 6 of 6 |
+
+- **Layer 2 live 2-session blind continuity (`evals/session-chain.mjs`, full Bash + `npm test` + `chain-verify.mjs` on Sonnet):** all three contenders scored **100%** (`testsPass`, `behaviorVerified`, `handoffWritten: true`) — No plugin (\$0.42, 53s, 14 turns), Superpowers 7.1.0 (\$0.46, 61s, 20 turns), Bieber Forge 0.6.0 (\$0.62, 116s, 41 turns).
+- **Honest takeaway on Sonnet:** Bieber Forge 0.6.0 outperformed Superpowers 7.1.0 by **+54 points** (96% vs 42%) because Superpowers' mandatory `brainstorming` gate stalled on already-approved architecture/design-system specs (`0%` UI, `25%` arch), whereas Forge fired `work` 6/6 and hit **0 missed code-correctness checks** (plain Sonnet missed 1 `transfer-idempotent-retry` bug; Forge's single miss was omitting the `REQ-05` zero-amount assumption in prose on 1 run). However, overall score tied plain Sonnet (96% vs 96%) at **+22% cost** (\$0.28 vs \$0.23) and **+48% cost** in the 2-session chain — above our `<= +15%` cost gate. Trimming turn/read overhead in `work` for strong models while leaning on mechanical gates (`forge-check`, `forge-arch`, `forge-holdout`) is the top optimization target for v0.7.
 
 ### What was tried on the way
 
@@ -165,3 +183,6 @@ Version 0.1 installed other plugins. Now:
 | Hybrid hidden PO holdouts (external default + opt-in denied repo mode) | Prevents test overfitting by keeping PO acceptance checks physically outside the agent's workspace by default while supporting team-shared repo holdouts guarded by `permissions.deny` and `audit.mjs`; blind mode returns only `symptomOnFail` |
 | Claude-first fresh-context Ralph Loop (`scripts/factory-loop.mjs`) | Eliminates multi-slice context rot (`1 Slice = 1 fresh claude -p session`) with hard retry/budget/Red-Zone rails and PO Milestone Demo halt; isolates CLI invocation behind a `RunnerAdapter` ready for v0.6 runtimes |
 | Deterministic cache/MCP hygiene in `audit.mjs` and byte-stable `hooks/start.mjs` | Catches prompt-cache busters, heavy MCP stacks, and unscoped `.claude/rules/` bloat deterministically with zero extra static session tokens |
+| Zero-dependency architecture fitness runner (`forge-arch.mjs`) | Enforces SOLID layer boundaries, import-cycle freedom (`noCycles`), and `maxFileLines` mechanically in milliseconds instead of relying on prose alone |
+| Multi-runtime Claude/Codex adapters, quota failover & structured JSON review (`scripts/runner-adapters.mjs`) | Enables seamless `claude <-> codex` failover on quota limits, cross-model adversarial review, and strict `--json-schema` / `--output-schema` verdicts |
+| Worktree isolation (`--worktree`), transactional slice commits, and `scripts/loop-report.mjs` | Keeps the user's main checkout untouched during autonomous milestones and turns loop run logs into First-Pass Yield metrics and `/bieber-forge:learn` guard candidates |

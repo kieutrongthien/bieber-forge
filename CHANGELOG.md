@@ -4,6 +4,31 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+Version 0.6.0: Factory Governance — deterministic architecture fitness (`forge-arch.mjs`), multi-runtime Claude/Codex adapters with automatic quota failover and structured JSON review verdicts, isolated `--worktree` execution with transactional slice commits, and grounded loop telemetry at zero extra static session tokens.
+
+### Added
+
+- **Deterministic Architecture Fitness (`templates/hooks/forge-arch.mjs`):**
+  - Zero-dependency static analyzer enforcing `.claude/forge.json -> arch` rules (`layers` with `from`/`forbid`/`allow`, `noCycles` 3-color DFS cycle detection, `maxFileLines`, `ignore` globs) across JS/TS, Python, Go, Java, Kotlin, and PHP.
+  - Automatically copied by `scripts/apply.mjs`, audited via `arch-config-invalid` in `scripts/audit.mjs`, enforced as stage-2 backpressure in `scripts/factory-loop.mjs`, and referenced in `/bieber-forge:design` and `/bieber-forge:release`.
+- **Multi-Runtime Adapters, Quota Failover & Structured JSON Reviewer (`scripts/runner-adapters.mjs`):**
+  - `createClaudeAdapter` upgraded with `--json-schema` for strict structured review verdicts (`verdict: "ready" | "not_ready"`, `summary`, `blockingFindings`).
+  - `createCodexAdapter` invoking `codex exec - --sandbox workspace-write|read-only --color never --ephemeral --json --output-schema ... -o ...` with JSONL usage/error parsing.
+  - `createFailoverAdapter` enabling `--runner claude|codex`, automatic quota/rate-limit failover (`--fallback codex|claude`), and cross-model adversarial review (`--reviewer-runner`).
+- **Worktree Isolation & Transactional Slice Commits (`scripts/worktree-lib.mjs`):**
+  - `--worktree`, `--worktree-branch`, `--commit-slices`, and `--rollback-on-fail` options on `scripts/factory-loop.mjs` running milestones inside `<gitCommonDir>/forge/worktrees/` on a dedicated `forge/<milestone>-<stamp>` branch, safely copying `.worktreeinclude` files (blocking `..` and `.git` traversal) while leaving the caller's checkout untouched.
+- **Grounded Loop Telemetry (`scripts/loop-report.mjs`):**
+  - Summarizes `.git/forge/loop-runs/*.json` into First-Pass Yield, total/mean USD & seconds per slice, quota failovers, gate failure breakdown (`check`, `arch`, `holdout`, `reviewer`, `error`, `blocked`), and recurring guard candidates wired into `/bieber-forge:learn --from-loop`.
+- **Hard Multi-Constraint Sonnet Benchmark (`evals-factory-hard/`):**
+  - Added 3 unseen multi-constraint factory cases (`adversarial-ui-ops-console`, `arch-layer-migration-cycles`, `ledger-multi-caller-invariants`) wired into `evals/compare.mjs --set factory-hard` and measured on Sonnet against No plugin and Superpowers 7.1.0 (results documented in `docs/design.md` and `docs/improvement-plan.md`).
+
+### Fixed
+
+- Hardened `scripts/roadmap-lib.mjs` (blank-line header resets, ignoring `###` subheadings outside `## Milestones`), `scripts/apply.mjs` (preserving custom `projectId` on `--holdout external`, allowing dot-prefixed folders like `..holdouts`, nested Windows backslash holdout deny rules), `templates/hooks/forge-holdout.mjs` (`--dir` flag, `realpathSync.native` fallback, null-entry filtering in `--all`, Ctrl-C cleanup, capped tail reads), `templates/hooks/forge-arch.mjs` (Go raw backtick strings, JSX closing tags, >40 named imports, multiline Python relative imports), `scripts/audit.mjs` (`posix` import for `~/.claude.json`, hardened shell deny verification, `forge.local.json` arch error attribution, post-disable MCP source attribution), `scripts/factory-loop.mjs` (column-aware `Status` rollback, `--rollback-on-fail` guard, worktree cleanup hints), `scripts/worktree-lib.mjs` (skipping heavy dependency dirs in `.worktreeinclude`), and `templates/hooks/forge-common.mjs` (isolating foreign `CLAUDE_PROJECT_DIR` in `readConfig()`).
+- Tightened `skills/work/SKILL.md` reference-loading discipline (cap at 1–2 references not already specified in project docs, guard `reviewer` to work-file or 3+ file changes, explicitly report open brief assumptions). Static session budget remains unchanged (`572 / 600` tokens), medium work `1,454 / 1,500`, large work `3,627 / 6,000`.
+
+## [0.5.0]
+
 Version 0.5.0: Autonomous Factory — hybrid hidden PO holdouts, Claude-first fresh-context Ralph Loop (`1 Slice = 1 fresh session`), and deterministic prompt-cache / MCP bloat hygiene at zero extra static session tokens.
 
 ### Added

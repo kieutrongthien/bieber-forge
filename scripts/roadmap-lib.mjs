@@ -11,6 +11,8 @@ export function parseRoadmap(markdown) {
   const statusMatch = stripMd(clean.match(/^Status:\s*(\S+)/mi)?.[1] ?? "").toLowerCase();
   const status = statusMatch === "approved" || statusMatch === "draft" ? statusMatch : "unknown";
 
+  const hasMilestonesSection = /^##\s+Milestones\b/mi.test(clean);
+  let inMilestones = !hasMilestonesSection;
   const milestones = [];
   let current = null;
   let headers = null;
@@ -18,11 +20,12 @@ export function parseRoadmap(markdown) {
   for (const rawLine of clean.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (/^#{1,2}\s/.test(line)) {
+      inMilestones = !hasMilestonesSection || /^##\s+Milestones\b/i.test(line);
       current = null;
       headers = null;
       continue;
     }
-    const heading = line.match(/^###\s+([A-Za-z0-9._-]+)\s*(?:[—–:-]\s*(.*))?$/);
+    const heading = inMilestones ? line.match(/^###\s+([A-Za-z0-9._-]+)\s*(?:[—–:-]\s*(.*))?$/) : null;
     if (heading) {
       current = { id: heading[1], title: (heading[2] ?? "").trim(), slices: [] };
       milestones.push(current);
@@ -30,7 +33,7 @@ export function parseRoadmap(markdown) {
       continue;
     }
     if (!current || !line.startsWith("|")) {
-      if (line && !line.startsWith("|")) headers = null;
+      headers = null;
       continue;
     }
     const cells = line.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());

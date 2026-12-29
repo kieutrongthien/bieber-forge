@@ -42,7 +42,12 @@ export const commit = (dir) => { git(dir, "add", "-A"); git(dir, "commit", "-qm"
 export function project(files = {}, { repo = true } = {}) {
   const dir = temp();
   put(dir, files);
-  if (repo) { git(dir, "init", "-q", "-b", "main"); if (Object.keys(files).length) commit(dir); }
+  if (repo) {
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "config", "user.name", "t");
+    git(dir, "config", "user.email", "t@t");
+    if (Object.keys(files).length) commit(dir);
+  }
   return dir;
 }
 
