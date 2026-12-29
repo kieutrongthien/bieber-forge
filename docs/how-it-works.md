@@ -10,7 +10,7 @@
 | Production readiness gate, release, rollback, incidents | `release` |
 | Upkeep of rules, setup, and factory hygiene | `learn` and `doctor` |
 | Every session, without `init` | The rules at the start (plus compact active handoff digest when present) |
-| All the time in a project that `init` prepared | The check hook, the format hook, the pre-compact handoff snapshot, and permission rules |
+| All the time in a project that `init` prepared | The check hook, the `PreToolUse` security guard, the format hook, the pre-compact handoff snapshot, and permission rules |
 
 ## The rules of every session
 
@@ -75,21 +75,27 @@ Visible unit tests live in the repository where the implementing agent can read 
 
 ## Autonomous fresh-context Ralph Loop (`scripts/factory-loop.mjs`)
 
-For multi-slice milestones where a single long session would accumulate context rot, `scripts/factory-loop.mjs` executes an approved `roadmap.md` **one Slice per fresh CLI session** across **Claude Code** (`claude -p`) and **OpenAI Codex** (`codex exec`), backed by `scripts/runner-adapters.mjs`, `scripts/worktree-lib.mjs`, and `scripts/loop-report.mjs`:
+For multi-slice milestones where a single long session would accumulate context rot, `scripts/factory-loop.mjs` executes an approved `roadmap.md` **one Slice per fresh CLI session** across **Claude Code** (`claude -p`) and **OpenAI Codex** (`codex exec`), backed by `scripts/dag-lib.mjs`, `scripts/runner-adapters.mjs` (async `spawn` with `AbortSignal`), `scripts/worktree-lib.mjs`, and `scripts/loop-report.mjs`:
 
-- **Hard preconditions:** Refuses `Status: draft` roadmaps, unknown milestones, invalid numeric caps, and dirty git working trees (unless `--allow-dirty` or `--worktree`).
-- **4-stage deterministic backpressure:** After each slice session, runs (1) the project check (`forge.json`), (2) zero-dependency architecture fitness (`forge-arch.mjs`: layer boundaries, `noCycles`, `maxFileLines`), (3) blind `forge-holdout.mjs --slice <id>`, and (4) for `large` slices, **1 independent structured-JSON `reviewer` pass** (`--json-schema` on Claude / `--output-schema` on Codex; supports cross-model review via `--reviewer-runner`). Failures roll back `done -> in_progress` in `roadmap.md` and feed only the concrete violation/symptom into the next retry prompt up to `--max-retries`.
+- **Hard preconditions:** Refuses `Status: draft` roadmaps, invalid roadmap DAGs (unknown dependencies or cycles), unknown milestones, invalid numeric caps, and dirty git working trees (unless `--allow-dirty`, `--worktree`, or `--parallel > 1`).
+- **6-stage deterministic backpressure:** After each slice session, runs (1) the project check (`forge.json`), (2) anti-reward-hacking test integrity (`forge-test-integrity.mjs`, plus optional `--mutate` diff-scoped mutation probing), (3) architecture fitness (`forge-arch.mjs`: layer boundaries, `noCycles`, `maxFileLines`), (4) UI craft gate (`forge-ui.mjs`), (5) blind `forge-holdout.mjs --slice <id>`, and (6) for `large` slices, **1 independent structured-JSON `reviewer` pass** (`--json-schema` on Claude / `--output-schema` on Codex; supports cross-model review via `--reviewer-runner`). Failures roll back `done -> in_progress` in `roadmap.md` and feed only the concrete violation/symptom into the next retry prompt up to `--max-retries`.
+- **Parallel DAG execution & Serial Merge Queue (`--parallel <N>`):** Reads optional `Depends` and `Paths` (path leases) columns from `roadmap.md` (empty `Paths` = exclusive repo lock for full backward compatibility). Runs up to `N` path-disjoint ready slices concurrently in short-lived worker worktrees (`forge-ui.mjs --static-only` inside workers), checks path-lease compliance, then merges slices sequentially on an isolated integration branch (`forge/<milestone>-<stamp>`) with post-merge re-checks (`check`, `arch`, full `ui` including `ui.command`, `holdout`), rolling back on conflict or regression and cleaning up every worker worktree/branch. Hard `--max-usd` reservation prevents concurrent spend overshoots, and fatal blocks abort in-flight siblings immediately via `AbortSignal` while preserving already-merged commits.
 - **Automatic quota failover (`--fallback codex|claude`):** When the primary runtime hits rate limits or quota exhaustion, the loop switches cleanly to the fallback runtime without losing `.claude/HANDOFF.md` or git state.
 - **Worktree isolation (`--worktree`, `--commit-slices`, `--rollback-on-fail`):** Runs the milestone inside `<gitCommonDir>/forge/worktrees/<milestone>-<stamp>` on a fresh local `forge/<milestone>-<stamp>` branch, safely copies gitignored files listed in `.worktreeinclude` (rejecting `..` and `.git` traversal), commits each verified slice cleanly, and leaves your main checkout untouched.
 - **Safety rails & telemetry:** Stops immediately (`exit 3`) on `State: blocked` in `.claude/HANDOFF.md`, enforces `--max-usd`, writes JSON run logs to `.git/forge/loop-runs/` (summarized with `scripts/loop-report.mjs` and `/bieber-forge:learn --from-loop`), and halts cleanly at `State: milestone_demo`.
 
-## Deterministic architecture fitness (`forge-arch.mjs`)
+## Runtime guard, test integrity, architecture & UI gates
 
-`templates/hooks/forge-arch.mjs` is copied into `.claude/hooks/forge-arch.mjs` by `apply.mjs` and enforces optional `"arch"` rules from `.claude/forge.json` (`layers` with `from`/`forbid`/`allow`, `noCycles`, `maxFileLines`, `ignore`) across JS/TS, Python, Go, Java, Kotlin, and PHP with zero external dependencies. It runs automatically inside `factory-loop.mjs` and the `/bieber-forge:release` Quality & Security Gate.
+All four deterministic gates live in `templates/hooks/`, import only `node:*` and `./forge-common.mjs`, and are installed by `apply.mjs`:
+
+- **`forge-guard.mjs` (`PreToolUse`, default on; disable with `apply.mjs --guard off`):** Blocks hardcoded API keys/private keys in `Write`/`Edit`/`MultiEdit`/`Bash`/`PowerShell` (never echoing the secret value), credential exfiltration combining `.env`/`~/.ssh`/`~/.aws`/`~/.kube` with network tools, and remote pipe-to-shell commands (`curl | bash`, `iwr | iex`) before execution (exit code `2`).
+- **`forge-test-integrity.mjs`:** Diffs against `--base <ref>` to block added `.skip`/`.only`/`t.Skip`/`@pytest.mark.skip`, net assertion drops or commented-out assertions in modified test files, and blanket `@ts-nocheck`/`@ts-ignore`/`eslint-disable`/`# noqa` suppressions. Opt-in `--mutate` runs a diff-scoped lightweight mutation probe (up to `maxMutants` single-line operator flips on changed source lines, restoring exact original bytes in `finally`) to verify tests catch real faults.
+- **`forge-arch.mjs`:** Enforces optional `"arch"` rules from `.claude/forge.json` (`layers` with `from`/`forbid`/`allow`, `noCycles`, `maxFileLines`, `ignore`) across JS/TS, Python, Go, Java, Kotlin, and PHP.
+- **`forge-ui.mjs`:** Enforces optional `"ui"` rules from `.claude/forge.json` (`ui-raw-color` outside `tokenFiles`, `ui-ai-slop`, `ui-a11y`, `ui-reduced-motion`) and optionally runs the project's own headless verification script (`ui.command`, skipped under `--static-only`).
 
 ## `release`
 
-Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`forge-arch.mjs` + `forge-holdout.mjs --all` + `audit.mjs`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
+Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quality/Security/`forge-test-integrity.mjs --base <last tag>` + `forge-arch.mjs` + `forge-ui.mjs` + `forge-holdout.mjs --all` + `audit.mjs`, Env & backward-compatible migrations, Observability & tested rollback, PO Go/No-Go sign-off) before anything leaves your machine. When production is broken, it stops the harm first and investigates root cause afterwards. Only the PO can start it.
 
 ## New and existing projects
 
@@ -198,6 +204,11 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `work-file-stale` | warning | A file in `docs/work/` (or `.claude/work/`) belongs to completed work |
 | `holdout-unprotected` | error | Repo-mode holdout directory (`holdout.mode === "repo"` or `.forge-holdouts/`) is missing hardened `permissions.deny` rules (`Read`, `Edit`, `Write`, `Bash`, `PowerShell`) in `.claude/settings.json` |
 | `arch-config-invalid` | error | The optional `arch` fitness block in `.claude/forge.json` has invalid types or malformed `layers` / `maxFileLines` rules |
+| `guard-config-invalid` | error | The optional `guard` block in `.claude/forge.json` has invalid types (`secrets`, `exfiltration`, `allowPaths`) |
+| `test-integrity-config-invalid` | error | The optional `testIntegrity` block in `.claude/forge.json` has invalid types or out-of-range `maxMutants` / `minKillRate` |
+| `ui-config-invalid` | error | The optional `ui` craft block in `.claude/forge.json` has invalid types or out-of-range `timeoutSeconds` |
+| `roadmap-dep-unknown` | error | A Slice in `roadmap.md` declares a `Depends` entry referencing an unknown Slice ID |
+| `roadmap-dag-cycle` | error | Slice `Depends` entries in `roadmap.md` contain a dependency cycle |
 | `mcp-bloat` | warning | Five or more active MCP servers are enabled, or an MCP server duplicates built-in local CLI tools (`git`, `github`, `filesystem`, `fs`, `shell`, `terminal`, `bash`, `command`). Reads server names only, never env values |
 | `cache-buster-in-instructions` | warning | Always-loaded instruction files (`AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`) contain volatile timestamps, current-commit headers, or `## Current Status` / `## Now` sections that bust prompt prefix caches |
 | `unscoped-rules-bloat` | warning | `.claude/rules/*.md` files without `paths:` frontmatter exceed 2,000 estimated tokens |

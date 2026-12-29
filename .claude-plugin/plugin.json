@@ -1,7 +1,7 @@
 {
   "name": "bieber-forge",
   "displayName": "Bieber Forge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "One plugin for the whole life of a software project: an interview until the goal is clear, work from acceptance checks to proof that it runs, releases with a way back, and hooks that stop broken work.",
   "author": {
     "name": "Bieber Kieu",

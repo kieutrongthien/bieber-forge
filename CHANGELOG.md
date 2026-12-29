@@ -4,6 +4,34 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+Version 0.7.0: Factory Shield, Parallel DAG Loop & UI Craft Gate — deterministic `PreToolUse` security guard (`forge-guard.mjs`), anti-reward-hacking test integrity & diff-scoped mutation gate (`forge-test-integrity.mjs`), parallel DAG slice execution with Serial Merge Queue (`dag-lib.mjs` + async `AbortSignal` adapters + `factory-loop.mjs --parallel`), and mechanical UI craft gate (`forge-ui.mjs`) at zero extra static session tokens (`572 / 600`).
+
+### Added
+
+- **Deterministic `PreToolUse` Security Guard (`templates/hooks/forge-guard.mjs`):**
+  - Blocks hardcoded secret writes (`sk-ant-`, `sk-`, `AKIA`, `ghp_`, `github_pat_`, `AIza`, Slack/Stripe tokens, private key blocks) across `Write`, `Edit`, `MultiEdit`, `Bash`, and `PowerShell` without ever echoing the matched secret value, while ignoring placeholders, `forge-guard-ignore`, and configured `guard.allowPaths`.
+  - Blocks credential exfiltration commands combining sensitive paths (`.env`, `~/.ssh`, `~/.aws/credentials`, `~/.kube/config`, `.npmrc`, `.pypirc`, `.netrc`, excluding `.env.example`/`.env.sample`) with network/transfer tools, plus remote pipe-to-shell commands (`curl | bash`, `iwr | iex`).
+  - Wired automatically by `scripts/apply.mjs` (disable via `--guard off` or `"guard": false`).
+- **Anti-Reward-Hacking Test Integrity & Diff-Scoped Mutation Gate (`templates/hooks/forge-test-integrity.mjs`):**
+  - Inspects git diff + untracked files against `--base` to catch skipped/focused tests (`.skip`, `.only`, `xit`, `@pytest.mark.skip`, `t.Skip`), net assertion removal or commented-out assertions in modified test files, and blanket lint/type suppressions (`@ts-nocheck`, `@ts-ignore`, blanket `/* eslint-disable */`, `# noqa`, `//nolint`), while allowing targeted rule disables and string literals.
+  - Opt-in `--mutate` (or `testIntegrity.mutate: true`) runs a diff-scoped lightweight mutation probe (up to `maxMutants` single-line operator flips on changed source lines, restoring exact original bytes including CRLF in `finally`) to verify tests catch real faults.
+- **Parallel DAG Slice Execution & Serial Merge Queue (`scripts/dag-lib.mjs`, `scripts/runner-adapters.mjs`, `scripts/worktree-lib.mjs`, `scripts/factory-loop.mjs`):**
+  - Extended `scripts/roadmap-lib.mjs` with optional `Depends` and `Paths` (path leases) columns and `markSliceStatus()`; slices without `Paths` acquire an exclusive repo lock for 100% backward compatibility.
+  - Upgraded `scripts/runner-adapters.mjs` from `spawnSync` to async `spawn` with `AbortSignal` and cross-platform process-tree cancellation.
+  - Added `--parallel <N>` and `--mutate` to `scripts/factory-loop.mjs`: runs up to `N` path-disjoint ready slices concurrently in short-lived worker worktrees, enforces path-lease compliance, enforces hard-cap `--max-usd` reservation, cancels siblings immediately on fatal blocks while preserving merged commits, and integrates slices sequentially via a Serial Merge Queue with post-merge re-checks and rollback.
+- **Mechanical UI Craft Gate (`templates/hooks/forge-ui.mjs`):**
+  - Zero-dependency static analyzer enforcing optional `.claude/forge.json -> ui` rules: `ui-raw-color` outside `tokenFiles` (ignoring `#anchor`, `#id`, JS `#private`, and comments), `ui-ai-slop` (Lorem Ipsum and default purple/indigo gradients), `ui-a11y` (`<img>`, clickable `<div>`/`<span>`, `role="dialog"`, icon-only `<button>`), `ui-reduced-motion`, plus optional project `ui.command` (skipped under `--static-only` in parallel workers).
+- **Audit, Telemetry & Skill Wiring:**
+  - Added `guard-config-invalid`, `test-integrity-config-invalid`, `ui-config-invalid`, `roadmap-dep-unknown`, and `roadmap-dag-cycle` checks in `scripts/audit.mjs`.
+  - Extended `scripts/loop-report.mjs` with `testIntegrity`, `ui`, and `postMerge` failure counters and recurring guard suggestions.
+  - Updated `/bieber-forge:design` and `/bieber-forge:release` (`forge-test-integrity.mjs --base <last tag>` and `forge-ui.mjs`).
+
+### Fixed
+
+- Fixed worktree path resolution in `scripts/factory-loop.mjs` so `forge-test-integrity.mjs`, `forge-arch.mjs`, `forge-ui.mjs`, and `forge-holdout.mjs` always pass `--dir <worktree>` instead of falling back to `CLAUDE_PROJECT_DIR` (`callerRoot`) when local hooks exist inside a worktree.
+
+## [0.6.0]
+
 Version 0.6.0: Factory Governance — deterministic architecture fitness (`forge-arch.mjs`), multi-runtime Claude/Codex adapters with automatic quota failover and structured JSON review verdicts, isolated `--worktree` execution with transactional slice commits, and grounded loop telemetry at zero extra static session tokens.
 
 ### Added
