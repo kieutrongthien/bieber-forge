@@ -3,7 +3,7 @@ name: release
 description: Run a production readiness gate and release finished work with a tested way back, or stop the harm when production is broken.
 disable-model-invocation: true
 argument-hint: "[version or target, or what is broken in production]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/trace-matrix.mjs" *)
 ---
 
 # Release, or roll back

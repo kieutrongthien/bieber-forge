@@ -11,6 +11,7 @@ import {
   createGeminiAdapter,
   isQuotaError,
   parseGeminiJson,
+  truncateUtf8Bytes,
 } from "../scripts/runner-adapters.mjs";
 import { git, project, put } from "./helpers.mjs";
 
@@ -132,6 +133,95 @@ test("parseGeminiJson review regressions: preserves error.status/code, plain-tex
   assert.ok(primitive.error, "JSON primitive must be rejected as invalid Gemini output");
   const arr = parseGeminiJson("[]", { status: 0, stderr: "", error: null }, 0.1);
   assert.ok(arr.error, "JSON array must be rejected as invalid Gemini output");
+});
+
+test("double-check regressions: boundedGitDiff blocks secrets & holdouts, truncateUtf8Bytes never corrupts multi-byte chars, parseGeminiJson preserves stderr+stdout tail quota errors, and unfenced/multi-fence verdicts parse cleanly (C1, I1, I2, I3)", async () => {
+  // I1: multi-byte UTF-8 boundary must never produce U+FFFD replacement char
+  for (const [input, maxBytes] of [["aéb", 3], ["a€b", 4], ["a😀b", 5], ["M1 — Core", 6], ["xé", 2]]) {
+    const out = truncateUtf8Bytes(input, maxBytes);
+    assert.ok(!out.includes("\uFFFD"), `UTF-8 corruption on ${JSON.stringify(input)} @ ${maxBytes}: ${JSON.stringify(out)}`);
+  }
+
+  // I2: benign stderr startup noise must not hide stdout quota error; verbose stderr must preserve tail quota error
+  const stderrNoise = parseGeminiJson("Error: 429 RESOURCE_EXHAUSTED", { status: 1, stderr: "Loaded cached credentials.\n", error: null }, 0.2);
+  assert.equal(isQuotaError(stderrNoise.error), true, `stderr noise hid stdout quota error: ${stderrNoise.error}`);
+  const longStderr = parseGeminiJson("", { status: 1, stderr: `${"init log line ".repeat(45)}\n429 RESOURCE_EXHAUSTED: quota limit`, error: null }, 0.2);
+  assert.equal(isQuotaError(longStderr.error), true, `head-only slice clipped tail quota error: ${longStderr.error}`);
+
+  // C1 + I3: secrets & repo holdouts (tracked & untracked) never enter Gemini reviewer stdin; unfenced & multi-fence JSON verdicts parse as ready
+  const dir = project({
+    "src/a.js": "export const a = 1;\n",
+    ".env.production": "DB_PASS=initial\n",
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", holdout: { mode: "repo", dir: "qa/holdouts" } }),
+  });
+  const baseCommit = git(dir, "rev-parse", "HEAD").trim();
+  put(dir, {
+    "src/a.js": "export const a = 2;\n",
+    ".env": "API_KEY=SECRET_UNTRACKED_ENV_999\n",
+    ".env.production": "DB_PASS=SECRET_TRACKED_ENV_888\n",
+    ".env.example": "API_KEY=example_safe_111\n",
+    "id_rsa": "PRIVATE_KEY_SECRET_666\n",
+    ".forge-holdouts/manifest.json": '{"oracle":"HIDDEN_HOLDOUT_DEFAULT_777"}\n',
+    "qa/holdouts/manifest.json": '{"oracle":"HIDDEN_HOLDOUT_CUSTOM_555"}\n',
+    "packages/web/node_modules/pkg/index.js": "export const dep = 'NESTED_NODE_MODULES_444';\n",
+  });
+
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-fake-gemini-dc-"));
+  const oldBin = process.env.GEMINI_BIN;
+  const capturedPath = path.join(binDir, "captured-stdin.txt");
+  try {
+    const fakeJs = path.join(binDir, "fake-gemini.mjs");
+    fs.writeFileSync(
+      fakeJs,
+      `import fs from "node:fs";
+const stdin = fs.readFileSync(0, "utf8");
+fs.writeFileSync(${JSON.stringify(capturedPath)}, stdin);
+const mode = process.env.FAKE_VERDICT_MODE || "unfenced";
+const verdict = JSON.stringify({ verdict: "ready", summary: "ok", blockingFindings: [] });
+const response = mode === "multi"
+  ? "\`\`\`json\\n" + verdict + "\\n\`\`\`\\nRun:\\n\`\`\`sh\\nnpm test\\n\`\`\`"
+  : "Review complete:\\n" + verdict;
+process.stdout.write(JSON.stringify({ response, stats: { promptTokens: 20, responseTokens: 10 } }));
+`,
+    );
+    let binPath;
+    if (process.platform === "win32") {
+      binPath = path.join(binDir, "fake-gemini.cmd");
+      fs.writeFileSync(binPath, '@node "%~dp0\\fake-gemini.mjs" %*\r\n');
+    } else {
+      binPath = path.join(binDir, "fake-gemini.sh");
+      fs.writeFileSync(binPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
+    }
+    process.env.GEMINI_BIN = binPath;
+
+    const adapter = createGeminiAdapter({ model: "pro" });
+    process.env.FAKE_VERDICT_MODE = "unfenced";
+    const r1 = await adapter.runReviewer({ dir, slice: { id: "S1.1", goal: "Update a" }, baseCommit });
+    assert.equal(r1.ready, true, `unfenced JSON verdict must parse as ready: ${r1.findings}`);
+
+    const stdin = fs.readFileSync(capturedPath, "utf8");
+    assert.ok(stdin.includes("export const a = 2;"), "normal source diff must be included");
+    assert.ok(stdin.includes("example_safe_111"), ".env.example should stay allowed");
+    for (const secret of [
+      "SECRET_UNTRACKED_ENV_999",
+      "SECRET_TRACKED_ENV_888",
+      "PRIVATE_KEY_SECRET_666",
+      "HIDDEN_HOLDOUT_DEFAULT_777",
+      "HIDDEN_HOLDOUT_CUSTOM_555",
+      "NESTED_NODE_MODULES_444",
+    ]) {
+      assert.ok(!stdin.includes(secret), `boundedGitDiff leaked forbidden content: ${secret}`);
+    }
+
+    process.env.FAKE_VERDICT_MODE = "multi";
+    const r2 = await adapter.runReviewer({ dir, slice: { id: "S1.1", goal: "Update a" }, baseCommit });
+    assert.equal(r2.ready, true, `multi-fence response with trailing shell block must still extract json verdict: ${r2.findings}`);
+  } finally {
+    if (oldBin === undefined) delete process.env.GEMINI_BIN;
+    else process.env.GEMINI_BIN = oldBin;
+    delete process.env.FAKE_VERDICT_MODE;
+    fs.rmSync(binDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
 });
 
 test("createFailoverAdapter executes 3-hop claude -> codex -> gemini failover and strips Claude model override on cross-runtime hops", async () => {

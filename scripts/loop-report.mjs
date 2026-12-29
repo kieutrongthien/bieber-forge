@@ -75,9 +75,10 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
     symptomCounts.set(key, prev);
   };
 
+  const memTargets = all ? inMemory : inMemory.slice(-1);
   const sources = [
     ...targets.map((name) => ({ kind: "file", name })),
-    ...inMemory.map((data) => ({ kind: "memory", data })),
+    ...memTargets.map((data) => ({ kind: "memory", data })),
   ];
 
   for (const [idx, src] of sources.entries()) {

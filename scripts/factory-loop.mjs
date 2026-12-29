@@ -1207,13 +1207,15 @@ async function runCli() {
   if (!["same", ...VALID_RUNNERS].includes(v["reviewer-runner"])) throw new Error(`--reviewer-runner must be same, claude, codex, or gemini, got "${v["reviewer-runner"]}"`);
 
   const claudeDefaultModel = v.runner === "claude" ? (v.model || "sonnet") : "sonnet";
+  const codexDefaultModel = v.runner === "codex" ? (v.model ?? v["codex-model"] ?? null) : (v["codex-model"] ?? null);
+  const geminiDefaultModel = v.runner === "gemini" ? (v.model ?? v["gemini-model"] ?? null) : (v["gemini-model"] ?? null);
   const adapterCache = new Map();
   const makeAdapter = (name) => {
     if (adapterCache.has(name)) return adapterCache.get(name);
     const created = name === "codex"
-      ? createCodexAdapter({ model: v["codex-model"] ?? null, reviewerModel: v["codex-model"] ?? null })
+      ? createCodexAdapter({ model: codexDefaultModel, reviewerModel: codexDefaultModel })
       : name === "gemini"
-        ? createGeminiAdapter({ model: v["gemini-model"] ?? null, reviewerModel: v["gemini-model"] ?? null })
+        ? createGeminiAdapter({ model: geminiDefaultModel, reviewerModel: geminiDefaultModel })
         : createClaudeAdapter({ model: claudeDefaultModel, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
     adapterCache.set(name, created);
     return created;

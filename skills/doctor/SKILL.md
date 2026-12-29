@@ -2,7 +2,7 @@
 name: doctor
 description: Audit the agent setup and factory artifacts of a project for dead references, stale handoffs, unmapped requirements, missing checks, and readable secrets, then fix what the user approves.
 disable-model-invocation: true
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/trace-matrix.mjs" *)
 ---
 
 # Check the setup and factory hygiene

@@ -267,6 +267,14 @@ function parseTrailingJson(stdout) {
   return null;
 }
 
+function capErrorText(raw, limit = 400) {
+  const s = String(raw ?? "").trim();
+  if (s.length <= limit) return s;
+  const head = 180;
+  const tail = Math.max(40, limit - head - 5);
+  return `${s.slice(0, head)} ... ${s.slice(-tail)}`;
+}
+
 /** Parses `gemini -p "" --output-format json` stdout (supports both flat `stats` and nested `stats.models` shapes). */
 export function parseGeminiJson(stdout, r, seconds) {
   const parsed = parseTrailingJson(stdout);
@@ -294,45 +302,118 @@ export function parseGeminiJson(stdout, r, seconds) {
       : ([parsed.error.status, parsed.error.code, parsed.error.message].filter((x) => x !== undefined && x !== null && String(x).trim() !== "").join(": ")
         || JSON.stringify(parsed.error)))
     : null;
-  const errMsg = r.error?.message || parsedErr || (r.status !== 0 ? (r.stderr || text || String(stdout ?? "").trim() || "gemini failed") : (!parsed ? "invalid gemini JSON output" : null));
+  let nonZeroErr = null;
+  if (r.status !== 0) {
+    const parts = [...new Set([String(r.stderr ?? "").trim(), (text || String(stdout ?? "")).trim()].filter(Boolean))];
+    nonZeroErr = parts.join("\n") || "gemini failed";
+  }
+  const errMsg = r.error?.message || parsedErr || nonZeroErr || (!parsed ? "invalid gemini JSON output" : null);
   return {
     usd: 0,
     seconds,
     tokens,
     text,
-    error: errMsg ? String(errMsg).slice(0, 400) : null,
+    error: errMsg ? capErrorText(errMsg, 400) : null,
   };
 }
 
 function stripJsonFence(raw) {
   const s = String(raw ?? "").trim();
-  const full = s.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
-  if (full) return full[1].trim();
-  const blocks = [...s.matchAll(/```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```/gi)];
-  return blocks.length ? blocks.at(-1)[1].trim() : s;
+  const blocks = [...s.matchAll(/```([^\n`]*)\r?\n([\s\S]*?)\r?\n```/gi)];
+  if (!blocks.length) return s;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const tag = blocks[i][1].trim().toLowerCase();
+    const body = blocks[i][2].trim();
+    if (tag === "json" || body.startsWith("{")) return body;
+  }
+  return blocks.at(-1)[2].trim();
 }
 
-function truncateUtf8Bytes(text, maxBytes) {
-  const buf = Buffer.from(text, "utf8");
-  if (buf.length <= maxBytes) return text;
-  let end = maxBytes;
+export function truncateUtf8Bytes(text, maxBytes) {
+  const cap = Math.max(0, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : 0);
+  const buf = Buffer.from(String(text ?? ""), "utf8");
+  if (buf.length <= cap) return String(text ?? "");
+  let end = cap;
   while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
-  if (end > 0) {
-    const lead = buf[end - 1];
-    const seqLen = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
-    if (end - 1 + seqLen > maxBytes) end--;
-  }
   let sliced = buf.subarray(0, end).toString("utf8");
   const lastNl = sliced.lastIndexOf("\n");
   if (lastNl > Math.floor(sliced.length * 0.6)) sliced = sliced.slice(0, lastNl);
-  return `${sliced}\n... [diff truncated at ${maxBytes} bytes]`;
+  return `${sliced}\n... [diff truncated at ${cap} bytes]`;
 }
 
-const SKIP_UNTRACKED_RE = /^(?:node_modules|\.git|dist|build|\.next|vendor|target)\/|^\.claude\/HANDOFF\.md$/i;
+const SENSITIVE_DIFF_RE = [
+  /(?:^|\/)(?:node_modules|\.git|dist|build|\.next|vendor|target)\//i,
+  /(?:^|\/)\.claude\/HANDOFF\.md$/i,
+  /(?:^|\/)\.env(?!\.(?:example|sample|template|dist)$)(?:\..+)?$/i,
+  /(?:^|\/)(?:id_(?:rsa|ed25519|ecdsa|dsa)|\.(?:npmrc|pypirc|netrc))$/i,
+  /\.(?:pem|key|p12|pfx)$/i,
+  /(?:^|\/)\.forge-holdouts(?:\/|$)/i,
+];
+
+function readRepoHoldoutDir(cwd) {
+  for (const name of ["forge.local.json", "forge.json"]) {
+    const p = path.join(cwd, ".claude", name);
+    if (!fs.existsSync(p)) continue;
+    try {
+      const cfg = JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
+      if (cfg?.holdout?.mode === "repo" && typeof cfg.holdout.dir === "string" && cfg.holdout.dir.trim()) {
+        return cfg.holdout.dir.trim().replace(/\\/g, "/").replace(/^\.\/+|\/+$/g, "");
+      }
+    } catch { /* ignore invalid config */ }
+  }
+  return null;
+}
+
+function isExcludedDiffPath(rel, repoHoldoutDir) {
+  const norm = String(rel ?? "").replace(/\\/g, "/").replace(/^\.\/+/, "");
+  if (!norm) return true;
+  if (SENSITIVE_DIFF_RE.some((re) => re.test(norm))) return true;
+  if (repoHoldoutDir && (norm === repoHoldoutDir || norm.startsWith(`${repoHoldoutDir}/`))) return true;
+  return false;
+}
+
+function filterSensitiveDiffSections(diffText, repoHoldoutDir) {
+  if (!diffText) return "";
+  const sections = diffText.split(/(?=^diff --git )/m);
+  return sections.filter((sec) => {
+    const m = sec.match(/^diff --git a\/(.+?) b\/(.+?)\r?$/m);
+    if (!m) return true;
+    const aPath = m[1].replace(/^"|"$/g, "");
+    const bPath = m[2].replace(/^"|"$/g, "");
+    return !isExcludedDiffPath(aPath, repoHoldoutDir) && !isExcludedDiffPath(bPath, repoHoldoutDir);
+  }).join("");
+}
+
+function diffExcludes(repoHoldoutDir) {
+  const specs = [
+    ".",
+    ":(exclude,glob)**/node_modules/**",
+    ":(exclude,glob)**/.claude/HANDOFF.md",
+    ":(exclude,glob)**/.forge-holdouts/**",
+    ":(exclude,glob)**/.env",
+    ":(exclude,glob)**/.env.local",
+    ":(exclude,glob)**/.env.production",
+    ":(exclude,glob)**/*.pem",
+    ":(exclude,glob)**/*.key",
+    ":(exclude,glob)**/*.p12",
+    ":(exclude,glob)**/*.pfx",
+    ":(exclude,glob)**/id_rsa",
+    ":(exclude,glob)**/id_ed25519",
+    ":(exclude,glob)**/id_ecdsa",
+    ":(exclude,glob)**/id_dsa",
+    ":(exclude,glob)**/.npmrc",
+    ":(exclude,glob)**/.pypirc",
+    ":(exclude,glob)**/.netrc",
+  ];
+  if (repoHoldoutDir) specs.push(`:(exclude)${repoHoldoutDir}`);
+  return specs;
+}
 
 function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
   const ref = baseCommit || "HEAD~1";
-  const r = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--no-color", ref, "--", "."], {
+  const repoHoldoutDir = readRepoHoldoutDir(cwd);
+  const pathspecs = diffExcludes(repoHoldoutDir);
+  const r = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--no-color", ref, "--", ...pathspecs], {
     cwd,
     encoding: "utf8",
     windowsHide: true,
@@ -340,7 +421,7 @@ function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
   });
   let out = "";
   if (r.error?.code === "ENOBUFS") {
-    const stat = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--stat", "--no-color", ref, "--", "."], {
+    const stat = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--stat", "--no-color", ref, "--", ...pathspecs], {
       cwd,
       encoding: "utf8",
       windowsHide: true,
@@ -348,11 +429,12 @@ function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
     });
     out = `${(stat.stdout ?? "").trim()}\n... [diff exceeded buffer; showing --stat summary]`;
   } else if (r.status === 0 && r.stdout) {
-    out = r.stdout;
+    out = filterSensitiveDiffSections(r.stdout, repoHoldoutDir);
   }
 
-  // Include newly created (untracked) files so pre-commit plan-mode reviews see the full slice diff.
-  const ls = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", "."], {
+  // Include newly created (untracked) files so pre-commit plan-mode reviews see the full slice diff,
+  // while strictly excluding secrets, keys, repo holdouts, and build/dependency folders.
+  const ls = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", ...pathspecs], {
     cwd,
     encoding: "utf8",
     windowsHide: true,
@@ -364,7 +446,7 @@ function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
     for (const rawFile of ls.stdout.split("\0")) {
       if (!rawFile || budgetLeft <= 0) continue;
       const rel = rawFile.replace(/\\/g, "/");
-      if (SKIP_UNTRACKED_RE.test(rel)) continue;
+      if (isExcludedDiffPath(rel, repoHoldoutDir)) continue;
       const full = path.resolve(cwd, rel);
       try {
         const st = fs.lstatSync(full);
@@ -500,9 +582,8 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
       const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, "read-only", REVIEW_SCHEMA, signal);
       if (res.aborted) return { runtime: "codex", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "codex", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
-      let structured = null;
       const cleanText = stripJsonFence(res.text);
-      try { if (cleanText.startsWith("{")) structured = JSON.parse(cleanText); } catch { /* fallback to parser */ }
+      const structured = parseTrailingJson(cleanText);
       const verdict = parseReviewVerdict(structured, cleanText);
       return { runtime: "codex", model: targetModel || null, ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
     },
@@ -537,9 +618,8 @@ export function createGeminiAdapter({ model = null, reviewerModel = null, approv
       const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, embeddedDiff }), targetModel, reviewerApprovalMode, signal);
       if (res.aborted) return { runtime: "gemini", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "gemini", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
-      let structured = null;
       const cleanText = stripJsonFence(res.text);
-      try { if (cleanText.startsWith("{")) structured = JSON.parse(cleanText); } catch { /* fallback to parser */ }
+      const structured = parseTrailingJson(cleanText);
       const verdict = parseReviewVerdict(structured, cleanText);
       return { runtime: "gemini", model: targetModel || null, ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
     },

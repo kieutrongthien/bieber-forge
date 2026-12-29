@@ -389,7 +389,12 @@ function findCycles(graph) {
  */
 export function buildImportGraph(root, { ignore = [] } = {}) {
   const absRoot = real(path.resolve(root));
-  const allFiles = listSourceFiles(absRoot).sort();
+  const insideRoot = (rel) => {
+    const rf = real(path.resolve(absRoot, rel));
+    const back = path.relative(absRoot, rf);
+    return Boolean(back) && !back.startsWith("..") && !path.isAbsolute(back);
+  };
+  const allFiles = listSourceFiles(absRoot).filter(insideRoot).sort();
   const isIgnored = matcher(ignore);
   const files = allFiles.filter((f) => !isIgnored(f));
   const fileSet = new Set(allFiles);

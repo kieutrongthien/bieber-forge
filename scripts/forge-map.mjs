@@ -237,9 +237,10 @@ export function buildRepoMap(dir, { paths = [], files = [], depth = 1, maxTokens
     let syms = [];
     try {
       const full = path.resolve(root, rel);
-      const back = path.relative(root, full);
+      const realFull = real(full);
+      const back = path.relative(root, realFull);
       if (back && !back.startsWith("..") && !path.isAbsolute(back)) {
-        const content = fs.readFileSync(full, "utf8");
+        const content = fs.readFileSync(realFull, "utf8");
         syms = extractExports(content, path.extname(rel).toLowerCase());
       }
     } catch { /* ignore unreadable */ }

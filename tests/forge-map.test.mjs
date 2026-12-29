@@ -141,4 +141,13 @@ test("forge-map review regressions: blocks out-of-repo relative import read, sup
   assert.equal(cliBrace.code, 0, cliBrace.err);
   assert.ok(cliBrace.json().focusFiles.includes("src/api/index.js"));
   assert.ok(cliBrace.json().focusFiles.includes("src/core/service.kt"));
+
+  // I4: symlink pointing outside repo root must never be read by buildImportGraph or buildRepoMap
+  const symPath = path.join(dir, "src", "api", "ext-link.js");
+  let linked = false;
+  try { fs.symlinkSync(outsideFile, symPath); linked = true; } catch { /* Windows without symlink privilege */ }
+  if (linked) {
+    const mapWithLink = buildRepoMap(dir, { paths: ["src/api/**"], depth: 1, maxTokens: 1000 });
+    assert.ok(!mapWithLink.markdown.includes("TOP_SECRET_EXTERNAL_SYMBOL"), "symlink outside repo must NEVER be read");
+  }
 });
