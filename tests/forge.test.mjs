@@ -704,3 +704,154 @@ test("audit v0.7: validates guard, testIntegrity, and ui configs and flags roadm
   }
 });
 
+test("v0.8: apply --gemini syncs GEMINI.md idempotently in shared mode and rejects personal mode", () => {
+  const dir = project({ "a.js": "1\n", "AGENTS.md": "# App\n", "CLAUDE.md": "@AGENTS.md\n" });
+  const r1 = apply(dir, "--mode", "shared", "--check", "true", "--gemini");
+  assert.ok(fs.existsSync(path.join(dir, "GEMINI.md")), "GEMINI.md should be created");
+  assert.equal(fs.readFileSync(path.join(dir, "GEMINI.md"), "utf8").trim(), "@AGENTS.md");
+  assert.ok(r1.files.some((f) => f.file === "GEMINI.md" && f.change === "create"));
+
+  // Existing user content in GEMINI.md is preserved when appending @AGENTS.md, and repeat run is idempotent.
+  const existing = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "GEMINI.md": "# Custom Gemini Notes\nKeep answers concise.\n",
+  });
+  const r2 = apply(existing, "--mode", "shared", "--check", "true", "--gemini");
+  const content2 = fs.readFileSync(path.join(existing, "GEMINI.md"), "utf8");
+  assert.match(content2, /# Custom Gemini Notes/);
+  assert.match(content2, /Keep answers concise\./);
+  assert.match(content2, /(?:^|\r?\n)@AGENTS\.md(?:\r?\n|$)/);
+  assert.ok(r2.files.some((f) => f.file === "GEMINI.md" && f.change === "update"));
+
+  const r3 = apply(existing, "--mode", "shared", "--gemini");
+  assert.equal(fs.readFileSync(path.join(existing, "GEMINI.md"), "utf8"), content2);
+  assert.ok(r3.files.some((f) => f.file === "GEMINI.md" && f.change === "same"));
+
+  // Personal mode rejects --gemini cleanly.
+  const pers = project({ "a.js": "1\n" });
+  const fail = run(ROOT, script("apply.mjs"), ["--dir", pers, "--mode", "personal", "--check", "true", "--gemini"]);
+  assert.notEqual(fail.code, 0, "apply --gemini must fail in personal mode");
+  assert.match(fail.err + fail.out, /shared/i);
+});
+
+test("v0.8: audit detects gemini-md-unlinked, arch-dir-undocumented (ignoring broad src/**), and req-done-untested", () => {
+  // 1. gemini-md-unlinked
+  const gProj = project({
+    "a.js": "1\n",
+    "AGENTS.md": "# App\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "GEMINI.md": "# Gemini rules only\n",
+  });
+  apply(gProj, "--mode", "shared", "--check", "true");
+  assert.ok(codes(gProj, "error").includes("gemini-md-unlinked"), `expected gemini-md-unlinked: ${JSON.stringify(audit(gProj).findings)}`);
+  apply(gProj, "--mode", "shared", "--gemini");
+  assert.ok(!codes(gProj, "error").includes("gemini-md-unlinked"), "linked GEMINI.md must clear gemini-md-unlinked");
+
+  // 2. arch-dir-undocumented: new src/billing/ (>= 2 source files) flagged even with broad src/** layer rule
+  const archProj = project({
+    "AGENTS.md": "# App\nSee [arch](docs/architecture.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/architecture.md": "# Architecture\nModules: `src/core/` handles domain logic.\n",
+    "src/core/a.js": "export const a = 1;\n",
+    "src/core/b.js": "export const b = 2;\n",
+    "src/billing/invoice.js": "export const inv = 1;\n",
+    "src/billing/tax.js": "export const tax = 2;\n",
+  });
+  apply(archProj, "--mode", "shared", "--check", "true");
+  put(archProj, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "true" },
+      arch: {
+        layers: [
+          { from: "src/**", forbid: ["tests/**"] },
+          { from: "src/core/**", forbid: ["src/infra/**"] },
+        ],
+      },
+    }),
+  });
+  const archWarn = audit(archProj).findings.filter((f) => f.code === "arch-dir-undocumented");
+  assert.equal(archWarn.length, 1, `expected only src/billing flagged: ${JSON.stringify(archWarn)}`);
+  assert.equal(archWarn[0].file, "src/billing");
+
+  // Clears when specifically named in arch.layers
+  put(archProj, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "true" },
+      arch: {
+        layers: [
+          { from: "src/core/**", forbid: ["src/infra/**"] },
+          { from: "src/billing/**", forbid: ["src/infra/**"] },
+        ],
+      },
+    }),
+  });
+  assert.ok(!codes(archProj, "warn").includes("arch-dir-undocumented"), "specific arch.layers entry must clear warning");
+
+  // Clears when excluded via arch.ignore
+  put(archProj, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "true" },
+      arch: {
+        ignore: ["src/billing/**"],
+        layers: [{ from: "src/core/**", forbid: ["src/infra/**"] }],
+      },
+    }),
+  });
+  assert.ok(!codes(archProj, "warn").includes("arch-dir-undocumented"), "arch.ignore must clear warning");
+
+  // Clears when documented in docs/architecture.md
+  put(archProj, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "true" },
+      arch: { layers: [{ from: "src/core/**", forbid: ["src/infra/**"] }] },
+    }),
+    "docs/architecture.md": "# Architecture\nModules: `src/core/` and `src/billing/`.\n",
+  });
+  assert.ok(!codes(archProj, "warn").includes("arch-dir-undocumented"), "mentioning src/billing in architecture.md must clear warning");
+
+  // 3. req-done-untested: done slice with feat(S1.1): commit touching zero test files, zero holdouts, zero passing loop runs
+  const traceProj = project({
+    "AGENTS.md": "# App\nSee [roadmap](docs/roadmap.md)\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "docs/project-brief.md": "# Brief\nStatus: confirmed 2026-12-29\n- REQ-01: Checkout flow\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Requirements | Risk | Status |\n| --- | --- | --- | --- | --- |\n| S1.1 | Checkout | REQ-01 | medium | done |\n`,
+  });
+  apply(traceProj, "--mode", "shared", "--check", "true");
+  put(traceProj, { "src/checkout.js": "export const total = () => 10;\n" });
+  git(traceProj, "add", "src/checkout.js");
+  git(traceProj, "commit", "-m", "feat(S1.1): implement checkout without tests");
+
+  const untested = audit(traceProj).findings.filter((f) => f.code === "req-done-untested");
+  assert.equal(untested.length, 1, `expected req-done-untested for S1.1: ${JSON.stringify(audit(traceProj).findings)}`);
+  assert.match(untested[0].message, /S1\.1/);
+
+  // Clears once a feat(S1.1): commit touches a test file
+  put(traceProj, { "tests/checkout.test.mjs": "import assert from 'node:assert'; assert.ok(true);\n" });
+  git(traceProj, "add", "tests/checkout.test.mjs");
+  git(traceProj, "commit", "-m", "feat(S1.1): add checkout unit test");
+  assert.ok(!codes(traceProj, "warn").includes("req-done-untested"), "adding test file in S1.1 commit must clear req-done-untested");
+
+  // 4. Review regressions (I13, M5): arch-dir-undocumented ignores src/__tests__/ & src/__mocks__/, and apply --prepare --gemini does not write GEMINI.md
+  put(archProj, {
+    "src/__tests__/a.test.js": "export const t1 = 1;\n",
+    "src/__tests__/b.test.js": "export const t2 = 2;\n",
+    "src/__mocks__/m1.js": "export const m1 = 1;\n",
+    "src/__mocks__/m2.js": "export const m2 = 2;\n",
+  });
+  assert.ok(!codes(archProj, "warn").includes("arch-dir-undocumented"), "src/__tests__ and src/__mocks__ must not trigger arch-dir-undocumented");
+
+  const prepProj = project({ "a.js": "1\n", "AGENTS.md": "# App\n" });
+  apply(prepProj, "--mode", "shared", "--prepare", "--gemini");
+  assert.ok(!fs.existsSync(path.join(prepProj, "GEMINI.md")), "--prepare --gemini must not write GEMINI.md yet");
+});
+

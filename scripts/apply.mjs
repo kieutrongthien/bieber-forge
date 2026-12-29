@@ -17,6 +17,7 @@
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
 //     --protect-branch <name>         the agent does not push to it. Repeatable
+//     --gemini                        create or append @AGENTS.md in GEMINI.md (shared mode only)
 //     --no-attribution  --dry-run
 import fs from "node:fs";
 import path from "node:path";
@@ -102,7 +103,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
+      handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -114,6 +115,7 @@ main(() => {
   if (!["shared", "personal"].includes(mode)) throw new Error("--mode must be shared or personal");
   const personal = mode === "personal";
   if (personal && git(dir, "rev-parse", "--git-dir") === null) throw new Error("personal mode needs a git repository, because it hides the setup from git");
+  if (v.gemini && personal) throw new Error("--gemini is only supported in shared mode because GEMINI.md is a shared project file");
   const goingShared = !personal && Boolean(before.local);
 
   // 1. The plugin's own settings.
@@ -214,6 +216,20 @@ main(() => {
     const rel = `.claude/hooks/${f}`;
     if (personal && git(dir, "ls-files", "--error-unmatch", "--", rel) !== null) continue; // the team's copy
     write(rel, readText(path.join(TEMPLATES, f)));
+  }
+  if (v.gemini && !v.prepare) {
+    const geminiPath = path.join(dir, "GEMINI.md");
+    const agentsPath = path.join(dir, "AGENTS.md");
+    const sameFile = (() => { try { return fs.realpathSync.native(geminiPath) === fs.realpathSync.native(agentsPath); } catch { return false; } })();
+    const oldGemini = readText(geminiPath);
+    const eol = oldGemini?.includes("\r\n") ? "\r\n" : "\n";
+    const alreadyLinked = sameFile || (oldGemini !== null && /(?:^|\s)@(?:\.\/)?AGENTS\.md\b/m.test(oldGemini));
+    const nextGemini = oldGemini === null
+      ? `@AGENTS.md${eol}`
+      : alreadyLinked
+        ? oldGemini
+        : `${oldGemini}${oldGemini && !oldGemini.endsWith("\n") ? eol : ""}@AGENTS.md${eol}`;
+    write("GEMINI.md", nextGemini);
   }
 
   if (!personal && hidden !== null && !dry) {

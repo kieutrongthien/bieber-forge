@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Bieber Kieu
 
-// Multi-runtime CLI RunnerAdapters (Claude Code + OpenAI Codex) with structured JSON review
-// verdicts and automatic quota/rate-limit failover. Zero dependencies.
+// Multi-runtime CLI RunnerAdapters (Claude Code + OpenAI Codex + Gemini CLI) with structured
+// JSON review verdicts and multi-hop automatic quota/rate-limit failover. Zero dependencies.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -39,7 +39,7 @@ export const REVIEW_SCHEMA = {
   },
 };
 
-const QUOTA_PATTERNS = /rate[_\s-]*limit|quota[_\s-]*exceeded|insufficient[_\s-]*quota|usage[_\s-]*limit|hit your.*limit|overloaded[_\s-]*error|\b429\b|too many requests|capacity exhausted/i;
+const QUOTA_PATTERNS = /rate[_\s-]*limit|quota[_\s-]*exceeded|insufficient[_\s-]*quota|usage[_\s-]*limit|hit your.*limit|overloaded[_\s-]*error|resource[_\s-]*exhausted|\b429\b|too many requests|capacity exhausted/i;
 
 /** Returns true when a runner error string indicates quota/rate-limit/capacity exhaustion. */
 export function isQuotaError(errorText) {
@@ -137,6 +137,7 @@ function spawnBinAsync({ bin, useShell, prefixArgs = [] }, args, { cwd, input, e
     let stderr = "";
     let settled = false;
     let aborted = false;
+    let timedOut = false;
     let errObj = null;
 
     const finish = (status) => {
@@ -144,11 +145,12 @@ function spawnBinAsync({ bin, useShell, prefixArgs = [] }, args, { cwd, input, e
       settled = true;
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
-      resolve({ status, stdout, stderr, error: errObj, aborted });
+      resolve({ status, stdout, stderr, error: errObj, aborted, timedOut });
     };
 
     const terminate = (reason, isAbort) => {
       if (isAbort) aborted = true;
+      else timedOut = true;
       if (!errObj) errObj = new Error(reason);
       killTree(child.pid, "SIGTERM");
       setTimeout(() => {
@@ -192,19 +194,35 @@ export function parseClaudeResult(r, seconds) {
   let parsed = null;
   try { if (r.stdout?.trim()) parsed = JSON.parse(r.stdout); } catch { /* non-JSON output */ }
   const usd = Number.isFinite(parsed?.total_cost_usd) ? parsed.total_cost_usd : 0;
+  const u = parsed?.usage;
+  const cachedInput = Number(u?.cache_read_input_tokens) || 0;
+  const cacheCreationInput = Number(u?.cache_creation_input_tokens) || 0;
+  const tokens = (u && typeof u === "object")
+    ? {
+      input: (Number(u.input_tokens) || 0) + cachedInput + cacheCreationInput,
+      cachedInput,
+      cacheCreationInput,
+      output: Number(u.output_tokens) || 0,
+    }
+    : null;
+  const timedOutMeta = r.timedOut ? { timedOut: true } : {};
   if (r.error || r.status !== 0) {
     return {
       usd,
       seconds,
+      ...(tokens ? { tokens } : {}),
+      ...timedOutMeta,
       text: String(parsed?.result ?? ""),
       structuredOutput: parsed?.structured_output ?? null,
       error: (r.error?.message || parsed?.result || parsed?.subtype || r.stderr || r.stdout || "claude failed").slice(0, 400),
     };
   }
-  if (!parsed) return { usd: 0, seconds, text: "", structuredOutput: null, error: "invalid claude JSON output" };
+  if (!parsed) return { usd: 0, seconds, ...timedOutMeta, text: "", structuredOutput: null, error: "invalid claude JSON output" };
   return {
     usd,
     seconds,
+    ...(tokens ? { tokens } : {}),
+    ...timedOutMeta,
     text: String(parsed.result ?? ""),
     structuredOutput: parsed.structured_output ?? null,
     error: parsed.is_error ? (String(parsed.result || "").trim() || parsed.subtype || "claude session error") : null,
@@ -241,9 +259,231 @@ export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
     usd: 0,
     seconds,
     tokens,
+    ...(r.timedOut ? { timedOut: true } : {}),
     text: lastText,
     error: errMsg ? String(errMsg).slice(0, 400) : null,
   };
+}
+
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+function parseTrailingJson(stdout) {
+  const raw = String(stdout ?? "").trim();
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (isPlainObject(v)) return v;
+  } catch { /* scan for trailing JSON object */ }
+  const lines = raw.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const candidate = lines.slice(i).join("\n").trim();
+    if (!candidate.startsWith("{")) continue;
+    try {
+      const v = JSON.parse(candidate);
+      if (isPlainObject(v)) return v;
+    } catch { /* keep scanning upward */ }
+  }
+  return null;
+}
+
+function capErrorText(raw, limit = 400) {
+  const s = String(raw ?? "").trim();
+  if (s.length <= limit) return s;
+  const head = 180;
+  const tail = Math.max(40, limit - head - 5);
+  return `${s.slice(0, head)} ... ${s.slice(-tail)}`;
+}
+
+/** Parses `gemini -p "" --output-format json` stdout (supports both flat `stats` and nested `stats.models` shapes). */
+export function parseGeminiJson(stdout, r, seconds) {
+  const parsed = parseTrailingJson(stdout);
+  const tokens = { input: 0, cachedInput: 0, output: 0 };
+  const st = parsed?.stats;
+  if (st && typeof st === "object") {
+    if (st.models && typeof st.models === "object") {
+      for (const m of Object.values(st.models)) {
+        const t = m?.tokens;
+        if (!t || typeof t !== "object") continue;
+        tokens.input += Number(t.prompt ?? t.input ?? 0) || 0;
+        tokens.cachedInput += Number(t.cached ?? t.cachedInput ?? 0) || 0;
+        tokens.output += (Number(t.candidates ?? t.output ?? 0) || 0) + (Number(t.thoughts ?? 0) || 0);
+      }
+    } else {
+      tokens.input = Number(st.promptTokens ?? st.inputTokens ?? 0) || 0;
+      tokens.cachedInput = Number(st.cachedTokens ?? st.cachedInputTokens ?? 0) || 0;
+      tokens.output = (Number(st.responseTokens ?? st.outputTokens ?? 0) || 0) + (Number(st.thoughtsTokens ?? 0) || 0);
+    }
+  }
+  const text = String(parsed?.response ?? "");
+  const parsedErr = parsed?.error
+    ? (typeof parsed.error === "string"
+      ? parsed.error
+      : ([parsed.error.status, parsed.error.code, parsed.error.message].filter((x) => x !== undefined && x !== null && String(x).trim() !== "").join(": ")
+        || JSON.stringify(parsed.error)))
+    : null;
+  let nonZeroErr = null;
+  if (r.status !== 0) {
+    const parts = [...new Set([String(r.stderr ?? "").trim(), (text || String(stdout ?? "")).trim()].filter(Boolean))];
+    nonZeroErr = parts.join("\n") || "gemini failed";
+  }
+  const errMsg = r.error?.message || parsedErr || nonZeroErr || (!parsed ? "invalid gemini JSON output" : null);
+  return {
+    usd: 0,
+    seconds,
+    tokens,
+    ...(r.timedOut ? { timedOut: true } : {}),
+    text,
+    error: errMsg ? capErrorText(errMsg, 400) : null,
+  };
+}
+
+function stripJsonFence(raw) {
+  const s = String(raw ?? "").trim();
+  const blocks = [...s.matchAll(/```([^\n`]*)\r?\n([\s\S]*?)\r?\n```/gi)];
+  if (!blocks.length) return s;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const tag = blocks[i][1].trim().toLowerCase();
+    const body = blocks[i][2].trim();
+    if (tag === "json" || body.startsWith("{")) return body;
+  }
+  return blocks.at(-1)[2].trim();
+}
+
+export function truncateUtf8Bytes(text, maxBytes) {
+  const cap = Math.max(0, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : 0);
+  const buf = Buffer.from(String(text ?? ""), "utf8");
+  if (buf.length <= cap) return String(text ?? "");
+  let end = cap;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  let sliced = buf.subarray(0, end).toString("utf8");
+  const lastNl = sliced.lastIndexOf("\n");
+  if (lastNl > Math.floor(sliced.length * 0.6)) sliced = sliced.slice(0, lastNl);
+  return `${sliced}\n... [diff truncated at ${cap} bytes]`;
+}
+
+const SENSITIVE_DIFF_RE = [
+  /(?:^|\/)(?:node_modules|\.git|dist|build|\.next|vendor|target)\//i,
+  /(?:^|\/)\.claude\/HANDOFF\.md$/i,
+  /(?:^|\/)\.env(?!\.(?:example|sample|template|dist)$)(?:\..+)?$/i,
+  /(?:^|\/)(?:id_(?:rsa|ed25519|ecdsa|dsa)|\.(?:npmrc|pypirc|netrc))$/i,
+  /\.(?:pem|key|p12|pfx)$/i,
+  /(?:^|\/)\.forge-holdouts(?:\/|$)/i,
+];
+
+function readRepoHoldoutDir(cwd) {
+  for (const name of ["forge.local.json", "forge.json"]) {
+    const p = path.join(cwd, ".claude", name);
+    if (!fs.existsSync(p)) continue;
+    try {
+      const cfg = JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
+      if (cfg?.holdout?.mode === "repo" && typeof cfg.holdout.dir === "string" && cfg.holdout.dir.trim()) {
+        return cfg.holdout.dir.trim().replace(/\\/g, "/").replace(/^\.\/+|\/+$/g, "");
+      }
+    } catch { /* ignore invalid config */ }
+  }
+  return null;
+}
+
+function isExcludedDiffPath(rel, repoHoldoutDir) {
+  const norm = String(rel ?? "").replace(/\\/g, "/").replace(/^\.\/+/, "");
+  if (!norm) return true;
+  if (SENSITIVE_DIFF_RE.some((re) => re.test(norm))) return true;
+  if (repoHoldoutDir && (norm === repoHoldoutDir || norm.startsWith(`${repoHoldoutDir}/`))) return true;
+  return false;
+}
+
+function filterSensitiveDiffSections(diffText, repoHoldoutDir) {
+  if (!diffText) return "";
+  const sections = diffText.split(/(?=^diff --git )/m);
+  return sections.filter((sec) => {
+    const m = sec.match(/^diff --git a\/(.+?) b\/(.+?)\r?$/m);
+    if (!m) return true;
+    const aPath = m[1].replace(/^"|"$/g, "");
+    const bPath = m[2].replace(/^"|"$/g, "");
+    return !isExcludedDiffPath(aPath, repoHoldoutDir) && !isExcludedDiffPath(bPath, repoHoldoutDir);
+  }).join("");
+}
+
+function diffExcludes(repoHoldoutDir) {
+  const specs = [
+    ".",
+    ":(exclude,glob)**/node_modules/**",
+    ":(exclude,glob)**/.claude/HANDOFF.md",
+    ":(exclude,glob)**/.forge-holdouts/**",
+    ":(exclude,glob)**/.env",
+    ":(exclude,glob)**/.env.local",
+    ":(exclude,glob)**/.env.production",
+    ":(exclude,glob)**/*.pem",
+    ":(exclude,glob)**/*.key",
+    ":(exclude,glob)**/*.p12",
+    ":(exclude,glob)**/*.pfx",
+    ":(exclude,glob)**/id_rsa",
+    ":(exclude,glob)**/id_ed25519",
+    ":(exclude,glob)**/id_ecdsa",
+    ":(exclude,glob)**/id_dsa",
+    ":(exclude,glob)**/.npmrc",
+    ":(exclude,glob)**/.pypirc",
+    ":(exclude,glob)**/.netrc",
+  ];
+  if (repoHoldoutDir) specs.push(`:(exclude)${repoHoldoutDir}`);
+  return specs;
+}
+
+function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
+  const ref = baseCommit || "HEAD~1";
+  const repoHoldoutDir = readRepoHoldoutDir(cwd);
+  const pathspecs = diffExcludes(repoHoldoutDir);
+  const r = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--no-color", ref, "--", ...pathspecs], {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 1 << 24,
+  });
+  let out = "";
+  if (r.error?.code === "ENOBUFS") {
+    const stat = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--stat", "--no-color", ref, "--", ...pathspecs], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 1 << 20,
+    });
+    out = `${(stat.stdout ?? "").trim()}\n... [diff exceeded buffer; showing --stat summary]`;
+  } else if (r.status === 0 && r.stdout) {
+    out = filterSensitiveDiffSections(r.stdout, repoHoldoutDir);
+  }
+
+  // Include newly created (untracked) files so pre-commit plan-mode reviews see the full slice diff,
+  // while strictly excluding secrets, keys, repo holdouts, and build/dependency folders.
+  const ls = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", ...pathspecs], {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 1 << 20,
+  });
+  if (ls.status === 0 && ls.stdout) {
+    const extraParts = [];
+    let budgetLeft = Math.max(0, maxBytes - Buffer.byteLength(out, "utf8"));
+    for (const rawFile of ls.stdout.split("\0")) {
+      if (!rawFile || budgetLeft <= 0) continue;
+      const rel = rawFile.replace(/\\/g, "/");
+      if (isExcludedDiffPath(rel, repoHoldoutDir)) continue;
+      const full = path.resolve(cwd, rel);
+      try {
+        const st = fs.lstatSync(full);
+        if (!st.isFile() || st.size > 1 << 20) continue;
+        const rawBuf = fs.readFileSync(full);
+        if (rawBuf.subarray(0, 8192).includes(0)) continue;
+        const body = rawBuf.toString("utf8").split(/\r?\n/).map((line) => `+${line}`).join("\n");
+        const block = `diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n${body}\n`;
+        extraParts.push(block);
+        budgetLeft -= Buffer.byteLength(block, "utf8");
+      } catch { /* ignore unreadable */ }
+    }
+    if (extraParts.length) out = out ? `${out.replace(/\s*$/, "\n")}${extraParts.join("")}` : extraParts.join("");
+  }
+
+  if (!out) return "";
+  return truncateUtf8Bytes(out, maxBytes);
 }
 
 /** Validates structured JSON review output first; falls back to strict anchored text line only if structured output is null. */
@@ -273,11 +513,16 @@ export function parseReviewVerdict(structuredOutput, rawText) {
   return { ready, findings: ready ? "" : text.slice(-2000) };
 }
 
-const buildReviewerPrompt = ({ slice, baseCommit }) => [
-  `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
-  "Do not modify any files.",
-  'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings (use null for file when a finding is not file-specific).',
-].join("\n\n");
+const buildReviewerPrompt = ({ slice, baseCommit, contextMap = "", embeddedDiff = "" }) => {
+  const parts = [
+    `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
+    "Do not modify any files.",
+    'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings (use null for file when a finding is not file-specific).',
+  ];
+  if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
+  if (embeddedDiff) parts.push(`## Git Diff (${baseCommit || "HEAD~1"}..working-tree)\n\n\`\`\`diff\n${embeddedDiff}\n\`\`\``);
+  return parts.join("\n\n");
+};
 
 /** Claude Code CLI RunnerAdapter (supports --json-schema for structured reviews). */
 export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
@@ -298,19 +543,20 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
     const r = await spawnBinAsync(resolved, args, {
       cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, env, signal,
     });
-    if (r.aborted) return { runtime: "claude", usd: 0, seconds: (Date.now() - started) / 1000, text: "", structuredOutput: null, error: "aborted", aborted: true };
-    return { runtime: "claude", ...parseClaudeResult(r, (Date.now() - started) / 1000) };
+    if (r.aborted) return { runtime: "claude", model: targetModel, usd: 0, seconds: (Date.now() - started) / 1000, text: "", structuredOutput: null, error: "aborted", aborted: true };
+    return { runtime: "claude", model: targetModel, ...parseClaudeResult(r, (Date.now() - started) / 1000) };
   };
 
   return {
     name: "claude",
-    runSlice: ({ dir, prompt, maxUsd, signal }) => invoke(dir, prompt, model, maxUsd, permissionMode, null, signal),
-    runReviewer: async ({ dir, slice, baseCommit, maxUsd, signal }) => {
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
-      if (res.aborted) return { runtime: "claude", ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "claude", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
+    runSlice: ({ dir, prompt, maxUsd, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel || model, maxUsd, permissionMode, null, signal),
+    runReviewer: async ({ dir, slice, baseCommit, maxUsd, model: overrideModel, contextMap, signal }) => {
+      const targetModel = overrideModel || reviewerModel;
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
+      if (res.aborted) return { runtime: "claude", model: targetModel, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
+      if (res.error) return { runtime: "claude", model: targetModel, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, ...(res.tokens ? { tokens: res.tokens } : {}), ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const verdict = parseReviewVerdict(res.structuredOutput, res.text);
-      return { runtime: "claude", ...verdict, usd: res.usd, seconds: res.seconds, error: null };
+      return { runtime: "claude", model: targetModel, ...verdict, usd: res.usd, seconds: res.seconds, ...(res.tokens ? { tokens: res.tokens } : {}), error: null };
     },
   };
 }
@@ -340,9 +586,9 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
         cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, signal,
         env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
       });
-      if (r.aborted) return { runtime: "codex", usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
+      if (r.aborted) return { runtime: "codex", model: targetModel || null, usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
       const lastMsg = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
-      return { runtime: "codex", ...parseCodexJsonl(r.stdout, lastMsg, r, (Date.now() - started) / 1000) };
+      return { runtime: "codex", model: targetModel || null, ...parseCodexJsonl(r.stdout, lastMsg, r, (Date.now() - started) / 1000) };
     } finally {
       try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
     }
@@ -350,60 +596,135 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
 
   return {
     name: "codex",
-    runSlice: ({ dir, prompt, signal }) => invoke(dir, prompt, model, sandbox, null, signal),
-    runReviewer: async ({ dir, slice, baseCommit, signal }) => {
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel || model, "read-only", REVIEW_SCHEMA, signal);
-      if (res.aborted) return { runtime: "codex", ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "codex", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
-      let structured = null;
-      try { if (res.text.trim().startsWith("{")) structured = JSON.parse(res.text); } catch { /* fallback to parser */ }
-      const verdict = parseReviewVerdict(structured, res.text);
-      return { runtime: "codex", ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
+    runSlice: ({ dir, prompt, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel ?? model, sandbox, null, signal),
+    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, signal }) => {
+      const targetModel = overrideModel ?? reviewerModel ?? model;
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, "read-only", REVIEW_SCHEMA, signal);
+      if (res.aborted) return { runtime: "codex", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
+      if (res.error) return { runtime: "codex", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
+      const cleanText = stripJsonFence(res.text);
+      const structured = parseTrailingJson(cleanText);
+      const verdict = parseReviewVerdict(structured, cleanText);
+      return { runtime: "codex", model: targetModel || null, ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
     },
   };
 }
 
-/** Wraps primary + optional fallback adapter (plus cross-model reviewer) with automatic quota failover. */
-export function createFailoverAdapter({ primary, fallback = null, reviewerPrimary = null, reviewerFallback = undefined }) {
+/** Google Gemini CLI RunnerAdapter (`gemini -p "" --output-format json --approval-mode ...`). */
+export function createGeminiAdapter({ model = null, reviewerModel = null, approvalMode = "yolo", reviewerApprovalMode = "plan", timeoutMs = 1800000 } = {}) {
+  const invoke = async (cwd, prompt, targetModel, modeFlag, signal = null) => {
+    const started = Date.now();
+    const resolved = resolveBin("GEMINI_BIN", "gemini");
+    const args = ["-p", "", "--output-format", "json", "--approval-mode", modeFlag];
+    if (targetModel) args.push("-m", targetModel);
+    const r = await spawnBinAsync(resolved, args, {
+      cwd,
+      input: prompt,
+      timeout: timeoutMs,
+      maxBuffer: 1 << 27,
+      signal,
+      env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+    });
+    if (r.aborted) return { runtime: "gemini", model: targetModel || null, usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
+    return { runtime: "gemini", model: targetModel || null, ...parseGeminiJson(r.stdout, r, (Date.now() - started) / 1000) };
+  };
+
+  return {
+    name: "gemini",
+    runSlice: ({ dir, prompt, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel ?? model, approvalMode, signal),
+    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, signal }) => {
+      const targetModel = overrideModel ?? reviewerModel ?? model;
+      const embeddedDiff = boundedGitDiff(dir, baseCommit);
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, embeddedDiff }), targetModel, reviewerApprovalMode, signal);
+      if (res.aborted) return { runtime: "gemini", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
+      if (res.error) return { runtime: "gemini", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
+      const cleanText = stripJsonFence(res.text);
+      const structured = parseTrailingJson(cleanText);
+      const verdict = parseReviewVerdict(structured, cleanText);
+      return { runtime: "gemini", model: targetModel || null, ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
+    },
+  };
+}
+
+/** Wraps primary + ordered fallback adapter chain (plus cross-model reviewer) with automatic quota failover and cross-runtime model stripping. */
+export function createFailoverAdapter({ primary, fallback = null, fallbacks = null, reviewerPrimary = null, reviewerFallback = undefined, reviewerFallbacks = undefined }) {
+  const dedupe = (list) => {
+    const seen = new Set();
+    const out = [];
+    for (const a of list) {
+      if (!a || seen.has(a)) continue;
+      seen.add(a);
+      out.push(a);
+    }
+    return out;
+  };
+  const sliceFallbacks = Array.isArray(fallbacks) ? fallbacks.filter(Boolean) : (fallback ? [fallback] : []);
+  const sliceChain = dedupe([primary, ...sliceFallbacks]);
+
   const revPrimary = reviewerPrimary || primary;
   const sameAsPrimary = revPrimary === primary || (Boolean(revPrimary?.name) && revPrimary.name === primary?.name);
-  const revFallback = reviewerFallback !== undefined
-    ? reviewerFallback
-    : (fallback ? (sameAsPrimary ? fallback : primary) : null);
+  let revFallbackList;
+  if (Array.isArray(reviewerFallbacks)) revFallbackList = reviewerFallbacks.filter(Boolean);
+  else if (reviewerFallback !== undefined) revFallbackList = reviewerFallback ? [reviewerFallback] : [];
+  else if (sliceFallbacks.length) revFallbackList = sameAsPrimary ? sliceFallbacks : [primary, ...sliceFallbacks];
+  else revFallbackList = [];
+  const revChain = dedupe([revPrimary, ...revFallbackList]);
+
+  const runChain = async (chain, method, ctx) => {
+    const firstAdapter = chain[0];
+    const firstName = firstAdapter?.name || "primary";
+    let totalUsd = 0;
+    let totalSeconds = 0;
+    const totalTokens = { input: 0, cachedInput: 0, output: 0 };
+    let hasTokens = false;
+    let anyTimedOut = false;
+    const attempted = [];
+    let primaryError = null;
+
+    for (let i = 0; i < chain.length; i++) {
+      const adapter = chain[i];
+      const runtimeName = adapter.name || `runtime-${i}`;
+      // Strip primary-runtime model override when crossing into a different runtime adapter.
+      const callCtx = i > 0 && adapter.name !== firstAdapter.name && ctx && "model" in ctx
+        ? { ...ctx, model: undefined }
+        : ctx;
+      const res = await adapter[method](callCtx);
+      const effectiveRuntime = res?.runtime || runtimeName;
+      attempted.push(effectiveRuntime);
+      totalUsd += res?.usd ?? 0;
+      totalSeconds += res?.seconds ?? 0;
+      if (res?.tokens && typeof res.tokens === "object") {
+        hasTokens = true;
+        totalTokens.input += Number(res.tokens.input) || 0;
+        totalTokens.cachedInput += Number(res.tokens.cachedInput) || 0;
+        totalTokens.output += Number(res.tokens.output) || 0;
+      }
+      if (res?.timedOut) anyTimedOut = true;
+
+      const stop = i === chain.length - 1 || res?.aborted || ctx?.signal?.aborted || !res?.error || !isQuotaError(res.error);
+      if (stop) {
+        if (i === 0) return { runtime: effectiveRuntime, ...res };
+        return {
+          ...res,
+          usd: totalUsd,
+          seconds: totalSeconds,
+          ...(hasTokens ? { tokens: totalTokens } : {}),
+          ...(anyTimedOut ? { timedOut: true } : {}),
+          runtime: effectiveRuntime,
+          failoverFrom: firstName,
+          failoverTo: effectiveRuntime,
+          failoverChain: attempted,
+          primaryError,
+        };
+      }
+      if (i === 0) primaryError = res.error;
+    }
+    return { runtime: firstName, error: "no adapter available", usd: 0, seconds: 0 };
+  };
 
   return {
     name: primary.name || "primary",
-    async runSlice(ctx) {
-      const first = await primary.runSlice(ctx);
-      if (first?.aborted || ctx?.signal?.aborted || !first?.error || !fallback || !isQuotaError(first.error)) {
-        return { runtime: first?.runtime || primary.name || "primary", ...first };
-      }
-      const second = await fallback.runSlice(ctx);
-      return {
-        ...second,
-        usd: (first.usd ?? 0) + (second?.usd ?? 0),
-        seconds: (first.seconds ?? 0) + (second?.seconds ?? 0),
-        runtime: second?.runtime || fallback.name || "fallback",
-        failoverFrom: first.runtime || primary.name || "primary",
-        failoverTo: second?.runtime || fallback.name || "fallback",
-        primaryError: first.error,
-      };
-    },
-    async runReviewer(ctx) {
-      const first = await revPrimary.runReviewer(ctx);
-      if (first?.aborted || ctx?.signal?.aborted || !first?.error || !revFallback || !isQuotaError(first.error)) {
-        return { runtime: first?.runtime || revPrimary.name || "primary", ...first };
-      }
-      const second = await revFallback.runReviewer(ctx);
-      return {
-        ...second,
-        usd: (first.usd ?? 0) + (second?.usd ?? 0),
-        seconds: (first.seconds ?? 0) + (second?.seconds ?? 0),
-        runtime: second?.runtime || revFallback.name || "fallback",
-        failoverFrom: first.runtime || revPrimary.name || "primary",
-        failoverTo: second?.runtime || revFallback.name || "fallback",
-        primaryError: first.error,
-      };
-    },
+    runSlice: (ctx) => runChain(sliceChain, "runSlice", ctx),
+    runReviewer: (ctx) => runChain(revChain, "runReviewer", ctx),
   };
 }

@@ -123,7 +123,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.6 is early. The scripts, hooks, architecture fitness checker, blind holdout runner, Claude/Codex failover Ralph Loop with worktree isolation, loop telemetry reporter, and factory/cache/MCP hygiene checks have automated tests (`npm test`).
+Version 0.8 is early. The scripts, hooks, security guard, test-integrity gate, architecture & UI gates, blind holdout runner, tri-runtime failover Ralph Loop (`claude` / `codex` / `gemini`) with parallel DAG execution and worktree isolation, blast-radius repo maps, PO demo bundles, and hygiene checks have automated tests (`npm test`).
 
 - **34 unseen small tasks (Haiku 5.5):** Bieber Forge **91.2%** (45/68 perfect) vs No plugin **89.2%** (31/52) vs Superpowers 7.1.0 **86.2%** (29/60).
 - **3 unseen hard multi-constraint factory cases (`evals-factory-hard/`, Sonnet, `--no-shell`, 18 runs):** Bieber Forge 0.6.0 **96%** (5/6 perfect, **0/20 code-bug misses**, \$0.28) vs No plugin **96%** (5/6, 1/20 code-bug miss, \$0.23) vs Superpowers 7.1.0 **42%** (2/6, \$0.17 — stalled in `brainstorming` on approved specs). Full tables and Layer 2 full-Bash 2-session continuity numbers are in [docs/design.md](docs/design.md#hard-multi-constraint-factory-benchmark-on-sonnet-v060).
@@ -140,9 +140,9 @@ The lead over Superpowers is larger than the noise. The lead over no plugin is n
 
 Known limits:
 
-- The interview, `work` and `release` have not been used in a real project yet.
-- It has not been compared on Sonnet or Opus, or on work that takes several sessions.
-- Permission rules match the text of a command. They stop slips, not a determined workaround. Protect `main` on the server.
+- The interview, `work`, `release`, and `factory-loop.mjs` have not yet been validated end-to-end on a real production project.
+- Measured on Haiku 5.5 (34 small tasks) and Sonnet (3 hard factory cases + 2-session continuity chain); not yet benchmarked on Opus, or on full multi-slice autonomous loops (v0.7/v0.8 additions still need comparative benchmarks).
+- Permission rules, `forge-guard.mjs`, and external holdouts are guardrails against accidental slips and overfitting—not OS-level security sandboxes. Protect `main` on the server and use OS/container sandboxing for adversarial isolation.
 - The check hook is only as good as the check command of the project, and it works only in Claude Code. For people with other tools, CI is the guard.
 
 ## Contributing

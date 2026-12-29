@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { apply, project, put, run, temp } from "./helpers.mjs";
+import { apply, project, put, ROOT, run, script, temp } from "./helpers.mjs";
 import { holdoutDir, locate } from "../templates/hooks/forge-common.mjs";
 
 const runHoldout = (dir, args = [], env = {}) =>
   run(dir, path.join(dir, ".claude/hooks/forge-holdout.mjs"), args, { env });
+const runAdmin = (dir, args = [], env = {}) =>
+  run(ROOT, script("holdout-admin.mjs"), ["--dir", dir, ...args], { env });
 
 test("forge-holdout runs external scenarios, passes when green, and returns ONLY symptomOnFail on failure without leaking stderr/paths", () => {
   const holdoutHome = temp("holdout-home");
@@ -51,8 +53,16 @@ test("forge-holdout runs external scenarios, passes when green, and returns ONLY
   assert.doesNotMatch(blind.out + blind.err, /SECRET_STDERR_PATH/, "blind mode must NEVER leak stderr");
   assert.doesNotMatch(blind.out + blind.err, /check\.mjs/, "blind mode must NEVER leak scenario script names");
 
-  // --reveal exposes raw failure output for human PO debugging.
-  const revealed = runHoldout(dir, ["--slice", "S1.1", "--reveal", "--json"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
+  // Installed project hook MUST reject --reveal and --print-dir so agents cannot leak output or paths.
+  const deniedReveal = runHoldout(dir, ["--slice", "S1.1", "--reveal", "--json"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
+  assert.notEqual(deniedReveal.code, 0, "installed forge-holdout.mjs must reject --reveal");
+  assert.doesNotMatch(deniedReveal.out + deniedReveal.err, /SECRET_ASSERTION_CODE_LINE_42/);
+  const deniedDir = runHoldout(dir, ["--print-dir"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
+  assert.notEqual(deniedDir.code, 0, "installed forge-holdout.mjs must reject --print-dir");
+  assert.doesNotMatch(deniedDir.out + deniedDir.err, new RegExp(holdoutHome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+
+  // Plugin-side PO admin utility exposes raw failure output for human PO debugging.
+  const revealed = runAdmin(dir, ["--slice", "S1.1", "--json"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
   assert.equal(revealed.code, 2);
   assert.match(revealed.json().results[0].output, /SECRET_ASSERTION_CODE_LINE_42/);
 });
@@ -95,7 +105,7 @@ test("forge-holdout returns status empty (exit 0) when missing and exit 1 on inv
   assert.equal(bad.code, 1);
 });
 
-test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, supports --print-dir --reveal, runs unscoped scenarios, and flags bad forge.json (C2, I9, I10)", () => {
+test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, rejects --print-dir (delegating to holdout-admin), runs unscoped scenarios, and flags bad forge.json (C2, I9, I10)", () => {
   const holdoutHome = temp("holdout-c2");
   const otherRepo = project({ "other.js": "1\n" });
   const dir = project({ "a.js": "1\n" });
@@ -117,10 +127,10 @@ test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, supports --print-dir --r
   assert.equal(foreign.code, 2, "must run target repo holdout even when foreign CLAUDE_PROJECT_DIR is set");
   assert.equal(foreign.json().results[0].id, "H-UNSCOPED");
 
-  // --print-dir requires --reveal so blind runs cannot probe paths.
+  // Installed hook rejects --print-dir; plugin-side holdout-admin.mjs prints the resolved holdout directory for PO authoring.
   const printBlind = runHoldout(dir, ["--print-dir"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
   assert.equal(printBlind.code, 1);
-  const printReveal = runHoldout(dir, ["--print-dir", "--reveal"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
+  const printReveal = runAdmin(dir, ["--print-dir"], { BIEBER_FORGE_HOLDOUT_HOME: holdoutHome });
   assert.equal(printReveal.code, 0, printReveal.err);
   assert.equal(printReveal.out.trim(), path.join(dir, ".forge-holdouts"));
 
@@ -186,7 +196,7 @@ test("forge-holdout --all skips malformed null entries cleanly and caps revealed
       scenarios: [null, { id: "H-1", req: "REQ-01", command: "node -e \"console.log('X'.repeat(9000)); process.exit(1)\"", symptomOnFail: "Too big" }],
     }),
   });
-  const res = runHoldout(dir, ["--all", "--reveal", "--json"]);
+  const res = runAdmin(dir, ["--all", "--json"]);
   assert.equal(res.code, 2, res.err);
   const data = res.json();
   assert.equal(data.total, 1);

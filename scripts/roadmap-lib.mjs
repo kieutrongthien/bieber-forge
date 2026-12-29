@@ -91,7 +91,8 @@ export function parseRoadmap(markdown) {
     };
     const id = stripMd(colExact(["slice", "slice id"]));
     if (!id) continue;
-    const reqs = [...new Set(colIncludes("requirement").match(/\bREQ-\d+\b/g) ?? [])];
+    const reqCell = colIncludes("requirement") || colExact(["req", "reqs"]);
+    const reqs = [...new Set(reqCell.match(/\bREQ-\d+\b/g) ?? [])];
     const depends = parseListCell(colExact(["depends", "depends on", "dependencies"]));
     const paths = parsePathsCell(colExact(["paths", "path leases", "files", "scope"]));
     current.slices.push({

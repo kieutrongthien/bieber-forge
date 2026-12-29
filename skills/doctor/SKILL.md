@@ -2,7 +2,7 @@
 name: doctor
 description: Audit the agent setup and factory artifacts of a project for dead references, stale handoffs, unmapped requirements, missing checks, and readable secrets, then fix what the user approves.
 disable-model-invocation: true
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/trace-matrix.mjs" *)
 ---
 
 # Check the setup and factory hygiene
@@ -24,6 +24,9 @@ Talk to the user in the language they write in.
    - `mcp-bloat`: show which MCP servers add upfront schema token tax or duplicate local CLI tools (`git`, `github`, `filesystem`, `shell`), and propose disabling unused ones in project settings.
    - `cache-buster-in-instructions`: move volatile timestamps, commit SHAs, or `## Current Status` / `## Now` blocks out of `AGENTS.md`/`CLAUDE.md` into `.claude/HANDOFF.md` so prefix prompt caching hits cleanly.
    - `unscoped-rules-bloat`: add `paths:` frontmatter to `.claude/rules/*.md` files that only apply to one area, or move reference detail into `docs/`.
+   - `gemini-md-unlinked`: run `apply.mjs --dir . --gemini` (shared mode) or add `@AGENTS.md` to `GEMINI.md` so Gemini CLI / Antigravity reads project instructions.
+   - `arch-dir-undocumented`: document the new source subdirectory in `architecture.md`, add a specific rule in `.claude/forge.json -> arch.layers`, or exclude it in `arch.ignore`.
+   - `req-done-untested`: add tests for the done slice (a holdout scenario counts only after it passed in a loop run) and verify coverage with `node "${CLAUDE_PLUGIN_ROOT}/scripts/trace-matrix.mjs" --dir .`.
 4. **No check is wired:** find the command that proves the project works, run it, and offer to wire it only if it passes: `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --check "<command>"` (with `--mode shared` or `--mode personal` if `mode` is `null`; ask which). Then break something on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, see exit code 2, and undo it.
 5. **Hooks are older than the plugin (including `forge-handoff.mjs`):** run `apply.mjs --dir . --dry-run`. If it reports hook files as `create` or `update`, offer to run it for real.
 6. Compare `project-brief.md` with what the project has become. A goal or rule that changed is a question for the PO, not a silent edit.

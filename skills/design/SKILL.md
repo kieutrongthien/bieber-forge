@@ -3,7 +3,7 @@ name: design
 description: Turn a confirmed project brief into a clean system architecture (SOLID, DRY, patterns), an anti-AI-slop UI design system with a PO-approved visual prototype, and a milestone/slice roadmap traced to REQ-xx IDs.
 disable-model-invocation: true
 argument-hint: "[optional focus, e.g. milestone or redesign area]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/forge-map.mjs" *)
 ---
 
 # Architect, design system, and roadmap
@@ -32,7 +32,7 @@ Read [references/architecture.md](references/architecture.md) and write `archite
 - Search current official documentation before choosing frameworks or libraries; cite primary links in ADRs.
 - Define strict layer boundaries and dependency direction (SOLID), authoritative domain truth (pragmatic DRY), and only the Design Patterns justified by concrete `REQ-xx` items.
 - When layer rules or module size limits are clear, encode them under `"arch"` in `.claude/forge.json` (or `forge.local.json`) so `.claude/hooks/forge-arch.mjs` enforces them deterministically.
-- For existing (brownfield) projects, read the real codebase first and document current hotspots vs target incremental boundaries.
+- For existing (brownfield) projects, run `node "${CLAUDE_PLUGIN_ROOT}/scripts/forge-map.mjs" --dir . --max-tokens 2000` (if available) and read the real codebase first to map exported symbols, import coupling, and current hotspots vs target incremental boundaries.
 
 ## 3. UI design system & PO visual prototype (skip if headless/API/CLI)
 
@@ -52,7 +52,7 @@ Read [references/roadmap.md](references/roadmap.md) and write `roadmap.md` from 
 
 ## 5. Wire links & verify
 
-1. Link the new living docs (`architecture.md`, `design-system.md` if created, `roadmap.md`) inside the `Read when needed` table of `AGENTS.md` (shared) or `CLAUDE.local.md` and `AGENTS.override.md` (personal, if present) so Claude Code, Codex, and Antigravity all discover them automatically.
+1. Link the new living docs (`architecture.md`, `design-system.md` if created, `roadmap.md`) inside the `Read when needed` table of `AGENTS.md` (shared) or `CLAUDE.local.md` and `AGENTS.override.md` (personal, if present) so Claude Code, Codex, and Antigravity all discover them automatically. In shared mode, if the team also uses Gemini CLI or Antigravity, run `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --gemini` so `GEMINI.md` imports `@AGENTS.md`.
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` and fix any error or `factory-doc-unlinked` / `roadmap-req-orphan` warning.
 
 ## 6. PO approval gate
@@ -67,6 +67,6 @@ Ask one question: **Is this design and roadmap approved to begin autonomous slic
 Only **after** a clear yes:
 1. Set `Status: approved <date>` on `architecture.md`, `design-system.md` (if present), and `roadmap.md`.
 2. Initialize `.claude/HANDOFF.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`).
-3. For high-accuracy or risky milestones, offer `/bieber-forge:holdout` so the PO can author hidden holdout scenarios before autonomous slice execution (or `scripts/factory-loop.mjs`) begins.
+3. For high-accuracy or risky milestones, offer `/bieber-forge:holdout` so the PO can author hidden holdout scenarios before autonomous slice execution (or `scripts/factory-loop.mjs`) begins. In a new project, build and commit `S1.1` with `/bieber-forge:work` before starting `factory-loop.mjs`.
 
 Do not initialize an active handoff or start writing production application code before PO approval.

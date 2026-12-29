@@ -383,6 +383,62 @@ function findCycles(graph) {
   return cycles;
 }
 
+/**
+ * Builds the resolved internal import graph and reverse-caller index for all source files in `root`.
+ * Zero dependencies; reused by `scripts/forge-map.mjs` for blast-radius context packing.
+ */
+export function buildImportGraph(root, { ignore = [] } = {}) {
+  const absRoot = real(path.resolve(root));
+  const insideRoot = (rel) => {
+    const rf = real(path.resolve(absRoot, rel));
+    const back = path.relative(absRoot, rf);
+    return Boolean(back) && !back.startsWith("..") && !path.isAbsolute(back);
+  };
+  const allFiles = listSourceFiles(absRoot).filter(insideRoot).sort();
+  const isIgnored = matcher(ignore);
+  const files = allFiles.filter((f) => !isIgnored(f));
+  const fileSet = new Set(allFiles);
+  const dirIndex = new Map();
+  for (const f of allFiles) {
+    const dir = path.posix.dirname(f);
+    if (!dirIndex.has(dir)) dirIndex.set(dir, []);
+    dirIndex.get(dir).push(f);
+  }
+  const goModule = readGoModule(absRoot);
+
+  const importsByFile = new Map();
+  const reverseCallersByFile = new Map();
+  for (const f of files) {
+    importsByFile.set(f, []);
+    reverseCallersByFile.set(f, []);
+  }
+
+  for (const file of files) {
+    let content;
+    try { content = fs.readFileSync(path.join(absRoot, file), "utf8"); } catch { continue; }
+    const ext = path.extname(file).toLowerCase();
+    const rawImports = extractRawImports(content, ext);
+    const resolved = [];
+    for (const spec of rawImports) {
+      const targets = resolveImportTargets(spec, file, fileSet, dirIndex, goModule);
+      for (const target of targets) {
+        if (!target || target === file || !fileSet.has(target)) continue;
+        resolved.push(target);
+      }
+    }
+    const unique = [...new Set(resolved)].sort();
+    importsByFile.set(file, unique);
+    for (const target of unique) {
+      if (!reverseCallersByFile.has(target)) reverseCallersByFile.set(target, []);
+      reverseCallersByFile.get(target).push(file);
+    }
+  }
+  for (const [k, list] of reverseCallersByFile) {
+    reverseCallersByFile.set(k, [...new Set(list)].sort());
+  }
+  return { files, importsByFile, reverseCallersByFile };
+}
+
 export function checkArchitecture(root, arch) {
   const err = validateArchConfig(arch);
   if (err) return { status: "error", error: err, filesScanned: 0, violations: [] };

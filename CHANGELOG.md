@@ -4,6 +4,36 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+Version 0.8.0: Tri-Runtime Failover, Dynamic Model Tiering, Blast-Radius Repo Maps & PO Demo Traceability — headless Gemini CLI adapter (`GeminiAdapter`) with 3-hop quota failover, risk-based model tiering & retry escalation, zero-dependency blast-radius context packing (`forge-map.mjs`), read-only `REQ-xx` traceability & automatic PO Milestone Demo Bundles (`trace-matrix.mjs`), `GEMINI.md` sync (`apply.mjs --gemini`), and living-doc drift detection in `audit.mjs` at zero extra static session tokens (`572 / 600`).
+
+### Added
+
+- **Tri-Runtime Failover & `GeminiAdapter` (`scripts/runner-adapters.mjs`, `scripts/apply.mjs`):**
+  - Added `createGeminiAdapter` (`gemini -p "" --output-format json --approval-mode yolo|plan`), `parseGeminiJson` (flat + nested `stats.models` token/cost extraction, fenced JSON verdict extraction, `RESOURCE_EXHAUSTED` quota detection), and bounded `git diff <baseCommit>..HEAD` (<= 24 KiB) embedded into reviewer stdin so headless plan-mode reviews never block on interactive tool approval.
+  - Upgraded `createFailoverAdapter` to N-hop failover chains (`--fallback codex,gemini` or repeatable `--fallback`), automatically stripping runtime-specific `ctx.model` overrides when crossing runtime boundaries.
+  - Added `scripts/apply.mjs --gemini` (shared mode only) to create or idempotently append `@AGENTS.md` to `GEMINI.md` without removing existing user notes.
+- **Dynamic Model Tiering & Retry Escalation (`scripts/factory-loop.mjs`, `scripts/loop-report.mjs`):**
+  - Added `selectSliceModel` and CLI flags (`--runner gemini`, `--fallback codex,gemini`, `--gemini-model`, `--model-small`, `--model-large`, `--escalate-model`, defaulting `--model` to `"sonnet"` only when `--runner claude`). Routes `small`/`medium`/`large` slices on the primary runtime and escalates automatically on retry attempt `>= 2`.
+  - Extended `scripts/loop-report.mjs` with `escalations` count and per-`<runtime>:<model>` breakdown (`byModel`).
+- **Zero-Dependency Repo Map & Blast-Radius Context Packer (`templates/hooks/forge-arch.mjs`, `scripts/forge-map.mjs`):**
+  - Exported pure `buildImportGraph(root)` from `templates/hooks/forge-arch.mjs` (zero external dependencies; still imports only `node:*` and `./forge-common.mjs`).
+  - Added `scripts/forge-map.mjs` (`extractExports`, `buildRepoMap`, CLI) extracting exported symbols across JS/TS, Python, Go, Java/Kotlin, and PHP with depth-bounded inbound/outbound blast-radius traversal and strict `--max-tokens` truncation + omission trailer.
+  - Automatically injected blast-radius maps into `factory-loop.mjs` worker prompts (`<= 900` tokens) and reviewer prompts (`<= 900` tokens); disable via `--no-context-map`.
+- **PO Milestone Demo Bundle & Living-Doc Drift Detection (`scripts/trace-matrix.mjs`, `scripts/audit.mjs`):**
+  - Added `scripts/trace-matrix.mjs` (`buildTraceMatrix`, `hasSliceEvidence`, `readHoldoutMetadata`, `collectSliceCommits`, `collectLoopSliceMap`, CLI) correlating brief `REQ-xx`, roadmap slices, git `feat(<sliceId>):` commits & test files, read-only holdout metadata (`{ id, req, slice, milestone }` only—never leaking holdout commands or symptoms), and loop telemetry. Writes PO Demo Bundles strictly under `<gitCommonDir>/forge/demos/` (auto-generated at `milestone_demo` in serial and parallel loop modes).
+  - Added 3 deterministic checks in `scripts/audit.mjs`: `gemini-md-unlinked` (error), `arch-dir-undocumented` (warning, requiring subdirectory-specific `arch.layers` coverage rather than broad `src/**`), and `req-done-untested` (warning, sharing `hasSliceEvidence` with `trace-matrix.mjs`).
+  - Updated `/bieber-forge:design` and `/bieber-forge:release` to reference `forge-map.mjs`, `apply.mjs --gemini`, `trace-matrix.mjs`, and the new audit codes.
+- **Gate Integrity & Trust Hardening:**
+  - Refactored serial and parallel loop backpressure into a shared `runSliceGates()` pipeline in `scripts/factory-loop.mjs` executed strictly from the trusted plugin `templates/hooks/` (never from the agent-writable worktree), and fixed serial-mode `large` slices so `not_ready` reviews always re-run after retries.
+  - Added harness/check-command tampering protection (blocking unauthorized slice edits to `.claude/hooks/`, `.claude/forge*.json`, `.claude/settings*.json`, or `package.json` scripts referenced by `check.command`; override with `--allow-meta-edits`), required a configured check command by default (`--allow-no-check` marks `checkStatus: "not_run"` / `checkPassed: null` and never `verified`), and flagged deleted test files (`test-file-deleted`) in `templates/hooks/forge-test-integrity.mjs`.
+  - Added `--max-tokens` hard ceiling and unmetered-USD warnings for Codex, Gemini, and timed-out Claude sessions (`tokensSpent`, `token_budget_reached`).
+  - Removed `--reveal` and `--print-dir` from the installed project hook `templates/hooks/forge-holdout.mjs` and moved PO authoring/reveal debugging into plugin-side `scripts/holdout-admin.mjs`.
+  - The tampering guard of the serial loop compares every attempt with the state before the first one. A changed check command no longer passes on a retry, and an attempt that puts the files back does.
+  - PO Demo Bundles call a requirement `verified` only when each of its slices has proof. A holdout that never ran is no longer proof, and `holdoutPassed` is `null` when no scenario matched.
+  - In a new project, `S1.1` is built with `/bieber-forge:work` and committed, and `factory-loop.mjs` takes over from `S1.2`. The error for a missing check says so.
+
+## [0.7.0]
+
 Version 0.7.0: Factory Shield, Parallel DAG Loop & UI Craft Gate — deterministic `PreToolUse` security guard (`forge-guard.mjs`), anti-reward-hacking test integrity & diff-scoped mutation gate (`forge-test-integrity.mjs`), parallel DAG slice execution with Serial Merge Queue (`dag-lib.mjs` + async `AbortSignal` adapters + `factory-loop.mjs --parallel`), and mechanical UI craft gate (`forge-ui.mjs`) at zero extra static session tokens (`572 / 600`).
 
 ### Added

@@ -41,7 +41,7 @@ Read these numbers with care. Most tests are small, some were run on other tools
 | --- | --- | --- |
 | Every session: the rules, and names and descriptions of `work` and `reviewer` | 600 | 572 |
 | Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,454 |
-| Large work: `work` and all references | 6,000 | 3,627 |
+| Large work: `work` and all references | 6,000 | 3,652 |
 
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
@@ -186,3 +186,4 @@ Version 0.1 installed other plugins. Now:
 | Zero-dependency architecture fitness runner (`forge-arch.mjs`) | Enforces SOLID layer boundaries, import-cycle freedom (`noCycles`), and `maxFileLines` mechanically in milliseconds instead of relying on prose alone |
 | Multi-runtime Claude/Codex adapters, quota failover & structured JSON review (`scripts/runner-adapters.mjs`) | Enables seamless `claude <-> codex` failover on quota limits, cross-model adversarial review, and strict `--json-schema` / `--output-schema` verdicts |
 | Worktree isolation (`--worktree`), transactional slice commits, and `scripts/loop-report.mjs` | Keeps the user's main checkout untouched during autonomous milestones and turns loop run logs into First-Pass Yield metrics and `/bieber-forge:learn` guard candidates |
+| Tri-runtime failover (`GeminiAdapter`), risk-based model tiering, blast-radius repo maps (`scripts/forge-map.mjs`), and read-only PO Demo Bundles (`scripts/trace-matrix.mjs`) | Extends autonomous execution to `claude -> codex -> gemini` (stripping incompatible model flags across runtime hops), cuts inner-loop spend via risk tiering + retry escalation and compact blast-radius maps, and closes PO governance with zero-leakage `REQ-xx` traceability and living-doc drift checks at 0 extra static session tokens (`572 / 600`) |

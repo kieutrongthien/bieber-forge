@@ -107,6 +107,7 @@ function parseUnifiedDiff(diffText) {
   const files = new Map();
   let cur = null;
   let pendingNew = false;
+  let pendingSrc = null;
   let newLine = 0;
   let oldLine = 0;
   let oldLeft = 0;
@@ -137,6 +138,7 @@ function parseUnifiedDiff(diffText) {
     if (line.startsWith("diff --git ")) {
       cur = null;
       pendingNew = false;
+      pendingSrc = null;
       oldLeft = 0;
       newLeft = 0;
       continue;
@@ -144,14 +146,21 @@ function parseUnifiedDiff(diffText) {
     if (line.startsWith("--- ")) {
       const src = line.slice(4).trim();
       pendingNew = src === "/dev/null";
+      pendingSrc = pendingNew ? null : unquoteGitPath(src).replace(/\\/g, "/");
       continue;
     }
     if (line.startsWith("+++ ")) {
       const target = line.slice(4).trim();
       if (target === "/dev/null") {
-        if (cur) cur.isDeleted = true;
-        cur = null;
+        if (pendingSrc) {
+          cur = files.get(pendingSrc) ?? { file: pendingSrc, isNew: false, isDeleted: true, added: [], removed: [] };
+          cur.isDeleted = true;
+          files.set(pendingSrc, cur);
+        } else {
+          cur = null;
+        }
         pendingNew = false;
+        pendingSrc = null;
         continue;
       }
       const file = unquoteGitPath(target).replace(/\\/g, "/");
@@ -160,6 +169,7 @@ function parseUnifiedDiff(diffText) {
         cur.isNew = true;
         pendingNew = false;
       }
+      pendingSrc = null;
       files.set(file, cur);
       continue;
     }
@@ -232,8 +242,15 @@ function findLineMutation(lineText, file) {
   return null;
 }
 
+function resolveCheckCmd(checkConfig) {
+  if (!checkConfig || checkConfig === false) return "";
+  const win = typeof checkConfig.windows === "string" ? checkConfig.windows.trim() : "";
+  const base = typeof checkConfig.command === "string" ? checkConfig.command.trim() : "";
+  return (windows && win) ? win : base;
+}
+
 async function runProjectCheck(root, checkConfig, env = {}, onKillRef = null) {
-  const cmd = (windows && checkConfig.windows) || checkConfig.command;
+  const cmd = resolveCheckCmd(checkConfig);
   const limit = Math.min(Math.max(5, Number(checkConfig.timeoutSeconds) || 600), 120);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-mutate-"));
   const files = ["out", "err"].map((n) => path.join(tmpDir, n));
@@ -331,12 +348,25 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
   const minKillRate = cfg.minKillRate ?? 0.5;
   const isIgnored = matcher(cfg.ignore ?? []);
 
-  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
+  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
   if (diffOut === null) {
     return { status: "error", error: `git diff failed for base "${base}"`, violations: [] };
   }
   const records = parseUnifiedDiff(diffOut);
   const trackedSet = new Set(records.map((r) => r.file));
+
+  // Also capture 0-byte deleted tracked files (which emit no ---/+++ hunks in unified diff).
+  const deletedOut = git(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--relative", "--name-only", "--diff-filter=D", "-z", base, "--", "."]);
+  if (deletedOut) {
+    for (const rawDel of deletedOut.split("\0")) {
+      if (!rawDel) continue;
+      const rel = rawDel.replace(/\\/g, "/");
+      if (!trackedSet.has(rel)) {
+        trackedSet.add(rel);
+        records.push({ file: rel, isNew: false, isDeleted: true, added: [], removed: [] });
+      }
+    }
+  }
 
   for (const rel of listUntrackedFiles(root)) {
     if (trackedSet.has(rel) || isIgnored(rel)) continue;
@@ -355,9 +385,21 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
   const mutableCandidatesByFile = [];
 
   for (const rec of records) {
-    if (rec.isDeleted || isIgnored(rec.file)) continue;
+    if (isIgnored(rec.file)) continue;
     if (rec.file.split("/").some((s) => SKIP_DIRS.has(s))) continue;
     const isTest = TEST_FILE_RE.test(rec.file);
+    if (rec.isDeleted) {
+      if (isTest && forbidWeakening) {
+        const removedCount = countAssertions(rec.removed, rec.file);
+        violations.push({
+          rule: "test-file-deleted",
+          file: rec.file,
+          line: 1,
+          message: `${rec.file} was deleted${removedCount ? ` (removed ${removedCount} assertion(s))` : ""}`,
+        });
+      }
+      continue;
+    }
     const isPy = PY_EXT_RE.test(rec.file);
 
     for (const { line, text } of rec.added) {
@@ -422,7 +464,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
 
   let mutation = null;
   if (doMutate) {
-    if (!config.check || config.check === false || !config.check.command) {
+    if (!resolveCheckCmd(config.check)) {
       mutation = { tested: 0, killed: 0, survived: 0, killRate: 1, skipped: "no check command" };
     } else {
       const picked = [];

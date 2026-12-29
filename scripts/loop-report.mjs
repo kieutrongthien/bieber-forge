@@ -33,7 +33,7 @@ function normalizeHoldoutPattern(line) {
   return line.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
-export function analyzeLoopRuns(dir, { all = false } = {}) {
+export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
   const logDir = resolveLogDir(dir);
   const empty = {
     runsAnalyzed: 0,
@@ -43,23 +43,30 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     firstPassYield: 0,
     totalUsd: 0,
     meanUsdPerSlice: 0,
+    totalTokens: 0,
     totalSeconds: 0,
     failovers: 0,
-    gateFailures: { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
+    escalations: 0,
+    byModel: {},
+    gateFailures: { check: 0, tamper: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
     recurringGuards: [],
   };
-  if (!logDir || !fs.existsSync(logDir)) return empty;
-
-  const files = fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort();
-  if (!files.length) return empty;
-  const targets = all ? files : [files[files.length - 1]];
+  const files = (logDir && fs.existsSync(logDir))
+    ? fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort()
+    : [];
+  const inMemory = Array.isArray(extraRuns) ? extraRuns.filter((d) => d && typeof d === "object" && Array.isArray(d.runs)) : [];
+  if (!files.length && !inMemory.length) return empty;
+  const targets = all ? files : (inMemory.length ? [] : [files[files.length - 1]]);
 
   let runsAnalyzed = 0;
   let corruptedLogs = 0;
   let totalUsd = 0;
+  let totalTokens = 0;
   let totalSeconds = 0;
   let failovers = 0;
-  const gateFailures = { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 };
+  let escalations = 0;
+  const byModel = {};
+  const gateFailures = { check: 0, tamper: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 };
   const sliceMap = new Map(); // key: runIdx::milestone::slice -> { attempts, passedFirst }
   const symptomCounts = new Map(); // key: source::pattern -> { source, pattern, count }
 
@@ -70,14 +77,24 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     symptomCounts.set(key, prev);
   };
 
-  for (const [idx, name] of targets.entries()) {
+  const memTargets = all ? inMemory : inMemory.slice(-1);
+  const sources = [
+    ...targets.map((name) => ({ kind: "file", name })),
+    ...memTargets.map((data) => ({ kind: "memory", data })),
+  ];
+
+  for (const [idx, src] of sources.entries()) {
     let data;
-    try {
-      data = JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8"));
-      if (!data || typeof data !== "object" || !Array.isArray(data.runs)) throw new Error("not a loop run log");
-    } catch {
-      corruptedLogs++;
-      continue;
+    if (src.kind === "memory") {
+      data = src.data;
+    } else {
+      try {
+        data = JSON.parse(fs.readFileSync(path.join(logDir, src.name), "utf8"));
+        if (!data || typeof data !== "object" || !Array.isArray(data.runs)) throw new Error("not a loop run log");
+      } catch {
+        corruptedLogs++;
+        continue;
+      }
     }
     runsAnalyzed++;
     if (data.outcome === "blocked") gateFailures.blocked++;
@@ -86,11 +103,21 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
 
     for (const [rIdx, r] of data.runs.entries()) {
       if (!r || typeof r !== "object") continue;
-      attemptUsdSum += Number.isFinite(r.usd) ? r.usd : 0;
+      const runUsd = Number.isFinite(r.usd) ? r.usd : 0;
+      attemptUsdSum += runUsd;
+      totalTokens += (Number(r.tokens?.input) || 0) + (Number(r.tokens?.output) || 0)
+        + (Number(r.reviewTokens?.input) || 0) + (Number(r.reviewTokens?.output) || 0);
       totalSeconds += (Number.isFinite(r.seconds) ? r.seconds : 0) + (Number.isFinite(r.reviewSeconds) ? r.reviewSeconds : 0);
       if (r.failoverFrom && r.failoverTo) failovers++;
       if (r.reviewFailoverFrom && r.reviewFailoverTo) failovers++;
       if (r.aborted === true) continue;
+
+      if (r.escalated === true) escalations++;
+      if (r.runtime || r.model) {
+        const mKey = `${r.runtime || "unknown"}:${r.model || "default"}`;
+        const prevM = byModel[mKey] ?? { attempts: 0, usd: 0 };
+        byModel[mKey] = { attempts: prevM.attempts + 1, usd: Number((prevM.usd + runUsd).toFixed(4)) };
+      }
 
       const key = `${idx}::${r.milestone ?? ""}::${r.slice ?? ""}`;
       const st = sliceMap.get(key) ?? { attempts: 0, firstAttemptOk: false };
@@ -105,6 +132,11 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
         gateFailures.lease++;
         failedGate = true;
         bumpSymptom("lease", "path-lease violation");
+      }
+      if (r.tamperPassed === false) {
+        gateFailures.tamper++;
+        failedGate = true;
+        bumpSymptom("tamper", "harness or check-command tampering");
       }
       if (r.checkPassed === false) {
         gateFailures.check++;
@@ -160,6 +192,7 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
   const meanUsdPerSlice = slicesAttempted ? Number((totalUsd / slicesAttempted).toFixed(4)) : 0;
 
   const suggest = (source, pattern) => {
+    if (source === "tamper") return "Review why slices attempted to modify harness files or check scripts and tighten slice scope/instructions.";
     if (source === "arch") return `Strengthen architecture boundary guidance / exemplar in architecture.md or path-scoped .claude/rules/ for recurring [${pattern}] violations.`;
     if (source === "testIntegrity") return `Reinforce testing discipline in AGENTS.md / .claude/rules/ to prevent recurring [${pattern}] test-weakening attempts.`;
     if (source === "ui") return `Clarify design token & a11y examples in design-system.md for recurring [${pattern}] UI violations.`;
@@ -183,8 +216,11 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     firstPassYield,
     totalUsd: Number(totalUsd.toFixed(4)),
     meanUsdPerSlice,
+    totalTokens,
     totalSeconds: Number(totalSeconds.toFixed(1)),
     failovers,
+    escalations,
+    byModel,
     gateFailures,
     recurringGuards,
   };
@@ -198,8 +234,11 @@ function formatMarkdown(r) {
   const lines = [
     `Loop telemetry (${r.runsAnalyzed} run${r.runsAnalyzed === 1 ? "" : "s"}${r.corruptedLogs ? `, ${r.corruptedLogs} corrupted skipped` : ""}):`,
     `- Slices: ${r.slicesFirstPass}/${r.slicesAttempted} first-pass (${r.firstPassYield}% First-Pass Yield)`,
-    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice), ${r.totalSeconds}s total, ${r.failovers} quota failover(s)`,
-    `- Gate failures: check=${r.gateFailures.check}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, lease=${r.gateFailures.lease}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
+    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice)${r.totalTokens ? `, ${r.totalTokens} tokens` : ""}, ${r.totalSeconds}s total, ${r.failovers} quota failover(s), ${r.escalations} escalation(s)`,
+    ...(Object.keys(r.byModel ?? {}).length
+      ? [`- By runtime/model: ${Object.entries(r.byModel).map(([k, v]) => `${k} (${v.attempts}x, $${v.usd.toFixed(2)})`).join(", ")}`]
+      : []),
+    `- Gate failures: check=${r.gateFailures.check}, tamper=${r.gateFailures.tamper ?? 0}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, lease=${r.gateFailures.lease}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
   ];
   if (r.recurringGuards.length) {
     lines.push("- Recurring guard candidates for /bieber-forge:learn:");

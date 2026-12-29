@@ -6,10 +6,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { matcher } from "../templates/hooks/forge-common.mjs";
 import { validateRoadmapDag } from "./dag-lib.mjs";
 import { covered, envFiles, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 import { parseRoadmap } from "./roadmap-lib.mjs";
+import { collectLoopSliceMap, collectSliceCommits, hasSliceEvidence, readHoldoutMetadata } from "./trace-matrix.mjs";
 
 const CODEX_LIMIT = 32 * 1024;
 const LINE_LIMIT = 200;
@@ -34,6 +36,9 @@ export function audit(dir) {
     const hiding = claudeFiles[0] ?? parentClaude(dir);
     if (hiding) add("error", "agents-md-ignored", hiding, "Claude Code skips AGENTS.md here, because this file exists and nothing imports AGENTS.md.",
       claudeFiles[0] ? `Add a line "@${hiding.startsWith(".claude/") ? "../" : ""}AGENTS.md" to ${hiding}.` : 'Add a CLAUDE.md here with the line "@AGENTS.md".');
+  }
+  if (exists(dir, "AGENTS.md") && exists(dir, "GEMINI.md") && !loads(dir, "GEMINI.md", "AGENTS.md")) {
+    add("error", "gemini-md-unlinked", "GEMINI.md", "Gemini CLI / Antigravity reads GEMINI.md here, but it does not import AGENTS.md.", 'Add a line "@AGENTS.md" to GEMINI.md or run apply.mjs --gemini.');
   }
 
   for (const f of instructions) {
@@ -230,6 +235,54 @@ export function audit(dir) {
         ? `Give each Slice a unique ID in ${roadmap}.`
         : `Fix the Depends column in ${roadmap} so every dependency exists and forms an acyclic DAG.`;
       add("error", err.code, roadmap, `${err.message}.`, fix);
+    }
+    const doneSlices = parsedRoadmap.milestones.flatMap((m) => m.slices).filter((s) => s.status === "done" && (s.reqs?.length ?? 0) > 0);
+    if (isRepo && doneSlices.length) {
+      const commitMap = collectSliceCommits(dir);
+      const holdouts = readHoldoutMetadata(dir, forge.config);
+      const loopMap = collectLoopSliceMap(dir);
+      for (const s of doneSlices) {
+        const key = s.id.toLowerCase();
+        const commitInfo = commitMap.get(key) ?? null;
+        if (!commitInfo?.commits?.length) continue;
+        const loopSlice = loopMap.get(key) ?? null;
+        if (!hasSliceEvidence({ sliceId: s.id, reqs: s.reqs, commitInfo, holdouts, loopSlice })) {
+          add("warn", "req-done-untested", roadmap, `Slice ${s.id} (${s.reqs.join(", ")}) is marked done with ${commitInfo.commits.length} commit(s) but has no test file changes, passed holdout scenario, or passing loop run.`, `Add tests covering ${s.id} (${s.reqs.join(", ")}), or verify with scripts/trace-matrix.mjs.`);
+        }
+      }
+    }
+  }
+
+  const archDoc = exists(dir, docRoot, "architecture.md")
+    ? `${docRoot}/architecture.md`
+    : ["docs/architecture.md", ".claude/architecture.md"].find((f) => exists(dir, f)) ?? null;
+  if (archDoc && !archErr && Array.isArray(forge.config.arch?.layers) && forge.config.arch.layers.length > 0) {
+    const archBody = (text(archDoc) ?? "").replace(/<!--[\s\S]*?-->/g, "");
+    const archIgnore = matcher(forge.config.arch.ignore ?? []);
+    const layerPatterns = forge.config.arch.layers.flatMap((l) => [l.from, ...(l.forbid ?? []), ...(l.allow ?? [])]);
+    const dirCounts = new Map();
+    for (const f of files) {
+      const m = f.match(/^(src|app|packages|lib)\/([^/]+)\/.*\.(ts|tsx|js|jsx|mjs|cjs|vue|php|java|kt|rs|go|py|cs|gd)$/i);
+      if (!m || archIgnore(f)) continue;
+      const relDir = `${m[1]}/${m[2]}`;
+      dirCounts.set(relDir, (dirCounts.get(relDir) ?? 0) + 1);
+    }
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const [relDir, count] of [...dirCounts.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      if (count < 2) continue;
+      if (archIgnore(relDir) || archIgnore(`${relDir}/`)) continue;
+      const [rootSeg, subSeg] = relDir.split("/");
+      if (/^(?:__tests__|__mocks__|tests?|specs?)$/i.test(subSeg)) continue;
+      const inLayers = layerPatterns.some((raw) => {
+        const segs = String(raw).replace(/\\/g, "/").replace(/^\.?\//, "").split("/").filter(Boolean);
+        return segs.length >= 2 && !/[*?]/.test(segs[0]) && !/[*?]/.test(segs[1]) && segs[0] === rootSeg && segs[1] === subSeg;
+      });
+      if (inLayers) continue;
+      const mentioned = new RegExp(`(?:^|[^A-Za-z0-9_/-])${esc(relDir)}(?:/|[^A-Za-z0-9_-]|$)`, "i").test(archBody)
+        || new RegExp(`\\b${esc(subSeg)}\\b`, "i").test(archBody);
+      if (!mentioned) {
+        add("warn", "arch-dir-undocumented", relDir, `Directory "${relDir}/" has ${count} source files but is not documented in ${archDoc} or named in arch.layers.`, `Document "${relDir}/" in ${archDoc}, add a specific layer rule in .claude/forge.json -> arch.layers, or exclude it in arch.ignore.`);
+      }
     }
   }
 
