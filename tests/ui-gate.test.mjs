@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import { project, put, ROOT, run } from "./helpers.mjs";
+
+const UI_PATH = path.join(ROOT, "templates", "hooks", "forge-ui.mjs");
+
+test("returns status empty (exit 0) when ui is unconfigured or false", () => {
+  const dir = project({ ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared" }), "src/App.tsx": '<div style={{ color: "#ff0000" }} />' });
+  const r1 = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(r1.code, 0);
+  assert.equal(r1.json().status, "empty");
+
+  put(dir, { ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: false }) });
+  const r2 = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(r2.code, 0);
+  assert.equal(r2.json().status, "empty");
+});
+
+test("flags ui-raw-color outside tokenFiles while ignoring tokenFiles, #anchor, #id selectors, JS private fields, comments, and forge-ui-ignore", () => {
+  const dir = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: { tokenFiles: ["src/styles/tokens.css"] } }),
+    "src/styles/tokens.css": ":root { --ink: #1e293b; --accent: rgb(14, 165, 233); }\n",
+    "src/styles/clean.css": "/* #ff0000 in comment */\n#header { color: var(--ink); }\n.ignored { color: #abcdef; /* forge-ui-ignore */ }\n",
+    "src/components/Clean.tsx": 'class Store { #state = 1; get() { return this.#state; } }\nexport const Nav = () => <a href="#top">Top</a>;\n',
+  });
+  const ok = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.equal(ok.json().status, "pass");
+
+  put(dir, {
+    "src/styles/bad.css": ".card { background: #ff00aa; border-color: rgba(1, 2, 3, 0.5); }\n",
+    "src/components/Bad.tsx": 'export const Bad = () => <div style={{ color: "#123456" }}>Hi</div>;\n',
+  });
+  const bad = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(bad.code, 2, bad.out + bad.err);
+  const viols = bad.json().violations.filter((v) => v.rule === "ui-raw-color");
+  assert.ok(viols.some((v) => v.file === "src/styles/bad.css"), JSON.stringify(viols));
+  assert.ok(viols.some((v) => v.file === "src/components/Bad.tsx"), JSON.stringify(viols));
+});
+
+test("flags ui-ai-slop for Lorem ipsum and purple-indigo Tailwind or CSS gradients", () => {
+  const dir = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: { forbidRawColors: false } }),
+    "src/Hero.tsx": '<section className="bg-gradient-to-r from-purple-600 to-indigo-600"><p>Lorem ipsum dolor sit amet</p></section>\n',
+    "src/hero.css": ".banner { background: linear-gradient(135deg, #6366f1, #7c3aed); }\n",
+  });
+  const r = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(r.code, 2, r.out + r.err);
+  const slop = r.json().violations.filter((v) => v.rule === "ui-ai-slop");
+  assert.ok(slop.length >= 3, `expected >= 3 AI-slop violations, got ${JSON.stringify(slop)}`);
+});
+
+test("flags ui-a11y for img without alt, clickable div without role/tabIndex, unlabeled dialog, and icon-only button, while passing accessible markup", () => {
+  const dir = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: { forbidRawColors: false } }),
+    "src/Good.tsx": [
+      'export const Good = () => (',
+      '  <div>',
+      '    <img src="/a.png" alt="Dashboard preview" />',
+      '    <div role="button" tabIndex={0} onClick={fn}>Open</div>',
+      '    <div role="dialog" aria-labelledby="dlg-title"><h2 id="dlg-title">Confirm</h2></div>',
+      '    <button aria-label="Close"><svg><path d="M0 0" /></svg></button>',
+      '  </div>',
+      ');',
+    ].join("\n"),
+  });
+  const ok = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+
+  put(dir, {
+    "src/BadA11y.tsx": [
+      'export const Bad = () => (',
+      '  <div>',
+      '    <img src="/a.png" />',
+      '    <div onClick={fn}>Click me</div>',
+      '    <div role="dialog"><p>No label</p></div>',
+      '    <button><svg><path d="M0 0" /></svg></button>',
+      '  </div>',
+      ');',
+    ].join("\n"),
+  });
+  const bad = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(bad.code, 2, bad.out + bad.err);
+  const a11y = bad.json().violations.filter((v) => v.rule === "ui-a11y");
+  assert.equal(a11y.length, 4, `expected 4 a11y violations, got ${JSON.stringify(a11y)}`);
+});
+
+test("flags ui-reduced-motion when @keyframes lacks prefers-reduced-motion, and passes once covered", () => {
+  const dir = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: { forbidRawColors: false } }),
+    "src/anim.css": "@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }\n",
+  });
+  const bad = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(bad.code, 2, bad.out + bad.err);
+  assert.ok(bad.json().violations.some((v) => v.rule === "ui-reduced-motion"));
+
+  put(dir, {
+    "src/tokens.css": "@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; } }\n",
+  });
+  const ok = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+});
+
+test("runs optional ui.command and skips it when --static-only is passed", () => {
+  const dir = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: { command: 'node -e "console.error(\'visual diff failed\'); process.exit(1)"' } }),
+    "src/App.tsx": "export const App = () => <main>Hello</main>;\n",
+  });
+  const full = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(full.code, 2, full.out + full.err);
+  assert.ok(full.json().violations.some((v) => v.rule === "ui-command-failed"));
+
+  const stat = run(dir, UI_PATH, ["--dir", dir, "--static-only", "--json"]);
+  assert.equal(stat.code, 0, stat.out + stat.err);
+  assert.equal(stat.json().status, "pass");
+});
