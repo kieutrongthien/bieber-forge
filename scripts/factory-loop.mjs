@@ -8,11 +8,11 @@
 // enforces hard cost/retry/Red-Zone safety rails, and halts cleanly at the PO Milestone Demo Gate.
 //
 //   node scripts/factory-loop.mjs --dir <project> [--milestone M1] [--max-slices 5]
-//        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--parallel 1] [--mutate]
+//        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--max-tokens <N>] [--parallel 1] [--mutate]
 //        [--runner claude|codex|gemini] [--fallback none|codex,gemini] [--reviewer-runner same|claude|codex|gemini]
 //        [--model sonnet] [--model-small haiku] [--model-large opus] [--escalate-model opus]
 //        [--reviewer-model opus] [--codex-model <name>] [--gemini-model <name>]
-//        [--no-context-map] [--permission-mode acceptEdits]
+//        [--no-context-map] [--allow-no-check] [--allow-meta-edits] [--permission-mode acceptEdits]
 //        [--worktree] [--worktree-branch <name>] [--commit-slices] [--rollback-on-fail]
 //        [--allow-dirty] [--dry-run] [--json]
 import { spawn, spawnSync } from "node:child_process";
@@ -101,10 +101,68 @@ function generateMilestoneDemo(root, milestoneId, currentRun = null) {
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
 const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const sumTokens = (t) => (Number(t?.input) || 0) + (Number(t?.output) || 0);
+
+const PROTECTED_HARNESS_RE = /^\.claude\/(?:hooks\/|forge(?:\.local)?\.json$|settings(?:\.local)?\.json$)/i;
+const PKG_MGR_BUILTINS = new Set(["install", "i", "add", "remove", "rm", "exec", "dlx", "x", "ci", "audit", "list", "ls", "outdated", "update", "up", "publish", "pack", "init", "create", "run", "test", "t"]);
+
+function extractReferencedPackageScripts(checkConfig) {
+  const names = new Set();
+  for (const raw of [checkConfig?.command, checkConfig?.windows]) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    if (/\b(?:npm|pnpm|yarn|bun)\s+(?:test|t)\b/.test(raw)) names.add("test");
+    for (const m of raw.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+run\s+(?:(?:-s|--silent)\s+)?([A-Za-z0-9:._-]+)/g)) {
+      names.add(m[1]);
+    }
+    for (const m of raw.matchAll(/\b(?:pnpm|yarn)\s+([A-Za-z0-9:._-]+)/g)) {
+      if (!m[1].startsWith("-") && !PKG_MGR_BUILTINS.has(m[1])) names.add(m[1]);
+    }
+  }
+  return [...names];
+}
+
+/** Rejects unauthorized slice edits to harness hooks/config or the package.json script used by check.command. */
+function checkGateTampering(dir, baseCommit, checkConfig, { slicePaths = [], allowMetaEdits = false } = {}) {
+  if (allowMetaEdits || !baseCommit) return { ok: true, violations: [] };
+  const changed = changedFilesBetween(dir, baseCommit, null);
+  if (!changed.length) return { ok: true, violations: [] };
+  const violations = [];
+  const explicitlyAllowed = (rel) => (slicePaths?.length ?? 0) > 0 && checkPathLeaseCompliance([rel], slicePaths, []).ok;
+
+  for (const rel of changed) {
+    if (PROTECTED_HARNESS_RE.test(rel) && !explicitlyAllowed(rel)) {
+      violations.push(`[harness-tampered] Slice modified protected harness file "${rel}" without approval`);
+    }
+  }
+
+  const refScripts = extractReferencedPackageScripts(checkConfig);
+  if (refScripts.length && changed.includes("package.json") && !explicitlyAllowed("package.json")) {
+    const baseRaw = git(dir, "show", `${baseCommit}:package.json`);
+    if (baseRaw) {
+      try {
+        const basePkg = JSON.parse(baseRaw.replace(/^\uFEFF/, ""));
+        const curRaw = readText(path.join(dir, "package.json"));
+        const curPkg = curRaw ? JSON.parse(curRaw.replace(/^\uFEFF/, "")) : null;
+        for (const name of refScripts) {
+          const prevVal = basePkg?.scripts?.[name];
+          if (prevVal === undefined) continue;
+          const nextVal = curPkg?.scripts?.[name];
+          if (nextVal !== prevVal) {
+            violations.push(`[check-command-tampered] Slice altered package.json scripts.${name} (used by forge.json check command)`);
+          }
+        }
+      } catch {
+        violations.push("[check-command-tampered] Slice corrupted package.json while check command depends on it");
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations };
+}
 
 async function runCheck(dir, checkConfig, env = {}, signal = null) {
-  if (!checkConfig || checkConfig === false || !checkConfig.command) return { ok: true, output: "" };
-  if (signal?.aborted) return { ok: false, aborted: true, output: "aborted" };
+  if (!checkConfig || checkConfig === false || !checkConfig.command) return { ok: true, status: "not_run", output: "" };
+  if (signal?.aborted) return { ok: false, status: "aborted", aborted: true, output: "aborted" };
   const cmd = (WINDOWS && checkConfig.windows) || checkConfig.command;
   const limit = Math.max(5, Number(checkConfig.timeoutSeconds) || 600);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-loop-check-"));
@@ -133,16 +191,16 @@ async function runCheck(dir, checkConfig, env = {}, signal = null) {
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve("late"), limit * 1000); });
     const code = await Promise.race([exit, late]);
     clearTimeout(timer);
-    if (signal?.aborted) return { ok: false, aborted: true, output: "aborted" };
+    if (signal?.aborted) return { ok: false, status: "aborted", aborted: true, output: "aborted" };
     if (code === "late") {
       kill("SIGTERM");
       await Promise.race([exit, new Promise((r) => setTimeout(r, 2000))]);
       kill("SIGKILL");
-      return { ok: false, output: `Project check timed out after ${limit}s (${cmd})` };
+      return { ok: false, status: "failed", output: `Project check timed out after ${limit}s (${cmd})` };
     }
-    if (code === 0) return { ok: true, output: "" };
+    if (code === 0) return { ok: true, status: "passed", output: "" };
     const tail = files.map((f) => { try { return fs.readFileSync(f, "utf8").slice(-2000).trim(); } catch { return ""; } }).filter(Boolean).join("\n").slice(-2000);
-    return { ok: false, output: `Project check failed (${cmd}):\n${tail}` };
+    return { ok: false, status: "failed", output: `Project check failed (${cmd}):\n${tail}` };
   } finally {
     if (signal) signal.removeEventListener("abort", onAbort);
     for (const h of handles) { try { fs.closeSync(h); } catch { /* closed */ } }
@@ -186,10 +244,9 @@ function runNodeScriptAsync(script, args, { cwd, env, signal = null }) {
   });
 }
 
-function resolveHookScript(dir, name) {
-  const localScript = path.join(dir, ".claude", "hooks", name);
-  const script = fs.existsSync(localScript) ? localScript : path.join(PLUGIN_ROOT, "templates", "hooks", name);
-  return { script, isLocal: script === localScript };
+/** Always executes gate scripts from the trusted plugin installation, never from the agent-writable worktree. */
+function resolveHookScript(_dir, name) {
+  return { script: path.join(PLUGIN_ROOT, "templates", "hooks", name), isLocal: false };
 }
 
 async function runTestIntegrityCheck(dir, { baseCommit, testIntegrityConfig, mutate = false, projectDir, env = {}, signal = null }) {
@@ -269,6 +326,88 @@ async function runBlindHoldout(dir, flag, value, projectDir, env = {}, signal = 
   } catch {
     return { ok: false, symptoms: ["Holdout runner failed with unreadable output"] };
   }
+}
+
+/** Shared deterministic gate pipeline used by both serial and parallel slice loops. */
+async function runSliceGates({
+  dir,
+  baseCommit,
+  slice,
+  config,
+  callerRoot,
+  mutate = false,
+  uiStaticOnly = false,
+  allowMetaEdits = false,
+  env = {},
+  signal = null,
+  record,
+}) {
+  if (signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+
+  const tamper = checkGateTampering(dir, baseCommit, config.check, { slicePaths: slice.paths, allowMetaEdits });
+  if (!tamper.ok) {
+    record.tamperPassed = false;
+    record.tamperViolations = tamper.violations.slice(0, 15);
+    return { ok: false, symptom: `Harness/check tampering detected:\n- ${tamper.violations.slice(0, 15).join("\n- ")}` };
+  }
+  record.tamperPassed = true;
+
+  const chk = await runCheck(dir, config.check, env, signal);
+  if (chk.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+  record.checkStatus = chk.status;
+  record.checkPassed = chk.status === "passed" ? true : chk.status === "failed" ? false : null;
+  if (!chk.ok) return { ok: false, symptom: chk.output };
+
+  const integrity = await runTestIntegrityCheck(dir, {
+    baseCommit,
+    testIntegrityConfig: config.testIntegrity,
+    mutate,
+    projectDir: callerRoot,
+    env,
+    signal,
+  });
+  if (integrity.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+  if (!integrity.ok) {
+    record.testIntegrityPassed = false;
+    record.testIntegrityViolations = integrity.violations.slice(0, 15);
+    return { ok: false, symptom: `Test integrity check failed:\n- ${integrity.violations.slice(0, 15).join("\n- ")}` };
+  }
+  record.testIntegrityPassed = true;
+
+  if (config.arch && config.arch !== false) {
+    const arch = await runArchCheck(dir, config.arch, callerRoot, env, signal);
+    if (arch.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+    if (!arch.ok) {
+      record.archPassed = false;
+      record.archViolations = arch.violations.slice(0, 15);
+      return { ok: false, symptom: `Architecture fitness check failed:\n- ${arch.violations.slice(0, 15).join("\n- ")}` };
+    }
+    record.archPassed = true;
+  }
+
+  if (config.ui && config.ui !== false) {
+    const ui = await runUiCheck(dir, config.ui, { staticOnly: uiStaticOnly, projectDir: callerRoot, env, signal });
+    if (ui.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+    if (!ui.ok) {
+      record.uiPassed = false;
+      record.uiViolations = ui.violations.slice(0, 15);
+      return { ok: false, symptom: `UI craft check failed:\n- ${ui.violations.slice(0, 15).join("\n- ")}` };
+    }
+    record.uiPassed = true;
+  }
+
+  if (config.holdout !== false) {
+    const hold = await runBlindHoldout(dir, "--slice", slice.id, callerRoot, env, signal);
+    if (hold.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+    if (!hold.ok) {
+      record.holdoutPassed = false;
+      record.holdoutSymptoms = hold.symptoms;
+      return { ok: false, symptom: `Hidden PO holdout scenario(s) failed:\n- ${hold.symptoms.join("\n- ")}` };
+    }
+    record.holdoutPassed = true;
+  }
+
+  return { ok: true, symptom: "" };
 }
 
 function readHandoffState(dir) {
@@ -371,6 +510,7 @@ async function runParallelMilestone({
   maxRetries,
   maxUsd,
   sliceMaxUsd,
+  maxTokens = null,
   parallel,
   mutate,
   modelSmall = null,
@@ -378,6 +518,7 @@ async function runParallelMilestone({
   modelLarge = null,
   escalateModel = null,
   contextMap = true,
+  allowMetaEdits = false,
   branch,
   wtExcludePaths = [],
   env,
@@ -386,6 +527,20 @@ async function runParallelMilestone({
 }) {
   const runs = [];
   let spent = 0;
+  let tokensSpent = 0;
+  const warnings = [];
+  const addWarning = (m) => { if (m && !warnings.includes(m)) warnings.push(m); };
+  const recordUsage = (res, fallbackRuntime) => {
+    tokensSpent += sumTokens(res?.tokens);
+    const rt = res?.runtime ?? fallbackRuntime ?? "claude";
+    if ((rt === "codex" || rt === "gemini") && !(res?.usd > 0)) {
+      addWarning(maxTokens !== null
+        ? `USD cost is unmetered for ${rt}; enforcing --max-tokens (${maxTokens}) ceiling instead.`
+        : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
+    }
+    if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
+  };
+  const usageMeta = () => ({ spent, tokensSpent, ...(maxTokens !== null ? { maxTokens } : {}), ...(warnings.length ? { warnings } : {}) });
   // Track active USD reservations as exact token objects (never += / -= float drift).
   const reservations = new Set();
   const reservedUsd = () => {
@@ -491,6 +646,7 @@ async function runParallelMilestone({
         signal: abortController.signal,
       });
       releaseReserve(res?.usd ?? 0);
+      recordUsage(res, adapter.name);
 
       const actualModel = res && Object.prototype.hasOwnProperty.call(res, "model") ? res.model : (res?.failoverFrom ? null : tier.model);
       const record = {
@@ -547,58 +703,34 @@ async function runParallelMilestone({
       record.leasePassed = true;
 
       if (abortController.signal.aborted) { markAborted(); return; }
-      const chk = await runCheck(wtDir, config.check, env, abortController.signal);
-      if (chk.aborted || abortController.signal.aborted) { markAborted(); return; }
-      if (!chk.ok) { record.checkPassed = false; failAttempt(chk.output); return; }
-      record.checkPassed = true;
-
-      const integrity = await runTestIntegrityCheck(wtDir, { baseCommit: baseRef, testIntegrityConfig: config.testIntegrity, mutate, projectDir: callerRoot, env, signal: abortController.signal });
-      if (integrity.aborted || abortController.signal.aborted) { markAborted(); return; }
-      if (!integrity.ok) {
-        record.testIntegrityPassed = false;
-        record.testIntegrityViolations = integrity.violations.slice(0, 15);
-        failAttempt(`Test integrity check failed:\n- ${integrity.violations.slice(0, 15).join("\n- ")}`);
+      const gates = await runSliceGates({
+        dir: wtDir,
+        baseCommit: baseRef,
+        slice,
+        config,
+        callerRoot,
+        mutate,
+        uiStaticOnly: true,
+        allowMetaEdits,
+        env,
+        signal: abortController.signal,
+        record,
+      });
+      if (gates.aborted || abortController.signal.aborted) { markAborted(); return; }
+      if (!gates.ok) {
+        if (maxTokens !== null && tokensSpent >= maxTokens) {
+          triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
+          return;
+        }
+        failAttempt(gates.symptom);
         return;
-      }
-      record.testIntegrityPassed = true;
-
-      if (config.arch && config.arch !== false) {
-        const arch = await runArchCheck(wtDir, config.arch, callerRoot, env, abortController.signal);
-        if (arch.aborted || abortController.signal.aborted) { markAborted(); return; }
-        if (!arch.ok) {
-          record.archPassed = false;
-          record.archViolations = arch.violations.slice(0, 15);
-          failAttempt(`Architecture fitness check failed:\n- ${arch.violations.slice(0, 15).join("\n- ")}`);
-          return;
-        }
-        record.archPassed = true;
-      }
-
-      if (config.ui && config.ui !== false) {
-        const ui = await runUiCheck(wtDir, config.ui, { staticOnly: true, projectDir: callerRoot, env, signal: abortController.signal });
-        if (ui.aborted || abortController.signal.aborted) { markAborted(); return; }
-        if (!ui.ok) {
-          record.uiPassed = false;
-          record.uiViolations = ui.violations.slice(0, 15);
-          failAttempt(`UI craft check failed:\n- ${ui.violations.slice(0, 15).join("\n- ")}`);
-          return;
-        }
-        record.uiPassed = true;
-      }
-
-      if (config.holdout !== false) {
-        const hold = await runBlindHoldout(wtDir, "--slice", slice.id, callerRoot, env, abortController.signal);
-        if (hold.aborted || abortController.signal.aborted) { markAborted(); return; }
-        if (!hold.ok) {
-          record.holdoutPassed = false;
-          record.holdoutSymptoms = hold.symptoms;
-          failAttempt(`Hidden PO holdout scenario(s) failed:\n- ${hold.symptoms.join("\n- ")}`);
-          return;
-        }
-        record.holdoutPassed = true;
       }
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
+        if (maxTokens !== null && tokensSpent >= maxTokens) {
+          triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
+          return;
+        }
         // Wait while siblings hold active reservations before deciding whether maxUsd is truly exhausted.
         while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() <= EPS && reservations.size > 0) {
           await waitForBudgetChange();
@@ -618,15 +750,26 @@ async function runParallelMilestone({
         } finally {
           reservations.delete(revToken);
           spent += rev?.usd ?? 0;
+          recordUsage(rev, adapter.name);
           notifyBudgetWaiters();
         }
         if (rev?.aborted || abortController.signal.aborted) { markAborted(); return; }
         record.reviewSeconds = rev?.seconds ?? 0;
+        if (rev?.tokens) record.reviewTokens = rev.tokens;
         if (rev?.runtime) record.reviewRuntime = rev.runtime;
         if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
-        if (rev?.error) { record.reviewError = rev.error; failAttempt(`Independent reviewer errored: ${rev.error}`); return; }
+        if (rev?.error) {
+          record.reviewError = rev.error;
+          if (maxTokens !== null && tokensSpent >= maxTokens) { triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id }); return; }
+          failAttempt(`Independent reviewer errored: ${rev.error}`);
+          return;
+        }
         record.reviewReady = Boolean(rev?.ready);
-        if (!rev?.ready) { failAttempt(`Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`); return; }
+        if (!rev?.ready) {
+          if (maxTokens !== null && tokensSpent >= maxTokens) { triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id }); return; }
+          failAttempt(`Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`);
+          return;
+        }
       }
 
       if (abortController.signal.aborted) { markAborted(); return; }
@@ -749,6 +892,12 @@ async function runParallelMilestone({
         const batch = pickReadyBatch(roadmap, activeMilestoneId, { inFlight: [...inFlight], maxBatch: slots });
         for (const pick of batch) {
           activeMilestoneId = pick.milestone.id;
+          if (maxTokens !== null && tokensSpent >= maxTokens) {
+            if (inFlight.size === 0) {
+              triggerHalt({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: pick.slice.id });
+            }
+            break;
+          }
           const avail = maxUsd - spent - reservedUsd();
           if (avail + EPS < floor) {
             if (inFlight.size === 0) {
@@ -774,7 +923,7 @@ async function runParallelMilestone({
 
       // No active workers left — check termination condition.
       if (slicesCompleted >= maxSlices) {
-        return finalize({ outcome: "max_slices_reached", milestone: activeMilestoneId, slicesCompleted, spent, runs });
+        return finalize({ outcome: "max_slices_reached", milestone: activeMilestoneId, slicesCompleted, ...usageMeta(), runs });
       }
       const finalMap = parseRoadmap(readText(roadmapPath));
       const scope = activeMilestoneId
@@ -785,14 +934,14 @@ async function runParallelMilestone({
         const unfinished = blockedM.slices.filter((s) => s.status !== "done");
         const reason = `Milestone ${blockedM.id} has unfinished non-runnable slice(s): ${unfinished.map((s) => `${s.id} (${s.status})`).join(", ")}`;
         writeHandoffStatus(root, { state: "blocked", milestone: blockedM.id, slice: unfinished[0].id, reason, branch });
-        return finalize({ outcome: "blocked", milestone: blockedM.id, reason, spent, runs });
+        return finalize({ outcome: "blocked", milestone: blockedM.id, reason, ...usageMeta(), runs });
       }
       const targetM = scope.at(-1);
       if (!targetM || !targetM.slices.length) {
         const mId = targetM?.id || activeMilestoneId || "none";
         const reason = `No slices found in ${roadmapRel} for milestone "${mId}".`;
         writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "none", reason, branch });
-        return finalize({ outcome: "blocked", milestone: mId, reason, spent, runs });
+        return finalize({ outcome: "blocked", milestone: mId, reason, ...usageMeta(), runs });
       }
       const mId = targetM.id;
       if (config.holdout !== false) {
@@ -800,13 +949,13 @@ async function runParallelMilestone({
         if (!mHoldout.ok) {
           const reason = `Milestone ${mId} holdout failed: ${mHoldout.symptoms.join("; ")}`;
           writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "milestone", reason, branch });
-          return finalize({ outcome: "blocked", milestone: mId, reason, spent, runs });
+          return finalize({ outcome: "blocked", milestone: mId, reason, ...usageMeta(), runs });
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
       const demoMeta = generateMilestoneDemo(root, mId, { outcome: "milestone_demo", milestone: mId, spent: Number(spent.toFixed(4)), runs });
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
-      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, spent, runs });
+      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, ...usageMeta(), runs });
     }
   } finally {
     process.off("SIGINT", onSigInt);
@@ -818,7 +967,7 @@ async function runParallelMilestone({
     }
     await mergeChain;
   }
-  return finalize({ ...haltState, spent, runs });
+  return finalize({ ...haltState, ...usageMeta(), runs });
 }
 
 export async function runFactoryLoop({
@@ -828,6 +977,7 @@ export async function runFactoryLoop({
   maxRetries = 2,
   maxUsd = 10,
   sliceMaxUsd = 3,
+  maxTokens = null,
   parallel = 1,
   mutate = false,
   modelSmall = null,
@@ -835,6 +985,8 @@ export async function runFactoryLoop({
   modelLarge = null,
   escalateModel = null,
   contextMap = true,
+  allowNoCheck = false,
+  allowMetaEdits = false,
   allowDirty = false,
   dryRun = false,
   worktree = false,
@@ -848,12 +1000,19 @@ export async function runFactoryLoop({
   validateNumber("maxRetries", maxRetries, 0);
   validateNumber("maxUsd", maxUsd, 0.01);
   validateNumber("sliceMaxUsd", sliceMaxUsd, 0.01);
+  if (maxTokens !== null && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
+    throw new Error(`maxTokens must be a positive integer, got ${maxTokens}`);
+  }
   if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) {
     throw new Error(`parallel must be an integer between 1 and 8, got ${parallel}`);
   }
 
   const callerRoot = path.resolve(dir || ".");
   const { mode, config } = forgeConfig(callerRoot);
+  const hasCheckCmd = Boolean(config.check && config.check !== false && typeof config.check.command === "string" && config.check.command.trim());
+  if (!dryRun && !allowNoCheck && !hasCheckCmd) {
+    throw new Error("No project check command is configured in .claude/forge.json. Configure check.command first (or pass --allow-no-check to run unverified).");
+  }
   const docRoot = mode === "personal" ? ".claude" : "docs";
   const roadmapRel = `${docRoot}/roadmap.md`;
   const callerRoadmapPath = path.join(callerRoot, roadmapRel);
@@ -943,6 +1102,7 @@ export async function runFactoryLoop({
       maxRetries,
       maxUsd,
       sliceMaxUsd,
+      maxTokens,
       parallel,
       mutate,
       modelSmall,
@@ -950,6 +1110,7 @@ export async function runFactoryLoop({
       modelLarge,
       escalateModel,
       contextMap,
+      allowMetaEdits,
       branch,
       wtExcludePaths: wtInfo?.copiedFiles ?? [],
       env,
@@ -960,6 +1121,20 @@ export async function runFactoryLoop({
 
   const runs = [];
   let spent = 0;
+  let tokensSpent = 0;
+  const warnings = [];
+  const addWarning = (m) => { if (m && !warnings.includes(m)) warnings.push(m); };
+  const recordUsage = (res, fallbackRuntime) => {
+    tokensSpent += sumTokens(res?.tokens);
+    const rt = res?.runtime ?? fallbackRuntime ?? "claude";
+    if ((rt === "codex" || rt === "gemini") && !(res?.usd > 0)) {
+      addWarning(maxTokens !== null
+        ? `USD cost is unmetered for ${rt}; enforcing --max-tokens (${maxTokens}) ceiling instead.`
+        : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
+    }
+    if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
+  };
+  const usageMeta = () => ({ spent, tokensSpent, ...(maxTokens !== null ? { maxTokens } : {}), ...(warnings.length ? { warnings } : {}) });
   let slicesCompleted = 0;
   let activeMilestoneId = milestone;
 
@@ -975,14 +1150,14 @@ export async function runFactoryLoop({
         const unfinished = blockedM.slices.filter((s) => s.status !== "done");
         const reason = `Milestone ${blockedM.id} has unfinished non-runnable slice(s): ${unfinished.map((s) => `${s.id} (${s.status})`).join(", ")}`;
         writeHandoffStatus(root, { state: "blocked", milestone: blockedM.id, slice: unfinished[0].id, reason, branch });
-        return finalize({ outcome: "blocked", milestone: blockedM.id, reason, spent, runs });
+        return finalize({ outcome: "blocked", milestone: blockedM.id, reason, ...usageMeta(), runs });
       }
       const targetM = scope.at(-1);
       if (!targetM || !targetM.slices.length) {
         const mId = targetM?.id || activeMilestoneId || "none";
         const reason = `No slices found in ${roadmapRel} for milestone "${mId}".`;
         writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "none", reason, branch });
-        return finalize({ outcome: "blocked", milestone: mId, reason, spent, runs });
+        return finalize({ outcome: "blocked", milestone: mId, reason, ...usageMeta(), runs });
       }
       const mId = targetM.id;
       if (config.holdout !== false) {
@@ -990,31 +1165,37 @@ export async function runFactoryLoop({
         if (!mHoldout.ok) {
           const reason = `Milestone ${mId} holdout failed: ${mHoldout.symptoms.join("; ")}`;
           writeHandoffStatus(root, { state: "blocked", milestone: mId, slice: "milestone", reason, branch });
-          return finalize({ outcome: "blocked", milestone: mId, reason, spent, runs });
+          return finalize({ outcome: "blocked", milestone: mId, reason, ...usageMeta(), runs });
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
       const demoMeta = generateMilestoneDemo(root, mId, { outcome: "milestone_demo", milestone: mId, spent: Number(spent.toFixed(4)), runs });
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
-      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, spent, runs });
+      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, ...usageMeta(), runs });
     }
 
     activeMilestoneId = pick.milestone.id;
     const slice = pick.slice;
+    if (maxTokens !== null && tokensSpent >= maxTokens) {
+      return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+    }
     const remaining = maxUsd - spent;
     if (remaining <= 0 || remaining < Math.min(sliceMaxUsd, 0.25)) {
-      return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
+      return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
     }
 
     const baseCommit = isRepo ? git(root, "rev-parse", "HEAD") : null;
     let lastSymptom = "";
-    let reviewed = false;
     let sliceOk = false;
 
     for (let attempt = 1; attempt <= 1 + maxRetries; attempt++) {
+      if (maxTokens !== null && tokensSpent >= maxTokens) {
+        markSliceStatus(roadmapPath, slice.id, "in_progress");
+        return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+      }
       if (spent >= maxUsd) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
-        return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
+        return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
       }
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
@@ -1031,6 +1212,7 @@ export async function runFactoryLoop({
         attempt,
       });
       spent += res?.usd ?? 0;
+      recordUsage(res, adapter.name);
       const actualModel = res && Object.prototype.hasOwnProperty.call(res, "model") ? res.model : (res?.failoverFrom ? null : tier.model);
       const record = {
         milestone: activeMilestoneId,
@@ -1042,6 +1224,7 @@ export async function runFactoryLoop({
         ...(actualModel ? { model: actualModel } : {}),
         ...(tier.escalated ? { escalated: true } : {}),
         ...(res?.tokens ? { tokens: res.tokens } : {}),
+        ...(res?.timedOut ? { timedOut: true } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
         ...(res?.failoverChain ? { failoverChain: res.failoverChain } : {}),
         error: res?.error ?? null,
@@ -1059,62 +1242,25 @@ export async function runFactoryLoop({
       if (handoff.state === "blocked") {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
         const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
-        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, spent, runs });
+        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, ...usageMeta(), runs });
       }
 
-      const chk = await runCheck(root, config.check, env);
-      if (!chk.ok) {
+      const gates = await runSliceGates({
+        dir: root,
+        baseCommit,
+        slice,
+        config,
+        callerRoot,
+        mutate,
+        uiStaticOnly: false,
+        allowMetaEdits,
+        env,
+        record,
+      });
+      if (!gates.ok) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
-        record.checkPassed = false;
-        lastSymptom = chk.output;
+        lastSymptom = gates.symptom;
         continue;
-      }
-      record.checkPassed = true;
-
-      const integrity = await runTestIntegrityCheck(root, { baseCommit, testIntegrityConfig: config.testIntegrity, mutate, projectDir: callerRoot, env });
-      if (!integrity.ok) {
-        markSliceStatus(roadmapPath, slice.id, "in_progress");
-        record.testIntegrityPassed = false;
-        record.testIntegrityViolations = integrity.violations.slice(0, 15);
-        lastSymptom = `Test integrity check failed:\n- ${integrity.violations.slice(0, 15).join("\n- ")}`;
-        continue;
-      }
-      record.testIntegrityPassed = true;
-
-      if (config.arch && config.arch !== false) {
-        const arch = await runArchCheck(root, config.arch, callerRoot, env);
-        if (!arch.ok) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
-          record.archPassed = false;
-          record.archViolations = arch.violations.slice(0, 15);
-          lastSymptom = `Architecture fitness check failed:\n- ${arch.violations.slice(0, 15).join("\n- ")}`;
-          continue;
-        }
-        record.archPassed = true;
-      }
-
-      if (config.ui && config.ui !== false) {
-        const ui = await runUiCheck(root, config.ui, { staticOnly: false, projectDir: callerRoot, env });
-        if (!ui.ok) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
-          record.uiPassed = false;
-          record.uiViolations = ui.violations.slice(0, 15);
-          lastSymptom = `UI craft check failed:\n- ${ui.violations.slice(0, 15).join("\n- ")}`;
-          continue;
-        }
-        record.uiPassed = true;
-      }
-
-      if (config.holdout !== false) {
-        const hold = await runBlindHoldout(root, "--slice", slice.id, callerRoot, env);
-        if (!hold.ok) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
-          record.holdoutPassed = false;
-          record.holdoutSymptoms = hold.symptoms;
-          lastSymptom = `Hidden PO holdout scenario(s) failed:\n- ${hold.symptoms.join("\n- ")}`;
-          continue;
-        }
-        record.holdoutPassed = true;
       }
 
       const updated = parseRoadmap(readText(roadmapPath));
@@ -1124,16 +1270,22 @@ export async function runFactoryLoop({
         continue;
       }
 
-      if (slice.risk === "large" && !reviewed && typeof adapter.runReviewer === "function") {
+      if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
+        if (maxTokens !== null && tokensSpent >= maxTokens) {
+          markSliceStatus(roadmapPath, slice.id, "in_progress");
+          return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+        }
         if (spent >= maxUsd) {
           markSliceStatus(roadmapPath, slice.id, "in_progress");
-          return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
+          return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
         }
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
         const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
         const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap });
         spent += rev?.usd ?? 0;
+        recordUsage(rev, adapter.name);
         record.reviewSeconds = rev?.seconds ?? 0;
+        if (rev?.tokens) record.reviewTokens = rev.tokens;
         if (rev?.runtime) record.reviewRuntime = rev.runtime;
         if (rev?.failoverFrom) {
           record.reviewFailoverFrom = rev.failoverFrom;
@@ -1145,7 +1297,6 @@ export async function runFactoryLoop({
           lastSymptom = `Independent reviewer errored (will re-run review after retry): ${rev.error}`;
           continue;
         }
-        reviewed = true;
         record.reviewReady = Boolean(rev?.ready);
         if (!rev?.ready) {
           markSliceStatus(roadmapPath, slice.id, "in_progress");
@@ -1162,7 +1313,7 @@ export async function runFactoryLoop({
       if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
       else markSliceStatus(roadmapPath, slice.id, "in_progress");
       writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: lastSymptom || "retries exhausted", branch });
-      return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(lastSymptom || "retries exhausted"), spent, runs });
+      return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(lastSymptom || "retries exhausted"), ...usageMeta(), runs });
     }
 
     if (shouldCommitSlices && isRepo) {
@@ -1172,7 +1323,7 @@ export async function runFactoryLoop({
       } catch (e) {
         const reason = `Slice ${slice.id} passed verification, but git commit failed: ${e.message}`;
         writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, branch });
-        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(reason), spent, runs });
+        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(reason), ...usageMeta(), runs });
       }
     }
     if (runs.length) runs[runs.length - 1].passed = true;
@@ -1180,7 +1331,7 @@ export async function runFactoryLoop({
     slicesCompleted++;
   }
 
-  return finalize({ outcome: "max_slices_reached", milestone: activeMilestoneId, slicesCompleted, spent, runs });
+  return finalize({ outcome: "max_slices_reached", milestone: activeMilestoneId, slicesCompleted, ...usageMeta(), runs });
 }
 
 async function runCli() {
@@ -1190,13 +1341,14 @@ async function runCli() {
     dir: { ...text, default: "." }, milestone: text,
     "max-slices": { ...text, default: "5" }, "max-retries": { ...text, default: "2" },
     "max-usd": { ...text, default: "10" }, "slice-max-usd": { ...text, default: "3" },
+    "max-tokens": text,
     parallel: { ...text, default: "1" }, mutate: flag,
     runner: { ...text, default: "claude" }, fallback: { type: "string", multiple: true, default: [] },
     "reviewer-runner": { ...text, default: "same" },
     model: text, "model-small": text, "model-large": text, "escalate-model": text,
     "reviewer-model": { ...text, default: "opus" },
     "codex-model": text, "gemini-model": text,
-    "no-context-map": flag,
+    "no-context-map": flag, "allow-no-check": flag, "allow-meta-edits": flag,
     "permission-mode": { ...text, default: "acceptEdits" },
     worktree: flag, "worktree-branch": text, "commit-slices": flag, "rollback-on-fail": flag,
     "allow-dirty": flag, "dry-run": flag, json: flag,
@@ -1250,6 +1402,7 @@ async function runCli() {
     maxRetries: Number(v["max-retries"]),
     maxUsd: Number(v["max-usd"]),
     sliceMaxUsd: Number(v["slice-max-usd"]),
+    maxTokens: v["max-tokens"] !== undefined ? Number(v["max-tokens"]) : null,
     parallel: Number(v.parallel),
     mutate: Boolean(v.mutate),
     modelSmall: v["model-small"] ?? null,
@@ -1257,6 +1410,8 @@ async function runCli() {
     modelLarge: v["model-large"] ?? null,
     escalateModel: v["escalate-model"] ?? null,
     contextMap: !v["no-context-map"],
+    allowNoCheck: Boolean(v["allow-no-check"]),
+    allowMetaEdits: Boolean(v["allow-meta-edits"]),
     allowDirty: Boolean(v["allow-dirty"]),
     dryRun: Boolean(v["dry-run"]),
     worktree: Boolean(v.worktree),
@@ -1269,7 +1424,9 @@ async function runCli() {
   if (v.json) {
     print(result);
   } else {
-    process.stdout.write(`bieber-forge factory-loop: ${result.outcome} (spent $${result.spent.toFixed(2)}, runs: ${result.runs.length})\n`);
+    const tokPart = result.tokensSpent ? `, tokens: ${result.tokensSpent}` : "";
+    process.stdout.write(`bieber-forge factory-loop: ${result.outcome} (spent $${result.spent.toFixed(2)}${tokPart}, runs: ${result.runs.length})\n`);
+    for (const w of result.warnings ?? []) process.stdout.write(`Warning: ${w}\n`);
     if (result.worktreeBranch) {
       process.stdout.write(`Worktree: ${result.worktreeDir} (branch: ${result.worktreeBranch})\n`);
       process.stdout.write(`Inspect: git diff HEAD..${result.worktreeBranch}  |  Cleanup: git worktree remove --force "${result.worktreeDir}"\n`);
@@ -1278,7 +1435,7 @@ async function runCli() {
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
     if (result.demoBundle) process.stdout.write(`PO Demo Bundle: ${result.demoBundle}\n`);
   }
-  if (result.outcome === "blocked" || result.outcome === "budget_reached") process.exitCode = 3;
+  if (result.outcome === "blocked" || result.outcome === "budget_reached" || result.outcome === "token_budget_reached") process.exitCode = 3;
 }
 
 if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {

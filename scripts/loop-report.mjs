@@ -43,11 +43,12 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
     firstPassYield: 0,
     totalUsd: 0,
     meanUsdPerSlice: 0,
+    totalTokens: 0,
     totalSeconds: 0,
     failovers: 0,
     escalations: 0,
     byModel: {},
-    gateFailures: { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
+    gateFailures: { check: 0, tamper: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
     recurringGuards: [],
   };
   const files = (logDir && fs.existsSync(logDir))
@@ -60,11 +61,12 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
   let runsAnalyzed = 0;
   let corruptedLogs = 0;
   let totalUsd = 0;
+  let totalTokens = 0;
   let totalSeconds = 0;
   let failovers = 0;
   let escalations = 0;
   const byModel = {};
-  const gateFailures = { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 };
+  const gateFailures = { check: 0, tamper: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 };
   const sliceMap = new Map(); // key: runIdx::milestone::slice -> { attempts, passedFirst }
   const symptomCounts = new Map(); // key: source::pattern -> { source, pattern, count }
 
@@ -103,6 +105,8 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
       if (!r || typeof r !== "object") continue;
       const runUsd = Number.isFinite(r.usd) ? r.usd : 0;
       attemptUsdSum += runUsd;
+      totalTokens += (Number(r.tokens?.input) || 0) + (Number(r.tokens?.output) || 0)
+        + (Number(r.reviewTokens?.input) || 0) + (Number(r.reviewTokens?.output) || 0);
       totalSeconds += (Number.isFinite(r.seconds) ? r.seconds : 0) + (Number.isFinite(r.reviewSeconds) ? r.reviewSeconds : 0);
       if (r.failoverFrom && r.failoverTo) failovers++;
       if (r.reviewFailoverFrom && r.reviewFailoverTo) failovers++;
@@ -128,6 +132,11 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
         gateFailures.lease++;
         failedGate = true;
         bumpSymptom("lease", "path-lease violation");
+      }
+      if (r.tamperPassed === false) {
+        gateFailures.tamper++;
+        failedGate = true;
+        bumpSymptom("tamper", "harness or check-command tampering");
       }
       if (r.checkPassed === false) {
         gateFailures.check++;
@@ -206,6 +215,7 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
     firstPassYield,
     totalUsd: Number(totalUsd.toFixed(4)),
     meanUsdPerSlice,
+    totalTokens,
     totalSeconds: Number(totalSeconds.toFixed(1)),
     failovers,
     escalations,

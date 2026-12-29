@@ -23,6 +23,11 @@ Version 0.8.0: Tri-Runtime Failover, Dynamic Model Tiering, Blast-Radius Repo Ma
   - Added `scripts/trace-matrix.mjs` (`buildTraceMatrix`, `hasSliceEvidence`, `readHoldoutMetadata`, `collectSliceCommits`, `collectLoopSliceMap`, CLI) correlating brief `REQ-xx`, roadmap slices, git `feat(<sliceId>):` commits & test files, read-only holdout metadata (`{ id, req, slice, milestone }` only—never leaking holdout commands or symptoms), and loop telemetry. Writes PO Demo Bundles strictly under `<gitCommonDir>/forge/demos/` (auto-generated at `milestone_demo` in serial and parallel loop modes).
   - Added 3 deterministic checks in `scripts/audit.mjs`: `gemini-md-unlinked` (error), `arch-dir-undocumented` (warning, requiring subdirectory-specific `arch.layers` coverage rather than broad `src/**`), and `req-done-untested` (warning, sharing `hasSliceEvidence` with `trace-matrix.mjs`).
   - Updated `/bieber-forge:design` and `/bieber-forge:release` to reference `forge-map.mjs`, `apply.mjs --gemini`, `trace-matrix.mjs`, and the new audit codes.
+- **Gate Integrity & Trust Hardening:**
+  - Refactored serial and parallel loop backpressure into a shared `runSliceGates()` pipeline in `scripts/factory-loop.mjs` executed strictly from the trusted plugin `templates/hooks/` (never from the agent-writable worktree), and fixed serial-mode `large` slices so `not_ready` reviews always re-run after retries.
+  - Added harness/check-command tampering protection (blocking unauthorized slice edits to `.claude/hooks/`, `.claude/forge*.json`, `.claude/settings*.json`, or `package.json` scripts referenced by `check.command`; override with `--allow-meta-edits`), required a configured check command by default (`--allow-no-check` marks `checkStatus: "not_run"` / `checkPassed: null` and never `verified`), and flagged deleted test files (`test-file-deleted`) in `templates/hooks/forge-test-integrity.mjs`.
+  - Added `--max-tokens` hard ceiling and unmetered-USD warnings for Codex, Gemini, and timed-out Claude sessions (`tokensSpent`, `token_budget_reached`).
+  - Removed `--reveal` and `--print-dir` from the installed project hook `templates/hooks/forge-holdout.mjs` and moved PO authoring/reveal debugging into plugin-side `scripts/holdout-admin.mjs`.
 
 ## [0.7.0]
 

@@ -137,6 +137,7 @@ function spawnBinAsync({ bin, useShell, prefixArgs = [] }, args, { cwd, input, e
     let stderr = "";
     let settled = false;
     let aborted = false;
+    let timedOut = false;
     let errObj = null;
 
     const finish = (status) => {
@@ -144,11 +145,12 @@ function spawnBinAsync({ bin, useShell, prefixArgs = [] }, args, { cwd, input, e
       settled = true;
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
-      resolve({ status, stdout, stderr, error: errObj, aborted });
+      resolve({ status, stdout, stderr, error: errObj, aborted, timedOut });
     };
 
     const terminate = (reason, isAbort) => {
       if (isAbort) aborted = true;
+      else timedOut = true;
       if (!errObj) errObj = new Error(reason);
       killTree(child.pid, "SIGTERM");
       setTimeout(() => {
@@ -192,19 +194,32 @@ export function parseClaudeResult(r, seconds) {
   let parsed = null;
   try { if (r.stdout?.trim()) parsed = JSON.parse(r.stdout); } catch { /* non-JSON output */ }
   const usd = Number.isFinite(parsed?.total_cost_usd) ? parsed.total_cost_usd : 0;
+  const u = parsed?.usage;
+  const tokens = (u && typeof u === "object")
+    ? {
+      input: Number(u.input_tokens) || 0,
+      cachedInput: Number(u.cache_read_input_tokens) || 0,
+      output: Number(u.output_tokens) || 0,
+    }
+    : null;
+  const timedOutMeta = r.timedOut ? { timedOut: true } : {};
   if (r.error || r.status !== 0) {
     return {
       usd,
       seconds,
+      ...(tokens ? { tokens } : {}),
+      ...timedOutMeta,
       text: String(parsed?.result ?? ""),
       structuredOutput: parsed?.structured_output ?? null,
       error: (r.error?.message || parsed?.result || parsed?.subtype || r.stderr || r.stdout || "claude failed").slice(0, 400),
     };
   }
-  if (!parsed) return { usd: 0, seconds, text: "", structuredOutput: null, error: "invalid claude JSON output" };
+  if (!parsed) return { usd: 0, seconds, ...timedOutMeta, text: "", structuredOutput: null, error: "invalid claude JSON output" };
   return {
     usd,
     seconds,
+    ...(tokens ? { tokens } : {}),
+    ...timedOutMeta,
     text: String(parsed.result ?? ""),
     structuredOutput: parsed.structured_output ?? null,
     error: parsed.is_error ? (String(parsed.result || "").trim() || parsed.subtype || "claude session error") : null,
@@ -534,9 +549,9 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
       const targetModel = overrideModel || reviewerModel;
       const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
       if (res.aborted) return { runtime: "claude", model: targetModel, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "claude", model: targetModel, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
+      if (res.error) return { runtime: "claude", model: targetModel, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, ...(res.tokens ? { tokens: res.tokens } : {}), ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const verdict = parseReviewVerdict(res.structuredOutput, res.text);
-      return { runtime: "claude", model: targetModel, ...verdict, usd: res.usd, seconds: res.seconds, error: null };
+      return { runtime: "claude", model: targetModel, ...verdict, usd: res.usd, seconds: res.seconds, ...(res.tokens ? { tokens: res.tokens } : {}), error: null };
     },
   };
 }

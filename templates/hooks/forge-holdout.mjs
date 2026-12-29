@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Bieber Kieu
 //
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
-// Blind PO holdout scenario runner. In default blind mode, prints ONLY symptomOnFail and never
-// leaks holdout script source, raw stdout/stderr, or holdout paths. Pass --reveal for PO debugging.
+// Strictly blind PO holdout scenario runner. Prints ONLY symptomOnFail and never exposes
+// holdout script source, raw stdout/stderr, or holdout paths. For PO authoring/debugging,
+// run the plugin's scripts/holdout-admin.mjs outside the project's .claude/hooks/.
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -38,7 +39,7 @@ function inferRoot() {
   return projectRoot(process.cwd());
 }
 
-async function execScenario(line, cwd, holdoutPath, limitSeconds, captureOutput) {
+async function execScenario(line, cwd, holdoutPath, limitSeconds) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-holdout-"));
   const files = ["out", "err"].map((n) => path.join(dir, n));
   const handles = files.map((f) => fs.openSync(f, "w"));
@@ -62,18 +63,6 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds, captureOutput)
   const onSig = () => { kill("SIGTERM"); clean(); process.exit(130); };
   process.once("SIGINT", onSig);
   process.once("SIGTERM", onSig);
-  const readTail = (file, maxBytes = 4000) => {
-    let fd;
-    try {
-      fd = fs.openSync(file, "r");
-      const size = fs.fstatSync(fd).size;
-      if (!size) return "";
-      const len = Math.min(size, maxBytes);
-      const buf = Buffer.alloc(len);
-      fs.readSync(fd, buf, 0, len, size - len);
-      return buf.toString("utf8").trim();
-    } catch { return ""; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
-  };
   try {
     const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (code) => resolve(code ?? 1)); });
     let timer;
@@ -87,10 +76,7 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds, captureOutput)
       kill("SIGKILL");
       code = 1;
     }
-    const output = captureOutput
-      ? files.map((f) => readTail(f, 4000)).filter(Boolean).join("\n").slice(-4000)
-      : "";
-    return { code, timedOut, output };
+    return { code, timedOut };
   } finally {
     process.off("SIGINT", onSig);
     process.off("SIGTERM", onSig);
@@ -114,15 +100,20 @@ function emit(payload, asJson) {
   const lines = [`Holdout scenarios: ${payload.passed}/${payload.total} passed`];
   for (const r of payload.results.filter((x) => !x.passed)) {
     lines.push(`- FAIL ${r.id}${r.req ? ` (${r.req})` : ""}: ${r.symptom}`);
-    if (r.output) lines.push(`  Output: ${r.output}`);
   }
   process.stdout.write(`${lines.join("\n")}\n`);
 }
 
-const { values: v } = parseArgs({ options: {
-  dir: { type: "string" }, slice: { type: "string" }, milestone: { type: "string" }, all: { type: "boolean" },
-  json: { type: "boolean" }, reveal: { type: "boolean" }, "print-dir": { type: "boolean" },
-} });
+let v;
+try {
+  ({ values: v } = parseArgs({ options: {
+    dir: { type: "string" }, slice: { type: "string" }, milestone: { type: "string" }, all: { type: "boolean" },
+    json: { type: "boolean" },
+  } }));
+} catch (e) {
+  process.stderr.write(`bieber-forge: ${e.message}\n`);
+  process.exit(1);
+}
 
 const root = v.dir ? real(path.resolve(v.dir)) : inferRoot();
 const place = locate(root);
@@ -132,20 +123,6 @@ if (config?.error) {
   process.exit(1);
 }
 const hDir = resolveHoldoutDir(root, place, config);
-
-if (v["print-dir"]) {
-  if (!v.reveal) {
-    emit({ status: "error", error: "--print-dir requires --reveal (PO authoring only)" }, v.json);
-    process.exit(1);
-  }
-  if (!hDir) {
-    emit({ status: "error", error: "holdouts are disabled in forge.json" }, v.json);
-    process.exit(1);
-  }
-  process.stdout.write(`${hDir}\n`);
-  process.exit(0);
-}
-
 const manifestPath = hDir ? path.join(hDir, "manifest.json") : null;
 
 if (!manifestPath || !fs.existsSync(manifestPath)) {
@@ -157,9 +134,8 @@ let manifest;
 try {
   manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
   if (!Array.isArray(manifest?.scenarios)) throw new Error("manifest.json must contain a scenarios array");
-} catch (e) {
-  const msg = v.reveal ? `invalid holdout manifest: ${e.message}` : "invalid or unreadable holdout manifest";
-  emit({ status: "error", error: msg }, v.json);
+} catch {
+  emit({ status: "error", error: "invalid or unreadable holdout manifest" }, v.json);
   process.exit(1);
 }
 
@@ -181,14 +157,13 @@ for (const s of selected) {
     results.push({ id: s.id ?? "?", req: s.req ?? null, passed: false, symptom: "Holdout scenario is missing a command" });
     continue;
   }
-  const res = await execScenario(cmd, root, hDir, Number(s.timeoutSeconds) || 60, Boolean(v.reveal));
+  const res = await execScenario(cmd, root, hDir, Number(s.timeoutSeconds) || 60);
   const passed = res.code === 0 && !res.timedOut;
   const entry = {
     id: s.id ?? "?",
     req: s.req ?? null,
     passed,
     ...(passed ? {} : { symptom: res.timedOut ? `${s.symptomOnFail || "Holdout scenario failed"} (timed out)` : (s.symptomOnFail || "Holdout scenario failed") }),
-    ...(!passed && v.reveal ? { output: res.output } : {}),
   };
   results.push(entry);
 }
