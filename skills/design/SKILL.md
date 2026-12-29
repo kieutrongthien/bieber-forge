@@ -31,7 +31,7 @@ Read [references/architecture.md](references/architecture.md) and write `archite
 
 - Search current official documentation before choosing frameworks or libraries; cite primary links in ADRs.
 - Define strict layer boundaries and dependency direction (SOLID), authoritative domain truth (pragmatic DRY), and only the Design Patterns justified by concrete `REQ-xx` items.
-- When layer rules or module size limits are clear, encode them under `"arch"` in `.claude/forge.json` (or `forge.local.json`) so `.claude/hooks/forge-arch.mjs` enforces them deterministically.
+- When layer rules or module size limits are clear, write them to a JSON file and run `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --arch <file>`, so `.claude/hooks/forge-arch.mjs` enforces them.
 - For existing (brownfield) projects, run `node "${CLAUDE_PLUGIN_ROOT}/scripts/forge-map.mjs" --dir . --max-tokens 2000` (if available) and read the real codebase first to map exported symbols, import coupling, and current hotspots vs target incremental boundaries.
 
 ## 3. UI design system & PO visual prototype (skip if headless/API/CLI)

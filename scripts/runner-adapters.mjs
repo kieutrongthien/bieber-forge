@@ -205,7 +205,9 @@ export function parseClaudeResult(r, seconds) {
       output: Number(u.output_tokens) || 0,
     }
     : null;
-  const timedOutMeta = r.timedOut ? { timedOut: true } : {};
+  // An untrusted folder silently loses the project's own allow rules. Say so.
+  const ignoredRules = String(r.stderr ?? "").split(/\r?\n/).find((l) => /Ignoring \d+ permissions\./.test(l));
+  const timedOutMeta = { ...(r.timedOut ? { timedOut: true } : {}), ...(ignoredRules ? { warning: ignoredRules.trim().slice(0, 300) } : {}) };
   if (r.error || r.status !== 0) {
     return {
       usd,
@@ -513,12 +515,13 @@ export function parseReviewVerdict(structuredOutput, rawText) {
   return { ready, findings: ready ? "" : text.slice(-2000) };
 }
 
-const buildReviewerPrompt = ({ slice, baseCommit, contextMap = "", embeddedDiff = "" }) => {
+const buildReviewerPrompt = ({ slice, baseCommit, contextMap = "", embeddedDiff = "", proof = "" }) => {
   const parts = [
     `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
     "Do not modify any files.",
     'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings (use null for file when a finding is not file-specific).',
   ];
+  if (proof) parts.push(`## Already run by the loop on this exact working tree\n\n${proof}\n\nDo not report these as missing proof, and you do not have to run them again. Judge the code, the tests and the acceptance checks.`);
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (embeddedDiff) parts.push(`## Git Diff (${baseCommit || "HEAD~1"}..working-tree)\n\n\`\`\`diff\n${embeddedDiff}\n\`\`\``);
   return parts.join("\n\n");
@@ -526,7 +529,7 @@ const buildReviewerPrompt = ({ slice, baseCommit, contextMap = "", embeddedDiff 
 
 /** Claude Code CLI RunnerAdapter (supports --json-schema for structured reviews). */
 export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
-  const invoke = async (cwd, prompt, targetModel, maxUsd, modeFlag, jsonSchema = null, signal = null) => {
+  const invoke = async (cwd, prompt, targetModel, maxUsd, modeFlag, jsonSchema = null, signal = null, allowedTools = []) => {
     const started = Date.now();
     const resolved = resolveBin("CLAUDE_BIN", "claude");
     const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
@@ -540,6 +543,9 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
       "--plugin-dir", pluginDir,
     ];
     if (jsonSchema) args.push("--json-schema", JSON.stringify(jsonSchema));
+    // A headless session cannot ask. Without these it cannot run the check or read the plugin's own reference files.
+    const plugin = pluginDir.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, drive) => drive.toLowerCase()).replace(/^\/+/, "");
+    args.push("--allowedTools", ...allowedTools, `Read(//${plugin}/**)`);
     const r = await spawnBinAsync(resolved, args, {
       cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, env, signal,
     });
@@ -549,10 +555,10 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
 
   return {
     name: "claude",
-    runSlice: ({ dir, prompt, maxUsd, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel || model, maxUsd, permissionMode, null, signal),
-    runReviewer: async ({ dir, slice, baseCommit, maxUsd, model: overrideModel, contextMap, signal }) => {
+    runSlice: ({ dir, prompt, maxUsd, model: overrideModel, signal, allowedTools }) => invoke(dir, prompt, overrideModel || model, maxUsd, permissionMode, null, signal, allowedTools),
+    runReviewer: async ({ dir, slice, baseCommit, maxUsd, model: overrideModel, contextMap, proof, signal }) => {
       const targetModel = overrideModel || reviewerModel;
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, proof }), targetModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
       if (res.aborted) return { runtime: "claude", model: targetModel, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "claude", model: targetModel, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, ...(res.tokens ? { tokens: res.tokens } : {}), ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const verdict = parseReviewVerdict(res.structuredOutput, res.text);
@@ -597,9 +603,9 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
   return {
     name: "codex",
     runSlice: ({ dir, prompt, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel ?? model, sandbox, null, signal),
-    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, signal }) => {
+    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, proof, signal }) => {
       const targetModel = overrideModel ?? reviewerModel ?? model;
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, "read-only", REVIEW_SCHEMA, signal);
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, proof }), targetModel, "read-only", REVIEW_SCHEMA, signal);
       if (res.aborted) return { runtime: "codex", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "codex", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const cleanText = stripJsonFence(res.text);
@@ -632,10 +638,10 @@ export function createGeminiAdapter({ model = null, reviewerModel = null, approv
   return {
     name: "gemini",
     runSlice: ({ dir, prompt, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel ?? model, approvalMode, signal),
-    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, signal }) => {
+    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, proof, signal }) => {
       const targetModel = overrideModel ?? reviewerModel ?? model;
       const embeddedDiff = boundedGitDiff(dir, baseCommit);
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, embeddedDiff }), targetModel, reviewerApprovalMode, signal);
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, embeddedDiff, proof }), targetModel, reviewerApprovalMode, signal);
       if (res.aborted) return { runtime: "gemini", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "gemini", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const cleanText = stripJsonFence(res.text);

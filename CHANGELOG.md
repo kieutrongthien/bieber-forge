@@ -4,6 +4,17 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed after a real run from init to release with headless Claude Code
+
+- `factory-loop.mjs`: a `State: blocked` left in `.claude/HANDOFF.md` no longer ends the next run before any gate. A worker that may not write that file reports its blocker as `FORGE-BLOCKED: <question>`. A session that changes no file is not retried.
+- `--worktree` and `--parallel` use `~/.bieber-forge/worktrees/` instead of `.git/forge/worktrees/`, which Claude Code would not edit.
+- Workers may run the project's check and read the plugin's files, and are told not to commit when the loop commits. Ignored permission rules of an untrusted folder are reported as a warning.
+- The reviewer is told which gates already passed, so it no longer rejects a slice only because it cannot run tests in plan mode.
+- A roadmap cell such as `REQ-01 to REQ-06` counts every requirement in the range, not only the two ends.
+- Slice commits cut the subject between words and drop the slice's finished work file.
+- The demo bundle says what each requirement asks and how to try it.
+- `audit.mjs` takes `--dir` and refuses unknown options. `apply.mjs --arch <file.json>` writes the architecture rules.
+
 Version 0.8.0: Tri-Runtime Failover, Dynamic Model Tiering, Blast-Radius Repo Maps & PO Demo Traceability — headless Gemini CLI adapter (`GeminiAdapter`) with 3-hop quota failover, risk-based model tiering & retry escalation, zero-dependency blast-radius context packing (`forge-map.mjs`), read-only `REQ-xx` traceability & automatic PO Milestone Demo Bundles (`trace-matrix.mjs`), `GEMINI.md` sync (`apply.mjs --gemini`), and living-doc drift detection in `audit.mjs` at zero extra static session tokens (`572 / 600`).
 
 ### Added

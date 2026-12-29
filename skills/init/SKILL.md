@@ -42,7 +42,7 @@ Settle these in one round, each with your recommendation:
 
 1. **Shared or personal.** Shared: the setup is committed and teammates get it. Personal: everything stays out of git. Recommend personal when the repository belongs to someone else or several people work in it who have not agreed to this.
 2. **git**, only if `git.isRepo` is false: may you run `git init`? Recommend yes. Without git there is no way back from a bad change.
-3. **Other process plugins,** only if `setup.findings` has `other-process-plugin`: they bring their own way of planning, testing or writing, and the agent then follows two at once. Recommend to disable them for this project, with the command from the finding. It is the user's plugin, so it is their choice.
+3. **Other process plugins,** only if `setup.findings` has `other-process-plugin`: they bring their own way of planning, testing or writing, and the agent then follows two at once. Recommend to disable them for this project, with the command from the finding, run on its own; say at once if it was refused. It is the user's plugin, so it is their choice.
 
 Then, in this order:
 

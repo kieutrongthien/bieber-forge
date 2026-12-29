@@ -317,16 +317,22 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     "",
     "## Requirements Traceability",
     "",
-    "| Requirement | Slices | Commits | Tests / Holdouts | Status |",
-    "| --- | --- | --- | --- | --- |",
+    "| Requirement | What it asks | Slices | Commits | Tests / Holdouts | Status |",
+    "| --- | --- | --- | --- | --- | --- |",
     ...requirements.map((r) => {
       const proofs = [
         ...(r.testFiles.length ? [`${r.testFiles.length} test file(s)`] : []),
         ...(r.holdouts.length ? [`holdouts: ${r.holdouts.join(", ")}`] : []),
         ...(r.loopPassed ? ["loop run passed"] : []),
       ].join("; ") || "none";
-      return `| ${r.id} | ${r.slices.join(", ") || "-"} | ${r.commits.join(", ") || "-"} | ${proofs} | ${r.status} |`;
+      const asks = r.description === r.id ? "-" : r.description.replace(/\|/g, "\\|");
+      return `| ${r.id} | ${asks} | ${r.slices.join(", ") || "-"} | ${r.commits.join(", ") || "-"} | ${proofs} | ${r.status} |`;
     }),
+    "",
+    "## How to Try It",
+    "",
+    ...slices.filter((s) => s.status === "done").map((s) => `- ${s.id}: ${s.demoCriteria || s.goal}`),
+    ...(config.check?.command ? [`- Full check: \`${config.check.command}\``] : []),
     "",
     "## 6-Gate Proof Summary",
     "",

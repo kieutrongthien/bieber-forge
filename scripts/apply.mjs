@@ -14,6 +14,7 @@
 //     --guard on|off                  enable or disable PreToolUse security guard (default: on)
 //     --holdout external|off          configure external holdout scenarios (default) or disable them
 //     --holdout-dir <path>            opt-in repo holdout folder (e.g. .forge-holdouts), guarded by deny rules
+//     --arch <file.json>              architecture rules for forge-arch, written to "arch"
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
 //     --protect-branch <name>         the agent does not push to it. Repeatable
@@ -103,7 +104,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -130,6 +131,11 @@ main(() => {
     const s = Number(v["check-timeout"]);
     if (!Number.isInteger(s) || s < 5 || s > 3600) throw new Error("--check-timeout must be 5 to 3600 seconds");
     if (forge.check) forge.check.timeoutSeconds = s;
+  }
+  if (v.arch !== undefined) {
+    const arch = readJson(path.resolve(v.arch));
+    if (!arch || typeof arch !== "object" || Array.isArray(arch)) throw new Error(`--arch needs a JSON file with the rules, got "${v.arch}"`);
+    forge.arch = arch;
   }
   if (v.handoff !== undefined) {
     if (!["on", "off"].includes(v.handoff)) throw new Error("--handoff must be on or off");

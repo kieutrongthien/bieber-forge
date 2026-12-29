@@ -601,7 +601,7 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demo
     "",
     state === "milestone_demo"
       ? `- Review PO Milestone Demo for ${milestone}${demoBundle ? ` (${demoBundle})` : ""} and approve moving to the next milestone.`
-      : `- Resolve blocker and re-run factory-loop (details in .git/forge/loop-runs/).`,
+      : `- Resolve the blocker, commit or stash uncommitted files (or pass --allow-dirty), and re-run factory-loop (details in .git/forge/loop-runs/).`,
     "",
     "## Open PO Questions / Blockers",
     "",
@@ -626,7 +626,40 @@ function findSlice(roadmap, milestoneId, sliceId) {
   return m?.slices.find((s) => s.id.toLowerCase() === sliceId.toLowerCase()) ?? null;
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, contextMap = "" }) {
+/** A block that an earlier session wrote would end this one before any gate: only what this session writes counts. */
+function clearStaleBlock(dir) {
+  const file = path.join(dir, ".claude", "HANDOFF.md");
+  const body = readText(file);
+  if (body && /^State:\s*blocked/mi.test(body)) fs.writeFileSync(file, body.replace(/^State:\s*blocked.*$/mi, "State: in_progress"));
+}
+
+/** The blocker a session states in its last message, for when it may not write .claude/HANDOFF.md. */
+const blockedReply = (text) => String(text ?? "").match(/^[\s>*`]*FORGE-BLOCKED:\s*(.+?)[\s*`]*$/m)?.[1] ?? null;
+
+/** What is in the tree. The roadmap is listed by name because personal mode hides it from git. */
+const treeFingerprint = (dir, baseRef, roadmapRel) => [...new Set([...changedFilesBetween(dir, baseRef), roadmapRel])]
+  .filter((f) => f !== ".claude/HANDOFF.md")
+  .sort()
+  .map((f) => `${f} ${git(dir, "hash-object", "--", f) ?? "gone"}`)
+  .join("\n");
+
+const NO_CHANGE = "The session changed no file, so another attempt would cost money for nothing. Check its permissions and its last message.";
+
+/** A headless worker has to be allowed to run the check that the loop will judge it by. */
+const checkRules = (check) => [...new Set([check?.command, check?.windows].filter(Boolean))].flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]);
+
+/** What the gates really ran, for the reviewer: it works read-only and must not fail a slice for proof it cannot produce. */
+function gateProof(record, check) {
+  const command = (process.platform === "win32" && check?.windows) || check?.command;
+  return [
+    record.checkStatus === "passed" ? `- Project check \`${command}\`: exit 0.` : "- Project check: not run.",
+    ...(record.holdoutPassed === true ? ["- Holdout scenarios of this slice: passed."] : []),
+    ...(record.testIntegrityPassed ? ["- Test integrity: passed."] : []),
+    ...(record.archPassed ? ["- Architecture rules: passed."] : []),
+  ].join("\n");
+}
+
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, contextMap = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
@@ -640,8 +673,10 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
     parallelWorker
       ? `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (parallel worker iteration: complete ONLY this one slice, keep checks green, and stop). ${leaseLine}`
       : leaseLine,
-    "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question and stop immediately.",
+    "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question, end your reply with one line that starts with `FORGE-BLOCKED: ` and states that question, and stop immediately.",
+    "If writing .claude/HANDOFF.md is refused, do not retry: the loop maintains that file, and the FORGE-BLOCKED line is how you report a blocker.",
   ];
+  if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
   return parts.join("\n\n");
@@ -694,6 +729,7 @@ async function runParallelMilestone({
         : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
     }
     if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
+    if (res?.warning) addWarning(res.warning);
   };
   const usageMeta = () => ({ spent, tokensSpent, ...(maxTokens !== null ? { maxTokens } : {}), ...(warnings.length ? { warnings } : {}) });
   // Track active USD reservations as exact token objects (never += / -= float drift).
@@ -778,6 +814,7 @@ async function runParallelMilestone({
       workerWt = createWorkerWorktree(root, { sliceId: slice.id, baseRef });
       if (mode === "personal") copyPersonalSetupToWorktree(root, workerWt.worktreeDir);
       const wtDir = workerWt.worktreeDir;
+      clearStaleBlock(wtDir);
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(wtDir, slice, contextMap);
@@ -788,6 +825,7 @@ async function runParallelMilestone({
         retryNote: retryNotes.get(slice.id) || "",
         mode,
         parallelWorker: true,
+        loopCommits: true,
         contextMap: workerMap,
       });
       const harnessSnapshot = snapshotHarnessState(wtDir, config.check);
@@ -797,6 +835,7 @@ async function runParallelMilestone({
         slice,
         prompt,
         maxUsd: reserveToken.amount,
+        allowedTools: checkRules(config.check),
         ...(tier.model ? { model: tier.model } : {}),
         attempt,
         signal: abortController.signal,
@@ -844,16 +883,25 @@ async function runParallelMilestone({
       if (res?.error) { failAttempt(`Session error: ${res.error}`); return; }
 
       const handoff = readHandoffState(wtDir);
-      if (handoff.state === "blocked") {
-        const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
+      const asked = blockedReply(res?.text);
+      if (handoff.state === "blocked" || asked) {
+        const reason = asked || handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
         triggerHalt(
-          { outcome: "blocked", milestone: mId, slice: slice.id, reason, blockerSummary: handoff.blockers },
+          { outcome: "blocked", milestone: mId, slice: slice.id, reason, blockerSummary: asked || handoff.blockers },
           { state: "blocked", milestone: mId, slice: slice.id, reason, branch },
         );
         return;
       }
 
       const changed = changedFilesBetween(wtDir, baseRef, null);
+      if (!changed.some((f) => f !== ".claude/HANDOFF.md")) {
+        record.noChanges = true;
+        triggerHalt(
+          { outcome: "blocked", milestone: mId, slice: slice.id, reason: NO_CHANGE },
+          { state: "blocked", milestone: mId, slice: slice.id, reason: NO_CHANGE, branch },
+        );
+        return;
+      }
       const lease = checkPathLeaseCompliance(changed, slice.paths, [roadmapRel, ".claude/HANDOFF.md", ...(workerWt.copiedFiles ?? [])]);
       if (!lease.ok) {
         record.leasePassed = false;
@@ -908,7 +956,7 @@ async function runParallelMilestone({
         let rev;
         try {
           const revMap = buildReviewerContextMap(wtDir, baseRef, contextMap);
-          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, contextMap: revMap, signal: abortController.signal });
+          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, contextMap: revMap, proof: gateProof(record, config.check), signal: abortController.signal });
         } finally {
           reservations.delete(revToken);
           spent += rev?.usd ?? 0;
@@ -1297,6 +1345,7 @@ export async function runFactoryLoop({
         : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
     }
     if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
+    if (res?.warning) addWarning(res.warning);
   };
   const usageMeta = () => ({ spent, tokensSpent, ...(maxTokens !== null ? { maxTokens } : {}), ...(warnings.length ? { warnings } : {}) });
   let slicesCompleted = 0;
@@ -1368,14 +1417,17 @@ export async function runFactoryLoop({
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, contextMap: workerMap });
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), contextMap: workerMap });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
+      clearStaleBlock(root);
+      const treeBefore = isRepo && baseCommit ? treeFingerprint(root, baseCommit, roadmapRel) : null;
       const res = await adapter.runSlice({
         dir: root,
         milestone: pick.milestone,
         slice,
         prompt,
         maxUsd: attemptBudget,
+        allowedTools: checkRules(config.check),
         ...(tier.model ? { model: tier.model } : {}),
         attempt,
       });
@@ -1407,10 +1459,18 @@ export async function runFactoryLoop({
       }
 
       const handoff = readHandoffState(root);
-      if (handoff.state === "blocked") {
+      const asked = blockedReply(res?.text);
+      if (handoff.state === "blocked" || asked) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
-        const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
-        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, ...usageMeta(), runs });
+        const reason = asked || handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
+        if (handoff.state !== "blocked") writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, branch });
+        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: asked || handoff.blockers, ...usageMeta(), runs });
+      }
+
+      if (treeBefore !== null && treeFingerprint(root, baseCommit, roadmapRel) === treeBefore) {
+        record.noChanges = true;
+        lastSymptom = lastSymptom ? `${NO_CHANGE} Before that: ${lastSymptom}` : NO_CHANGE;
+        break;
       }
 
       const gates = await runSliceGates({
@@ -1452,7 +1512,7 @@ export async function runFactoryLoop({
         }
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
         const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
-        const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap });
+        const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap, proof: gateProof(record, config.check) });
         spent += rev?.usd ?? 0;
         recordUsage(rev, adapter.name);
         record.reviewSeconds = rev?.seconds ?? 0;

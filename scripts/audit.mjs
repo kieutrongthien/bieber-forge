@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseArgs } from "node:util";
 import { matcher } from "../templates/hooks/forge-common.mjs";
 import { validateRoadmapDag } from "./dag-lib.mjs";
 import { covered, envFiles, springSecrets } from "./env-files.mjs";
@@ -527,7 +528,8 @@ function deadReferences(dir, file, body, files) {
 }
 
 if (process.argv[1]?.endsWith("audit.mjs")) main(() => {
-  const result = audit(path.resolve(process.argv[2] ?? "."));
+  const { values, positionals } = parseArgs({ options: { dir: { type: "string" } }, allowPositionals: true });
+  const result = audit(path.resolve(values.dir ?? positionals[0] ?? "."));
   print(result);
   process.exitCode = result.errors ? 2 : 0;
 });
