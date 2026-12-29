@@ -12,7 +12,7 @@ import {
   isQuotaError,
   parseGeminiJson,
 } from "../scripts/runner-adapters.mjs";
-import { commit, project, put } from "./helpers.mjs";
+import { git, project, put } from "./helpers.mjs";
 
 test("parseGeminiJson handles flat stats, nested stats.models, leading log lines, and structured errors", () => {
   const flat = parseGeminiJson(
@@ -44,8 +44,11 @@ test("parseGeminiJson handles flat stats, nested stats.models, leading log lines
 
 test("createGeminiAdapter executes via fake CLI shim, passes yolo/plan flags, embeds bounded git diff + contextMap in review, parses fenced JSON, and aborts via AbortSignal", async () => {
   const dir = project({ "src/a.js": "export const x = 1;\n" });
-  const baseCommit = (await import("./helpers.mjs")).git(dir, "rev-parse", "HEAD").trim();
-  put(dir, { "src/a.js": "export const x = 42;\n" });
+  const baseCommit = git(dir, "rev-parse", "HEAD").trim();
+  put(dir, {
+    "src/a.js": "export const x = 42;\n",
+    "src/new-feature.js": "export const freshFile = 'UNTRACKED_DIFF_MARKER';\n",
+  });
 
   const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-fake-gemini-"));
   const oldBin = process.env.GEMINI_BIN;
@@ -59,9 +62,9 @@ const args = process.argv.slice(2);
 const delay = Number(process.env.FAKE_GEMINI_DELAY || 0);
 setTimeout(() => {
   if (args.includes("plan")) {
-    const hasDiff = stdin.includes("export const x = 42;") && stdin.includes("BLAST_MAP_MARKER");
+    const hasDiff = stdin.includes("export const x = 42;") && stdin.includes("UNTRACKED_DIFF_MARKER") && stdin.includes("BLAST_MAP_MARKER");
     const verdict = { verdict: hasDiff ? "ready" : "not_ready", summary: hasDiff ? "looks good" : "missing diff/map", blockingFindings: hasDiff ? [] : [{ dimension: "proof", file: null, message: "missing context" }] };
-    process.stdout.write(JSON.stringify({ response: "\`\`\`json\\n" + JSON.stringify(verdict) + "\\n\`\`\`", stats: { promptTokens: 50, responseTokens: 20 } }));
+    process.stdout.write(JSON.stringify({ response: "Here is my review verdict:\\n\`\`\`json\\n" + JSON.stringify(verdict) + "\\n\`\`\`\\nEnd of review.", stats: { promptTokens: 50, responseTokens: 20 } }));
   } else {
     process.stdout.write(JSON.stringify({ response: JSON.stringify({ args, stdin }), stats: { promptTokens: 10, responseTokens: 5 } }));
   }
@@ -108,8 +111,27 @@ setTimeout(() => {
     if (oldBin === undefined) delete process.env.GEMINI_BIN;
     else process.env.GEMINI_BIN = oldBin;
     delete process.env.FAKE_GEMINI_DELAY;
-    fs.rmSync(binDir, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
+});
+
+test("parseGeminiJson review regressions: preserves error.status/code, plain-text stdout quota error, and rejects JSON primitives/arrays (I7)", () => {
+  const statusErr = parseGeminiJson(
+    JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED", code: 429, message: "Request failed" } }),
+    { status: 1, stderr: "", error: null },
+    0.4,
+  );
+  assert.match(statusErr.error, /RESOURCE_EXHAUSTED/);
+  assert.equal(isQuotaError(statusErr.error), true);
+
+  const plainOut = parseGeminiJson("Error: 429 RESOURCE_EXHAUSTED on stdout", { status: 1, stderr: "", error: null }, 0.3);
+  assert.match(plainOut.error, /RESOURCE_EXHAUSTED/);
+  assert.equal(isQuotaError(plainOut.error), true);
+
+  const primitive = parseGeminiJson("123", { status: 0, stderr: "", error: null }, 0.1);
+  assert.ok(primitive.error, "JSON primitive must be rejected as invalid Gemini output");
+  const arr = parseGeminiJson("[]", { status: 0, stderr: "", error: null }, 0.1);
+  assert.ok(arr.error, "JSON array must be rejected as invalid Gemini output");
 });
 
 test("createFailoverAdapter executes 3-hop claude -> codex -> gemini failover and strips Claude model override on cross-runtime hops", async () => {

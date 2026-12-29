@@ -33,7 +33,7 @@ function normalizeHoldoutPattern(line) {
   return line.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
-export function analyzeLoopRuns(dir, { all = false } = {}) {
+export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
   const logDir = resolveLogDir(dir);
   const empty = {
     runsAnalyzed: 0,
@@ -50,11 +50,12 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     gateFailures: { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
     recurringGuards: [],
   };
-  if (!logDir || !fs.existsSync(logDir)) return empty;
-
-  const files = fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort();
-  if (!files.length) return empty;
-  const targets = all ? files : [files[files.length - 1]];
+  const files = (logDir && fs.existsSync(logDir))
+    ? fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort()
+    : [];
+  const inMemory = Array.isArray(extraRuns) ? extraRuns.filter((d) => d && typeof d === "object" && Array.isArray(d.runs)) : [];
+  if (!files.length && !inMemory.length) return empty;
+  const targets = all ? files : (inMemory.length ? [] : [files[files.length - 1]]);
 
   let runsAnalyzed = 0;
   let corruptedLogs = 0;
@@ -74,14 +75,23 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     symptomCounts.set(key, prev);
   };
 
-  for (const [idx, name] of targets.entries()) {
+  const sources = [
+    ...targets.map((name) => ({ kind: "file", name })),
+    ...inMemory.map((data) => ({ kind: "memory", data })),
+  ];
+
+  for (const [idx, src] of sources.entries()) {
     let data;
-    try {
-      data = JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8"));
-      if (!data || typeof data !== "object" || !Array.isArray(data.runs)) throw new Error("not a loop run log");
-    } catch {
-      corruptedLogs++;
-      continue;
+    if (src.kind === "memory") {
+      data = src.data;
+    } else {
+      try {
+        data = JSON.parse(fs.readFileSync(path.join(logDir, src.name), "utf8"));
+        if (!data || typeof data !== "object" || !Array.isArray(data.runs)) throw new Error("not a loop run log");
+      } catch {
+        corruptedLogs++;
+        continue;
+      }
     }
     runsAnalyzed++;
     if (data.outcome === "blocked") gateFailures.blocked++;

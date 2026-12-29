@@ -217,10 +217,10 @@ main(() => {
     if (personal && git(dir, "ls-files", "--error-unmatch", "--", rel) !== null) continue; // the team's copy
     write(rel, readText(path.join(TEMPLATES, f)));
   }
-  if (v.gemini) {
+  if (v.gemini && !v.prepare) {
     const geminiPath = path.join(dir, "GEMINI.md");
     const agentsPath = path.join(dir, "AGENTS.md");
-    const sameFile = (() => { try { return fs.realpathSync(geminiPath) === fs.realpathSync(agentsPath); } catch { return false; } })();
+    const sameFile = (() => { try { return fs.realpathSync.native(geminiPath) === fs.realpathSync.native(agentsPath); } catch { return false; } })();
     const oldGemini = readText(geminiPath);
     const eol = oldGemini?.includes("\r\n") ? "\r\n" : "\n";
     const alreadyLinked = sameFile || (oldGemini !== null && /(?:^|\s)@(?:\.\/)?AGENTS\.md\b/m.test(oldGemini));

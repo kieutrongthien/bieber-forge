@@ -9,8 +9,10 @@
 //
 //   node scripts/factory-loop.mjs --dir <project> [--milestone M1] [--max-slices 5]
 //        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--parallel 1] [--mutate]
-//        [--runner claude|codex] [--fallback none|codex|claude] [--reviewer-runner same|claude|codex]
-//        [--model sonnet] [--reviewer-model opus] [--permission-mode acceptEdits]
+//        [--runner claude|codex|gemini] [--fallback none|codex,gemini] [--reviewer-runner same|claude|codex|gemini]
+//        [--model sonnet] [--model-small haiku] [--model-large opus] [--escalate-model opus]
+//        [--reviewer-model opus] [--codex-model <name>] [--gemini-model <name>]
+//        [--no-context-map] [--permission-mode acceptEdits]
 //        [--worktree] [--worktree-branch <name>] [--commit-slices] [--rollback-on-fail]
 //        [--allow-dirty] [--dry-run] [--json]
 import { spawn, spawnSync } from "node:child_process";
@@ -49,10 +51,15 @@ export const pickWindowsClaudeBin = (lines, fallback = "claude") => pickWindowsB
 
 /** Selects the primary-runtime model tier for a slice attempt (with optional retry escalation). */
 export function selectSliceModel(slice, attempt, { modelSmall = null, model = null, modelLarge = null, escalateModel = null } = {}) {
-  if (attempt >= 2 && escalateModel) return { model: escalateModel, escalated: true };
-  if (slice?.risk === "small" && modelSmall) return { model: modelSmall, escalated: false };
-  if (slice?.risk === "large" && modelLarge) return { model: modelLarge, escalated: false };
-  return { model: model ?? null, escalated: false };
+  const baseModel = slice?.risk === "small" && modelSmall
+    ? modelSmall
+    : slice?.risk === "large" && modelLarge
+      ? modelLarge
+      : (model ?? null);
+  if (attempt >= 2 && escalateModel) {
+    return { model: escalateModel, escalated: escalateModel !== baseModel };
+  }
+  return { model: baseModel, escalated: false };
 }
 
 function buildWorkerContextMap(dir, slice, enabled) {
@@ -78,9 +85,9 @@ function buildReviewerContextMap(dir, baseCommit, enabled) {
   }
 }
 
-function generateMilestoneDemo(root, milestoneId) {
+function generateMilestoneDemo(root, milestoneId, currentRun = null) {
   try {
-    const trace = buildTraceMatrix(root, { milestone: milestoneId, write: true });
+    const trace = buildTraceMatrix(root, { milestone: milestoneId, write: true, currentRun });
     return {
       ...(trace.bundlePath ? { demoBundle: trace.bundlePath } : {}),
       ...(trace.latestBundlePath ? { latestDemoBundle: trace.latestBundlePath } : {}),
@@ -485,6 +492,7 @@ async function runParallelMilestone({
       });
       releaseReserve(res?.usd ?? 0);
 
+      const actualModel = res && Object.prototype.hasOwnProperty.call(res, "model") ? res.model : (res?.failoverFrom ? null : tier.model);
       const record = {
         milestone: mId,
         slice: slice.id,
@@ -492,7 +500,7 @@ async function runParallelMilestone({
         usd: res?.usd ?? 0,
         seconds: res?.seconds ?? 0,
         runtime: res?.runtime ?? adapter.name ?? "claude",
-        ...(res?.model || tier.model ? { model: res?.model ?? tier.model } : {}),
+        ...(actualModel ? { model: actualModel } : {}),
         ...(tier.escalated ? { escalated: true } : {}),
         ...(res?.tokens ? { tokens: res.tokens } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
@@ -796,7 +804,7 @@ async function runParallelMilestone({
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
-      const demoMeta = generateMilestoneDemo(root, mId);
+      const demoMeta = generateMilestoneDemo(root, mId, { outcome: "milestone_demo", milestone: mId, spent: Number(spent.toFixed(4)), runs });
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
       return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, spent, runs });
     }
@@ -986,7 +994,7 @@ export async function runFactoryLoop({
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
-      const demoMeta = generateMilestoneDemo(root, mId);
+      const demoMeta = generateMilestoneDemo(root, mId, { outcome: "milestone_demo", milestone: mId, spent: Number(spent.toFixed(4)), runs });
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
       return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, spent, runs });
     }
@@ -1023,6 +1031,7 @@ export async function runFactoryLoop({
         attempt,
       });
       spent += res?.usd ?? 0;
+      const actualModel = res && Object.prototype.hasOwnProperty.call(res, "model") ? res.model : (res?.failoverFrom ? null : tier.model);
       const record = {
         milestone: activeMilestoneId,
         slice: slice.id,
@@ -1030,7 +1039,7 @@ export async function runFactoryLoop({
         usd: res?.usd ?? 0,
         seconds: res?.seconds ?? 0,
         runtime: res?.runtime ?? adapter.name ?? "claude",
-        ...(res?.model || tier.model ? { model: res?.model ?? tier.model } : {}),
+        ...(actualModel ? { model: actualModel } : {}),
         ...(tier.escalated ? { escalated: true } : {}),
         ...(res?.tokens ? { tokens: res.tokens } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
@@ -1182,7 +1191,7 @@ async function runCli() {
     "max-slices": { ...text, default: "5" }, "max-retries": { ...text, default: "2" },
     "max-usd": { ...text, default: "10" }, "slice-max-usd": { ...text, default: "3" },
     parallel: { ...text, default: "1" }, mutate: flag,
-    runner: { ...text, default: "claude" }, fallback: { ...text, default: "none" },
+    runner: { ...text, default: "claude" }, fallback: { type: "string", multiple: true, default: [] },
     "reviewer-runner": { ...text, default: "same" },
     model: text, "model-small": text, "model-large": text, "escalate-model": text,
     "reviewer-model": { ...text, default: "opus" },
@@ -1198,15 +1207,23 @@ async function runCli() {
   if (!["same", ...VALID_RUNNERS].includes(v["reviewer-runner"])) throw new Error(`--reviewer-runner must be same, claude, codex, or gemini, got "${v["reviewer-runner"]}"`);
 
   const claudeDefaultModel = v.runner === "claude" ? (v.model || "sonnet") : "sonnet";
+  const adapterCache = new Map();
   const makeAdapter = (name) => {
-    if (name === "codex") return createCodexAdapter({ model: v["codex-model"] ?? null, reviewerModel: v["codex-model"] ?? null });
-    if (name === "gemini") return createGeminiAdapter({ model: v["gemini-model"] ?? null, reviewerModel: v["gemini-model"] ?? null });
-    return createClaudeAdapter({ model: claudeDefaultModel, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
+    if (adapterCache.has(name)) return adapterCache.get(name);
+    const created = name === "codex"
+      ? createCodexAdapter({ model: v["codex-model"] ?? null, reviewerModel: v["codex-model"] ?? null })
+      : name === "gemini"
+        ? createGeminiAdapter({ model: v["gemini-model"] ?? null, reviewerModel: v["gemini-model"] ?? null })
+        : createClaudeAdapter({ model: claudeDefaultModel, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
+    adapterCache.set(name, created);
+    return created;
   };
 
-  const fallbackNames = v.fallback === "none"
-    ? []
-    : v.fallback.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const rawFallbacks = (v.fallback ?? [])
+    .flatMap((entry) => String(entry).split(","))
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s && s !== "none");
+  const fallbackNames = [...new Set(rawFallbacks)];
   for (const fn of fallbackNames) {
     if (!VALID_RUNNERS.includes(fn)) throw new Error(`--fallback entries must be claude, codex, or gemini, got "${fn}"`);
   }

@@ -3,7 +3,7 @@ name: design
 description: Turn a confirmed project brief into a clean system architecture (SOLID, DRY, patterns), an anti-AI-slop UI design system with a PO-approved visual prototype, and a milestone/slice roadmap traced to REQ-xx IDs.
 disable-model-invocation: true
 argument-hint: "[optional focus, e.g. milestone or redesign area]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/forge-map.mjs" *)
 ---
 
 # Architect, design system, and roadmap

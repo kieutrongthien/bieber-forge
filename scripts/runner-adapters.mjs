@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Bieber Kieu
 
-// Multi-runtime CLI RunnerAdapters (Claude Code + OpenAI Codex) with structured JSON review
-// verdicts and automatic quota/rate-limit failover. Zero dependencies.
+// Multi-runtime CLI RunnerAdapters (Claude Code + OpenAI Codex + Gemini CLI) with structured
+// JSON review verdicts and multi-hop automatic quota/rate-limit failover. Zero dependencies.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -246,15 +246,23 @@ export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
   };
 }
 
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
 function parseTrailingJson(stdout) {
   const raw = String(stdout ?? "").trim();
   if (!raw) return null;
-  try { return JSON.parse(raw); } catch { /* scan for trailing JSON object */ }
+  try {
+    const v = JSON.parse(raw);
+    if (isPlainObject(v)) return v;
+  } catch { /* scan for trailing JSON object */ }
   const lines = raw.split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i--) {
     const candidate = lines.slice(i).join("\n").trim();
     if (!candidate.startsWith("{")) continue;
-    try { return JSON.parse(candidate); } catch { /* keep scanning upward */ }
+    try {
+      const v = JSON.parse(candidate);
+      if (isPlainObject(v)) return v;
+    } catch { /* keep scanning upward */ }
   }
   return null;
 }
@@ -281,9 +289,12 @@ export function parseGeminiJson(stdout, r, seconds) {
   }
   const text = String(parsed?.response ?? "");
   const parsedErr = parsed?.error
-    ? (typeof parsed.error === "string" ? parsed.error : (parsed.error.message || JSON.stringify(parsed.error)))
+    ? (typeof parsed.error === "string"
+      ? parsed.error
+      : ([parsed.error.status, parsed.error.code, parsed.error.message].filter((x) => x !== undefined && x !== null && String(x).trim() !== "").join(": ")
+        || JSON.stringify(parsed.error)))
     : null;
-  const errMsg = r.error?.message || parsedErr || (r.status !== 0 ? (r.stderr || text || "gemini failed") : (!parsed ? "invalid gemini JSON output" : null));
+  const errMsg = r.error?.message || parsedErr || (r.status !== 0 ? (r.stderr || text || String(stdout ?? "").trim() || "gemini failed") : (!parsed ? "invalid gemini JSON output" : null));
   return {
     usd: 0,
     seconds,
@@ -295,9 +306,29 @@ export function parseGeminiJson(stdout, r, seconds) {
 
 function stripJsonFence(raw) {
   const s = String(raw ?? "").trim();
-  const fenced = s.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
-  return fenced ? fenced[1].trim() : s;
+  const full = s.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
+  if (full) return full[1].trim();
+  const blocks = [...s.matchAll(/```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```/gi)];
+  return blocks.length ? blocks.at(-1)[1].trim() : s;
 }
+
+function truncateUtf8Bytes(text, maxBytes) {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  if (end > 0) {
+    const lead = buf[end - 1];
+    const seqLen = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
+    if (end - 1 + seqLen > maxBytes) end--;
+  }
+  let sliced = buf.subarray(0, end).toString("utf8");
+  const lastNl = sliced.lastIndexOf("\n");
+  if (lastNl > Math.floor(sliced.length * 0.6)) sliced = sliced.slice(0, lastNl);
+  return `${sliced}\n... [diff truncated at ${maxBytes} bytes]`;
+}
+
+const SKIP_UNTRACKED_RE = /^(?:node_modules|\.git|dist|build|\.next|vendor|target)\/|^\.claude\/HANDOFF\.md$/i;
 
 function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
   const ref = baseCommit || "HEAD~1";
@@ -307,10 +338,50 @@ function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
     windowsHide: true,
     maxBuffer: 1 << 24,
   });
-  if (r.status !== 0 || !r.stdout) return "";
-  const out = r.stdout;
-  if (Buffer.byteLength(out, "utf8") <= maxBytes) return out;
-  return `${out.slice(0, maxBytes)}\n... [diff truncated at ${maxBytes} bytes]`;
+  let out = "";
+  if (r.error?.code === "ENOBUFS") {
+    const stat = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--stat", "--no-color", ref, "--", "."], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 1 << 20,
+    });
+    out = `${(stat.stdout ?? "").trim()}\n... [diff exceeded buffer; showing --stat summary]`;
+  } else if (r.status === 0 && r.stdout) {
+    out = r.stdout;
+  }
+
+  // Include newly created (untracked) files so pre-commit plan-mode reviews see the full slice diff.
+  const ls = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", "."], {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 1 << 20,
+  });
+  if (ls.status === 0 && ls.stdout) {
+    const extraParts = [];
+    let budgetLeft = Math.max(0, maxBytes - Buffer.byteLength(out, "utf8"));
+    for (const rawFile of ls.stdout.split("\0")) {
+      if (!rawFile || budgetLeft <= 0) continue;
+      const rel = rawFile.replace(/\\/g, "/");
+      if (SKIP_UNTRACKED_RE.test(rel)) continue;
+      const full = path.resolve(cwd, rel);
+      try {
+        const st = fs.lstatSync(full);
+        if (!st.isFile() || st.size > 1 << 20) continue;
+        const rawBuf = fs.readFileSync(full);
+        if (rawBuf.subarray(0, 8192).includes(0)) continue;
+        const body = rawBuf.toString("utf8").split(/\r?\n/).map((line) => `+${line}`).join("\n");
+        const block = `diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n${body}\n`;
+        extraParts.push(block);
+        budgetLeft -= Buffer.byteLength(block, "utf8");
+      } catch { /* ignore unreadable */ }
+    }
+    if (extraParts.length) out = out ? `${out.replace(/\s*$/, "\n")}${extraParts.join("")}` : extraParts.join("");
+  }
+
+  if (!out) return "";
+  return truncateUtf8Bytes(out, maxBytes);
 }
 
 /** Validates structured JSON review output first; falls back to strict anchored text line only if structured output is null. */

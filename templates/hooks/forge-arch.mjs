@@ -417,7 +417,7 @@ export function buildImportGraph(root, { ignore = [] } = {}) {
     for (const spec of rawImports) {
       const targets = resolveImportTargets(spec, file, fileSet, dirIndex, goModule);
       for (const target of targets) {
-        if (!target || target === file) continue;
+        if (!target || target === file || !fileSet.has(target)) continue;
         resolved.push(target);
       }
     }

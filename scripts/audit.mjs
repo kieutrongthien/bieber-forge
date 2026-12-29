@@ -253,7 +253,9 @@ export function audit(dir) {
     }
   }
 
-  const archDoc = exists(dir, docRoot, "architecture.md") ? `${docRoot}/architecture.md` : null;
+  const archDoc = exists(dir, docRoot, "architecture.md")
+    ? `${docRoot}/architecture.md`
+    : ["docs/architecture.md", ".claude/architecture.md"].find((f) => exists(dir, f)) ?? null;
   if (archDoc && !archErr && Array.isArray(forge.config.arch?.layers) && forge.config.arch.layers.length > 0) {
     const archBody = (text(archDoc) ?? "").replace(/<!--[\s\S]*?-->/g, "");
     const archIgnore = matcher(forge.config.arch.ignore ?? []);
@@ -270,6 +272,7 @@ export function audit(dir) {
       if (count < 2) continue;
       if (archIgnore(relDir) || archIgnore(`${relDir}/`)) continue;
       const [rootSeg, subSeg] = relDir.split("/");
+      if (/^(?:__tests__|__mocks__|tests?|specs?)$/i.test(subSeg)) continue;
       const inLayers = layerPatterns.some((raw) => {
         const segs = String(raw).replace(/\\/g, "/").replace(/^\.?\//, "").split("/").filter(Boolean);
         return segs.length >= 2 && !/[*?]/.test(segs[0]) && !/[*?]/.test(segs[1]) && segs[0] === rootSeg && segs[1] === subSeg;

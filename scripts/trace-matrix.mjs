@@ -45,11 +45,11 @@ export function readHoldoutMetadata(dir, config = {}) {
   }
 }
 
-/** Collects git commits matching `feat(<sliceId>):` along with their changed files and changed test files. */
+/** Collects git commits matching `feat(<sliceId>):` (or `feat(<sliceId>)!:`) along with their changed files and changed test files. */
 export function collectSliceCommits(dir) {
   const root = real(path.resolve(dir || "."));
   const map = new Map(); // lowerSliceId -> { commits: string[], files: Set, testFiles: Set }
-  const out = git(root, "-c", "core.quotePath=false", "log", "--no-merges", "--format=__COMMIT__%H%x09%s", "--name-only", "--", ".");
+  const out = git(root, "-c", "core.quotePath=false", "log", "--no-merges", "--relative", "--format=__COMMIT__%H%x09%s", "--name-only", "--", ".");
   if (!out) return new Map();
 
   let currentKey = null;
@@ -61,7 +61,7 @@ export function collectSliceCommits(dir) {
       const tab = rest.indexOf("\t");
       const hash = tab === -1 ? rest : rest.slice(0, tab);
       const subject = tab === -1 ? "" : rest.slice(tab + 1);
-      const m = subject.match(/^feat\(([A-Za-z0-9._-]+)\)\s*:/i);
+      const m = subject.match(/^feat\(([A-Za-z0-9._-]+)\)!?\s*:/i);
       if (m) {
         currentKey = m[1].toLowerCase();
         if (!map.has(currentKey)) map.set(currentKey, { commits: [], files: new Set(), testFiles: new Set() });
@@ -90,29 +90,33 @@ export function collectSliceCommits(dir) {
   return normalized;
 }
 
-/** Collects latest per-slice pass & holdout status from `.git/forge/loop-runs/*.json`. */
-export function collectLoopSliceMap(dir) {
+/** Collects latest per-slice pass & holdout status from `.git/forge/loop-runs/*.json` plus optional in-memory runs. */
+export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
   const root = real(path.resolve(dir || "."));
   const common = git(root, "rev-parse", "--git-common-dir") ?? git(root, "rev-parse", "--git-dir");
   const result = new Map(); // lowerSliceId -> { passed, checkPassed, holdoutPassed }
-  if (!common) return result;
-  const logDir = path.resolve(root, common, "forge", "loop-runs");
-  if (!fs.existsSync(logDir)) return result;
 
-  for (const name of fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort()) {
-    let data;
-    try { data = JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8")); } catch { continue; }
+  const ingest = (data) => {
     for (const r of Array.isArray(data?.runs) ? data.runs : []) {
       if (!r || typeof r !== "object" || !r.slice || r.aborted === true) continue;
       const key = String(r.slice).toLowerCase();
-      const prev = result.get(key) ?? { passed: false, checkPassed: false, holdoutPassed: null };
       result.set(key, {
-        passed: prev.passed || r.passed === true,
-        checkPassed: prev.checkPassed || r.checkPassed === true,
-        holdoutPassed: r.holdoutPassed !== undefined ? r.holdoutPassed : prev.holdoutPassed,
+        passed: r.passed === true,
+        checkPassed: r.checkPassed === true,
+        holdoutPassed: r.holdoutPassed !== undefined ? r.holdoutPassed : null,
       });
     }
+  };
+
+  if (common) {
+    const logDir = path.resolve(root, common, "forge", "loop-runs");
+    if (fs.existsSync(logDir)) {
+      for (const name of fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort()) {
+        try { ingest(JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8"))); } catch { /* ignore corrupted */ }
+      }
+    }
   }
+  for (const data of Array.isArray(extraRuns) ? extraRuns : []) ingest(data);
   return result;
 }
 
@@ -138,15 +142,24 @@ function parseBriefRequirements(markdown) {
   for (const rawLine of clean.split(/\r?\n/)) {
     const matches = [...rawLine.matchAll(/\b(REQ-\d+)\b/g)];
     if (!matches.length) continue;
+    const isTable = /^\s*\|/.test(rawLine);
+    const tableCells = isTable ? rawLine.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim()) : null;
     for (const m of matches) {
       const id = m[1].toUpperCase();
       if (map.has(id)) continue;
-      const desc = rawLine
-        .replace(/^[\s\-*|]+/, "")
-        .replace(new RegExp(`[*` + "`" + `]*\\b${id}\\b[*` + "`" + `]*[:\\s—–-]*`), "")
-        .replace(/\|.*$/, "")
-        .trim()
-        .slice(0, 120);
+      let desc = "";
+      if (tableCells) {
+        const idx = tableCells.findIndex((c) => new RegExp(`\\b${id}\\b`, "i").test(c));
+        const inline = idx >= 0 ? tableCells[idx].replace(new RegExp(`[*` + "`" + `]*\\b${id}\\b[*` + "`" + `]*[:\\s—–-]*`, "i"), "").trim() : "";
+        desc = (inline || (idx >= 0 ? (tableCells[idx + 1] ?? "") : "")).trim().slice(0, 120);
+      } else {
+        desc = rawLine
+          .replace(/^[\s\-*|]+/, "")
+          .replace(new RegExp(`[*` + "`" + `]*\\b${id}\\b[*` + "`" + `]*[:\\s—–-]*`, "i"), "")
+          .replace(/\|.*$/, "")
+          .trim()
+          .slice(0, 120);
+      }
       map.set(id, desc || id);
     }
   }
@@ -163,14 +176,14 @@ function writeDemoBundle(dir, milestoneId, markdown) {
   const stampedPath = path.join(demoDir, `${safeM}-${stamp}.md`);
   const latestPath = path.join(demoDir, `${safeM}-latest.md`);
   fs.writeFileSync(stampedPath, markdown);
-  const tmpLatest = `${latestPath}.${process.pid}.tmp`;
+  const tmpLatest = `${latestPath}.${process.pid}.${crypto.randomBytes(2).toString("hex")}.tmp`;
   fs.writeFileSync(tmpLatest, markdown);
   fs.renameSync(tmpLatest, latestPath);
   return { bundlePath: stampedPath, latestBundlePath: latestPath };
 }
 
 /** Builds a machine-grounded Requirements Traceability Matrix and optional PO Milestone Demo Bundle. */
-export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) {
+export function buildTraceMatrix(dir, { milestone = null, write = false, currentRun = null } = {}) {
   const root = real(path.resolve(dir || "."));
   const { mode, config } = forgeConfig(root);
   const docRoot = mode === "personal" ? ".claude" : "docs";
@@ -187,10 +200,16 @@ export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) 
     ? roadmap.milestones.filter((m) => m.id.toLowerCase() === milestone.toLowerCase())
     : roadmap.milestones;
 
+  const extraRuns = currentRun ? [currentRun] : [];
   const sliceCommits = collectSliceCommits(root);
   const holdouts = readHoldoutMetadata(root, config);
-  const loopSlices = collectLoopSliceMap(root);
-  const telemetry = analyzeLoopRuns(root, { all: true });
+  const loopSlices = collectLoopSliceMap(root, { extraRuns });
+  const rawTelemetry = analyzeLoopRuns(root, { all: true, extraRuns });
+  const telemetry = {
+    ...rawTelemetry,
+    // Strip holdout-sourced recurringGuards so symptomOnFail never leaks via trace-matrix output.
+    recurringGuards: (rawTelemetry.recurringGuards ?? []).filter((g) => g.source !== "holdout"),
+  };
 
   const allRoadmapReqs = new Set();
   for (const m of roadmap.milestones) {
@@ -209,6 +228,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) 
       const matchingHoldouts = holdouts
         .filter((h) => (h.slice && h.slice.toLowerCase() === lowId) || (h.req && reqSet.has(h.req.toUpperCase())))
         .map((h) => h.id);
+      const loopPassed = Boolean(loopSlice?.passed === true && loopSlice?.checkPassed === true && loopSlice?.holdoutPassed !== false);
       const evidence = hasSliceEvidence({ sliceId: s.id, reqs: s.reqs, commitInfo, holdouts, loopSlice });
       const entry = {
         milestone: m.id,
@@ -221,6 +241,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) 
         commits: commitInfo.commits,
         testFiles: commitInfo.testFiles,
         holdouts: [...new Set(matchingHoldouts)],
+        loopPassed,
         hasEvidence: evidence,
       };
       slices.push(entry);
@@ -264,6 +285,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) 
       commits,
       testFiles,
       holdouts: reqHoldouts,
+      loopPassed: mapped.some((s) => s.loopPassed),
       status,
     });
   }
@@ -301,6 +323,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) 
       const proofs = [
         ...(r.testFiles.length ? [`${r.testFiles.length} test file(s)`] : []),
         ...(r.holdouts.length ? [`holdouts: ${r.holdouts.join(", ")}`] : []),
+        ...(r.loopPassed ? ["loop run passed"] : []),
       ].join("; ") || "none";
       return `| ${r.id} | ${r.slices.join(", ") || "-"} | ${r.commits.join(", ") || "-"} | ${proofs} | ${r.status} |`;
     }),

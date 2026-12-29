@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { buildTraceMatrix } from "../scripts/trace-matrix.mjs";
-import { apply, git, project, put, ROOT, run } from "./helpers.mjs";
+import { apply, commit, git, project, put, ROOT, run } from "./helpers.mjs";
 
 const TRACE_SCRIPT = path.join(ROOT, "scripts", "trace-matrix.mjs");
 
@@ -96,4 +96,59 @@ test("buildTraceMatrix correlates brief REQ-xx, roadmap slices, git feat(S1.x): 
   assert.equal(cli.json().summary.verified, 2);
   assert.equal(cli.json().summary.unverifiedDone, 1);
   assert.equal(cli.json().summary.orphan, 1);
+});
+
+test("trace-matrix review regressions: latest loop run overwrites sticky-OR, holdout recurringGuards never leak, loop-verified proof renders clearly, breaking feat! and table brief parsed (I9, I10, M4)", () => {
+  const dir = project({
+    "docs/project-brief.md": "# Brief\nStatus: confirmed\n| ID | Description |\n| --- | --- |\n| REQ-01 | Table checkout description |\n| REQ-02 | Loop verified feature |\n",
+    "docs/roadmap.md": `# Roadmap
+Status: approved 2026-12-29
+## Milestones
+### M1 — Core
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| S1.1 | Checkout | REQ-01 | medium | done | ok |
+| S1.2 | Billing | REQ-02 | small | done | ok |
+`,
+  });
+  apply(dir, "--mode", "shared", "--check", "true", "--holdout", "off");
+  commit(dir);
+
+  put(dir, { "src/a.js": "export const a = 1;\n" });
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "feat(S1.1)!: breaking checkout refactor");
+
+  // Write two loop logs: first fails holdout twice (creating recurring holdout symptom), passes S1.1;
+  // second regresses S1.1 (passed: false) and passes S1.2 (holdoutPassed undefined).
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "001.json"), JSON.stringify({
+    milestone: "M1",
+    outcome: "blocked",
+    spent: 0.4,
+    runs: [
+      { milestone: "M1", slice: "S1.1", attempt: 1, passed: true, checkPassed: true, usd: 0.1, seconds: 2 },
+      { milestone: "M1", slice: "S1.2", attempt: 1, passed: false, checkPassed: true, holdoutPassed: false, holdoutSymptoms: ["TOP_SECRET_SYMPTOM_99"], usd: 0.1, seconds: 2 },
+      { milestone: "M1", slice: "S1.2", attempt: 2, passed: false, checkPassed: true, holdoutPassed: false, holdoutSymptoms: ["TOP_SECRET_SYMPTOM_99"], usd: 0.2, seconds: 2 },
+    ],
+  }));
+  fs.writeFileSync(path.join(logDir, "002.json"), JSON.stringify({
+    milestone: "M1",
+    outcome: "milestone_demo",
+    spent: 0.2,
+    runs: [
+      { milestone: "M1", slice: "S1.1", attempt: 1, passed: false, checkPassed: false, usd: 0.1, seconds: 2 },
+      { milestone: "M1", slice: "S1.2", attempt: 1, passed: true, checkPassed: true, usd: 0.1, seconds: 2 },
+    ],
+  }));
+
+  const res = buildTraceMatrix(dir, { milestone: "M1" });
+  const byReq = Object.fromEntries(res.requirements.map((r) => [r.id, r]));
+
+  assert.equal(byReq["REQ-01"].description, "Table checkout description", "table-formatted brief description must be preserved");
+  assert.equal(byReq["REQ-01"].commits.length, 1, "feat(S1.1)!: breaking commit must be matched");
+  assert.equal(byReq["REQ-01"].status, "unverified_done", "later failed run must clear earlier passed status");
+  assert.equal(byReq["REQ-02"].status, "verified", "later passing run with undefined holdoutPassed must clear old holdoutPassed=false");
+  assert.match(res.markdown, /\|\s*REQ-02\s*\|[^|]*\|[^|]*\|\s*loop run passed\s*\|\s*verified\s*\|/, "loop-verified requirement must render 'loop run passed' instead of 'none'");
+  assert.ok(!JSON.stringify(res).includes("TOP_SECRET_SYMPTOM_99"), "holdout symptomOnFail must NEVER leak through telemetry.recurringGuards");
 });

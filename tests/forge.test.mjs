@@ -840,5 +840,18 @@ test("v0.8: audit detects gemini-md-unlinked, arch-dir-undocumented (ignoring br
   git(traceProj, "add", "tests/checkout.test.mjs");
   git(traceProj, "commit", "-m", "feat(S1.1): add checkout unit test");
   assert.ok(!codes(traceProj, "warn").includes("req-done-untested"), "adding test file in S1.1 commit must clear req-done-untested");
+
+  // 4. Review regressions (I13, M5): arch-dir-undocumented ignores src/__tests__/ & src/__mocks__/, and apply --prepare --gemini does not write GEMINI.md
+  put(archProj, {
+    "src/__tests__/a.test.js": "export const t1 = 1;\n",
+    "src/__tests__/b.test.js": "export const t2 = 2;\n",
+    "src/__mocks__/m1.js": "export const m1 = 1;\n",
+    "src/__mocks__/m2.js": "export const m2 = 2;\n",
+  });
+  assert.ok(!codes(archProj, "warn").includes("arch-dir-undocumented"), "src/__tests__ and src/__mocks__ must not trigger arch-dir-undocumented");
+
+  const prepProj = project({ "a.js": "1\n", "AGENTS.md": "# App\n" });
+  apply(prepProj, "--mode", "shared", "--prepare", "--gemini");
+  assert.ok(!fs.existsSync(path.join(prepProj, "GEMINI.md")), "--prepare --gemini must not write GEMINI.md yet");
 });
 

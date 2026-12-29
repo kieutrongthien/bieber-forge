@@ -47,9 +47,25 @@ function compilePatterns(patterns) {
     .map((clean) => new RegExp(clean.includes("/") ? `^${globBody(clean)}(?:/.*)?$` : `(?:^|/)${globBody(clean)}(?:/.*)?$`));
 }
 
+function splitTopLevelCommas(raw) {
+  const parts = [];
+  let cur = "";
+  let depth = 0;
+  for (const ch of String(raw ?? "")) {
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+    if (ch === "," && depth === 0) { parts.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
 function stripCommentsForSymbols(content, ext) {
   if (ext === ".py") {
-    return content.replace(/^[ \t]*#.*$/gm, "");
+    return content
+      .replace(/("""[\s\S]*?"""|'''[\s\S]*?''')/g, (m) => m.replace(/[^\n]/g, " "))
+      .replace(/^[ \t]*#.*$/gm, "");
   }
   // Remove block comments and line comments outside simple strings.
   let out = "";
@@ -60,7 +76,7 @@ function stripCommentsForSymbols(content, ext) {
     if (quote) {
       out += ch;
       if (ch === "\\" && i + 1 < content.length) { out += content[i + 1]; i++; continue; }
-      if (ch === quote) quote = null;
+      if (ch === quote || (ch === "\n" && quote !== "`")) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") { quote = ch; out += ch; continue; }
@@ -87,14 +103,15 @@ const trimSig = (s) => s.replace(/\s+/g, " ").trim().slice(0, 90);
 
 /** Extracts concise public/exported symbol signatures across JS/TS, Python, Go, Java, Kotlin, and PHP. */
 export function extractExports(content, ext) {
-  const clean = stripCommentsForSymbols(String(content ?? ""), ext.toLowerCase());
+  const normExt = String(ext ?? "").toLowerCase();
+  const clean = stripCommentsForSymbols(String(content ?? ""), normExt);
   const syms = [];
   const add = (sig) => {
     const t = trimSig(sig);
     if (t && !syms.includes(t)) syms.push(t);
   };
 
-  if (/^\.(?:js|mjs|cjs|ts|tsx|jsx|mts|cts)$/.test(ext)) {
+  if (/^\.(?:js|mjs|cjs|ts|tsx|jsx|mts|cts)$/.test(normExt)) {
     for (const m of clean.matchAll(/^\s*export\s+(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z0-9_$]+)\s*(\([^)]*\))?/gm)) {
       add(`fn ${m[1]}${m[2] ?? "()"}`);
     }
@@ -115,7 +132,7 @@ export function extractExports(content, ext) {
         add(name);
       }
     }
-  } else if (ext === ".py") {
+  } else if (normExt === ".py") {
     const pub = [];
     const priv = [];
     for (const m of clean.matchAll(/^(?:async\s+)?def\s+([A-Za-z0-9_]+)\s*(\([^)]*\))?/gm)) {
@@ -125,19 +142,33 @@ export function extractExports(content, ext) {
       (m[1].startsWith("_") ? priv : pub).push(`class ${m[1]}`);
     }
     for (const s of (pub.length ? pub : priv)) add(s);
-  } else if (ext === ".go") {
+  } else if (normExt === ".go") {
     for (const m of clean.matchAll(/^func\s+(?:\([^)]*\)\s*)?([A-Z][A-Za-z0-9_]*)\s*(\([^)]*\))?/gm)) {
       add(`func ${m[1]}${m[2] ?? "()"}`);
     }
     for (const m of clean.matchAll(/^type\s+([A-Z][A-Za-z0-9_]*)\s+(?:struct|interface)\b/gm)) {
       add(`type ${m[1]}`);
     }
-  } else if (/^\.(?:java|kt|php)$/.test(ext)) {
+  } else if (normExt === ".java") {
     for (const m of clean.matchAll(/\bpublic\s+(?:abstract\s+|final\s+|static\s+)*(?:class|interface|enum|record)\s+([A-Za-z0-9_]+)/g)) {
       add(`class ${m[1]}`);
     }
-    for (const m of clean.matchAll(/\b(?:public\s+(?:static\s+|final\s+|synchronized\s+)*[\w<>\[\], ?]+\s+|function\s+)([A-Za-z0-9_]+)\s*(\([^)]*\))/g)) {
+    for (const m of clean.matchAll(/\bpublic\s+(?:static\s+|final\s+|synchronized\s+)*[\w<>\[\], ?]+\s+([A-Za-z0-9_]+)\s*(\([^)]*\))/g)) {
       if (!/^(?:if|for|while|switch|catch|return)$/.test(m[1])) add(`${m[1]}${m[2]}`);
+    }
+  } else if (normExt === ".kt") {
+    for (const m of clean.matchAll(/^\s*(?!private\b|protected\b|internal\b)(?:public\s+)?(?:data\s+|sealed\s+|enum\s+|open\s+|abstract\s+|value\s+|inner\s+)*(?:class|interface|object)\s+([A-Za-z0-9_]+)/gm)) {
+      add(`class ${m[1]}`);
+    }
+    for (const m of clean.matchAll(/^\s*(?!private\b|protected\b|internal\b)(?:public\s+)?(?:suspend\s+|inline\s+|operator\s+|infix\s+|override\s+|open\s+)*fun\s+(?:<[^>]+>\s+)?([A-Za-z0-9_]+)\s*(\([^)]*\))?/gm)) {
+      add(`fun ${m[1]}${m[2] ?? "()"}`);
+    }
+  } else if (normExt === ".php") {
+    for (const m of clean.matchAll(/^\s*(?:abstract\s+|final\s+|readonly\s+)*(?:class|interface|trait|enum)\s+([A-Za-z0-9_]+)/gm)) {
+      add(`class ${m[1]}`);
+    }
+    for (const m of clean.matchAll(/^\s*(?!private\b|protected\b)(?:public\s+)?(?:static\s+)?function\s+([A-Za-z0-9_]+)\s*(\([^)]*\))?/gm)) {
+      add(`fn ${m[1]}${m[2] ?? "()"}`);
     }
   }
 
@@ -194,7 +225,7 @@ export function buildRepoMap(dir, { paths = [], files = [], depth = 1, maxTokens
   const depSet = new Set();
   for (const f of focusFiles) {
     for (const dep of importsByFile.get(f) ?? []) {
-      if (!focusSet.has(dep) && !blastSet.has(dep)) depSet.add(dep);
+      if (allSet.has(dep) && !focusSet.has(dep) && !blastSet.has(dep)) depSet.add(dep);
     }
   }
   const directDeps = [...depSet].sort();
@@ -202,10 +233,15 @@ export function buildRepoMap(dir, { paths = [], files = [], depth = 1, maxTokens
   const symbolCache = new Map();
   const getSymbols = (rel) => {
     if (symbolCache.has(rel)) return symbolCache.get(rel);
+    if (!allSet.has(rel)) { symbolCache.set(rel, []); return []; }
     let syms = [];
     try {
-      const content = fs.readFileSync(path.join(root, rel), "utf8");
-      syms = extractExports(content, path.extname(rel).toLowerCase());
+      const full = path.resolve(root, rel);
+      const back = path.relative(root, full);
+      if (back && !back.startsWith("..") && !path.isAbsolute(back)) {
+        const content = fs.readFileSync(full, "utf8");
+        syms = extractExports(content, path.extname(rel).toLowerCase());
+      }
     } catch { /* ignore unreadable */ }
     symbolCache.set(rel, syms);
     return syms;
@@ -293,7 +329,7 @@ if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.
         json: { type: "boolean" },
       },
     });
-    const splitCsv = (s) => (s ? s.split(",").map((x) => x.trim()).filter(Boolean) : []);
+    const splitCsv = (s) => (s ? splitTopLevelCommas(s).map((x) => x.trim()).filter(Boolean) : []);
     const res = buildRepoMap(v.dir, {
       paths: splitCsv(v.paths),
       files: splitCsv(v.files),
