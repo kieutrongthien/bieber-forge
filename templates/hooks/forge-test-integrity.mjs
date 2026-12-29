@@ -242,8 +242,15 @@ function findLineMutation(lineText, file) {
   return null;
 }
 
+function resolveCheckCmd(checkConfig) {
+  if (!checkConfig || checkConfig === false) return "";
+  const win = typeof checkConfig.windows === "string" ? checkConfig.windows.trim() : "";
+  const base = typeof checkConfig.command === "string" ? checkConfig.command.trim() : "";
+  return (windows && win) ? win : base;
+}
+
 async function runProjectCheck(root, checkConfig, env = {}, onKillRef = null) {
-  const cmd = (windows && checkConfig.windows) || checkConfig.command;
+  const cmd = resolveCheckCmd(checkConfig);
   const limit = Math.min(Math.max(5, Number(checkConfig.timeoutSeconds) || 600), 120);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-mutate-"));
   const files = ["out", "err"].map((n) => path.join(tmpDir, n));
@@ -341,7 +348,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
   const minKillRate = cfg.minKillRate ?? 0.5;
   const isIgnored = matcher(cfg.ignore ?? []);
 
-  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
+  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
   if (diffOut === null) {
     return { status: "error", error: `git diff failed for base "${base}"`, violations: [] };
   }
@@ -349,7 +356,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
   const trackedSet = new Set(records.map((r) => r.file));
 
   // Also capture 0-byte deleted tracked files (which emit no ---/+++ hunks in unified diff).
-  const deletedOut = git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=D", "-z", base, "--", "."]);
+  const deletedOut = git(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--relative", "--name-only", "--diff-filter=D", "-z", base, "--", "."]);
   if (deletedOut) {
     for (const rawDel of deletedOut.split("\0")) {
       if (!rawDel) continue;
@@ -457,7 +464,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
 
   let mutation = null;
   if (doMutate) {
-    if (!config.check || config.check === false || !config.check.command) {
+    if (!resolveCheckCmd(config.check)) {
       mutation = { tested: 0, killed: 0, survived: 0, killRate: 1, skipped: "no check command" };
     } else {
       const picked = [];

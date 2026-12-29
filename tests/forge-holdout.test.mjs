@@ -105,7 +105,7 @@ test("forge-holdout returns status empty (exit 0) when missing and exit 1 on inv
   assert.equal(bad.code, 1);
 });
 
-test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, supports --print-dir --reveal, runs unscoped scenarios, and flags bad forge.json (C2, I9, I10)", () => {
+test("forge-holdout ignores foreign CLAUDE_PROJECT_DIR, rejects --print-dir (delegating to holdout-admin), runs unscoped scenarios, and flags bad forge.json (C2, I9, I10)", () => {
   const holdoutHome = temp("holdout-c2");
   const otherRepo = project({ "other.js": "1\n" });
   const dir = project({ "a.js": "1\n" });

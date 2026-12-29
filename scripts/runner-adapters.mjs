@@ -195,10 +195,13 @@ export function parseClaudeResult(r, seconds) {
   try { if (r.stdout?.trim()) parsed = JSON.parse(r.stdout); } catch { /* non-JSON output */ }
   const usd = Number.isFinite(parsed?.total_cost_usd) ? parsed.total_cost_usd : 0;
   const u = parsed?.usage;
+  const cachedInput = Number(u?.cache_read_input_tokens) || 0;
+  const cacheCreationInput = Number(u?.cache_creation_input_tokens) || 0;
   const tokens = (u && typeof u === "object")
     ? {
-      input: Number(u.input_tokens) || 0,
-      cachedInput: Number(u.cache_read_input_tokens) || 0,
+      input: (Number(u.input_tokens) || 0) + cachedInput + cacheCreationInput,
+      cachedInput,
+      cacheCreationInput,
       output: Number(u.output_tokens) || 0,
     }
     : null;
@@ -256,6 +259,7 @@ export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
     usd: 0,
     seconds,
     tokens,
+    ...(r.timedOut ? { timedOut: true } : {}),
     text: lastText,
     error: errMsg ? String(errMsg).slice(0, 400) : null,
   };
@@ -302,12 +306,12 @@ export function parseGeminiJson(stdout, r, seconds) {
         if (!t || typeof t !== "object") continue;
         tokens.input += Number(t.prompt ?? t.input ?? 0) || 0;
         tokens.cachedInput += Number(t.cached ?? t.cachedInput ?? 0) || 0;
-        tokens.output += Number(t.candidates ?? t.output ?? 0) || 0;
+        tokens.output += (Number(t.candidates ?? t.output ?? 0) || 0) + (Number(t.thoughts ?? 0) || 0);
       }
     } else {
       tokens.input = Number(st.promptTokens ?? st.inputTokens ?? 0) || 0;
       tokens.cachedInput = Number(st.cachedTokens ?? st.cachedInputTokens ?? 0) || 0;
-      tokens.output = Number(st.responseTokens ?? st.outputTokens ?? 0) || 0;
+      tokens.output = (Number(st.responseTokens ?? st.outputTokens ?? 0) || 0) + (Number(st.thoughtsTokens ?? 0) || 0);
     }
   }
   const text = String(parsed?.response ?? "");
@@ -327,6 +331,7 @@ export function parseGeminiJson(stdout, r, seconds) {
     usd: 0,
     seconds,
     tokens,
+    ...(r.timedOut ? { timedOut: true } : {}),
     text,
     error: errMsg ? capErrorText(errMsg, 400) : null,
   };
@@ -596,7 +601,7 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
       const targetModel = overrideModel ?? reviewerModel ?? model;
       const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, "read-only", REVIEW_SCHEMA, signal);
       if (res.aborted) return { runtime: "codex", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "codex", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
+      if (res.error) return { runtime: "codex", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const cleanText = stripJsonFence(res.text);
       const structured = parseTrailingJson(cleanText);
       const verdict = parseReviewVerdict(structured, cleanText);
@@ -632,7 +637,7 @@ export function createGeminiAdapter({ model = null, reviewerModel = null, approv
       const embeddedDiff = boundedGitDiff(dir, baseCommit);
       const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, embeddedDiff }), targetModel, reviewerApprovalMode, signal);
       if (res.aborted) return { runtime: "gemini", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "gemini", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
+      if (res.error) return { runtime: "gemini", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, ...(res.timedOut ? { timedOut: true } : {}), error: res.error };
       const cleanText = stripJsonFence(res.text);
       const structured = parseTrailingJson(cleanText);
       const verdict = parseReviewVerdict(structured, cleanText);
@@ -670,6 +675,9 @@ export function createFailoverAdapter({ primary, fallback = null, fallbacks = nu
     const firstName = firstAdapter?.name || "primary";
     let totalUsd = 0;
     let totalSeconds = 0;
+    const totalTokens = { input: 0, cachedInput: 0, output: 0 };
+    let hasTokens = false;
+    let anyTimedOut = false;
     const attempted = [];
     let primaryError = null;
 
@@ -685,6 +693,13 @@ export function createFailoverAdapter({ primary, fallback = null, fallbacks = nu
       attempted.push(effectiveRuntime);
       totalUsd += res?.usd ?? 0;
       totalSeconds += res?.seconds ?? 0;
+      if (res?.tokens && typeof res.tokens === "object") {
+        hasTokens = true;
+        totalTokens.input += Number(res.tokens.input) || 0;
+        totalTokens.cachedInput += Number(res.tokens.cachedInput) || 0;
+        totalTokens.output += Number(res.tokens.output) || 0;
+      }
+      if (res?.timedOut) anyTimedOut = true;
 
       const stop = i === chain.length - 1 || res?.aborted || ctx?.signal?.aborted || !res?.error || !isQuotaError(res.error);
       if (stop) {
@@ -693,6 +708,8 @@ export function createFailoverAdapter({ primary, fallback = null, fallbacks = nu
           ...res,
           usd: totalUsd,
           seconds: totalSeconds,
+          ...(hasTokens ? { tokens: totalTokens } : {}),
+          ...(anyTimedOut ? { timedOut: true } : {}),
           runtime: effectiveRuntime,
           failoverFrom: firstName,
           failoverTo: effectiveRuntime,

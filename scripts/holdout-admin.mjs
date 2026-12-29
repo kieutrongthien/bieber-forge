@@ -20,13 +20,15 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-holdout-admin-"));
   const files = ["out", "err"].map((n) => path.join(dir, n));
   const handles = files.map((f) => fs.openSync(f, "w"));
+  const childEnv = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", FORGE_HOLDOUT_DIR: holdoutPath };
+  delete childEnv.NODE_TEST_CONTEXT;
   const child = spawn(line, {
     cwd,
     shell: true,
     stdio: ["ignore", ...handles],
     detached: !windows,
     windowsHide: true,
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", FORGE_HOLDOUT_DIR: holdoutPath },
+    env: childEnv,
   });
   const kill = (signal) => {
     if (!child.pid) return;
@@ -37,6 +39,10 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds) {
     for (const h of handles) { try { fs.closeSync(h); } catch { /* closed */ } }
     try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
   };
+  const onSigInt = () => { kill("SIGTERM"); clean(); process.exit(130); };
+  const onSigTerm = () => { kill("SIGTERM"); clean(); process.exit(143); };
+  process.once("SIGINT", onSigInt);
+  process.once("SIGTERM", onSigTerm);
   const readTail = (file, maxBytes = 4000) => {
     let fd;
     try {
@@ -46,7 +52,9 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds) {
       const len = Math.min(size, maxBytes);
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, size - len);
-      return buf.toString("utf8").trim();
+      let start = 0;
+      while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++;
+      return buf.subarray(start).toString("utf8").trim();
     } catch { return ""; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
   };
   try {
@@ -65,6 +73,8 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds) {
     const output = files.map((f) => readTail(f, 4000)).filter(Boolean).join("\n").slice(-4000);
     return { code, timedOut, output };
   } finally {
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
     clean();
   }
 }
@@ -102,6 +112,10 @@ try {
 }
 
 const root = real(path.resolve(v.dir));
+if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+  emit({ status: "error", error: `project directory does not exist: ${root}` }, v.json);
+  process.exit(1);
+}
 const place = locate(root);
 const config = readConfig(root);
 if (config?.error) {
@@ -115,7 +129,8 @@ if (v["print-dir"]) {
     emit({ status: "error", error: "holdouts are disabled in forge.json" }, v.json);
     process.exit(1);
   }
-  process.stdout.write(`${hDir}\n`);
+  if (v.json) process.stdout.write(`${JSON.stringify({ dir: hDir }, null, 2)}\n`);
+  else process.stdout.write(`${hDir}\n`);
   process.exit(0);
 }
 

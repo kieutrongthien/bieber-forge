@@ -192,6 +192,7 @@ export function analyzeLoopRuns(dir, { all = false, extraRuns = [] } = {}) {
   const meanUsdPerSlice = slicesAttempted ? Number((totalUsd / slicesAttempted).toFixed(4)) : 0;
 
   const suggest = (source, pattern) => {
+    if (source === "tamper") return "Review why slices attempted to modify harness files or check scripts and tighten slice scope/instructions.";
     if (source === "arch") return `Strengthen architecture boundary guidance / exemplar in architecture.md or path-scoped .claude/rules/ for recurring [${pattern}] violations.`;
     if (source === "testIntegrity") return `Reinforce testing discipline in AGENTS.md / .claude/rules/ to prevent recurring [${pattern}] test-weakening attempts.`;
     if (source === "ui") return `Clarify design token & a11y examples in design-system.md for recurring [${pattern}] UI violations.`;
@@ -233,11 +234,11 @@ function formatMarkdown(r) {
   const lines = [
     `Loop telemetry (${r.runsAnalyzed} run${r.runsAnalyzed === 1 ? "" : "s"}${r.corruptedLogs ? `, ${r.corruptedLogs} corrupted skipped` : ""}):`,
     `- Slices: ${r.slicesFirstPass}/${r.slicesAttempted} first-pass (${r.firstPassYield}% First-Pass Yield)`,
-    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice), ${r.totalSeconds}s total, ${r.failovers} quota failover(s), ${r.escalations} escalation(s)`,
+    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice)${r.totalTokens ? `, ${r.totalTokens} tokens` : ""}, ${r.totalSeconds}s total, ${r.failovers} quota failover(s), ${r.escalations} escalation(s)`,
     ...(Object.keys(r.byModel ?? {}).length
       ? [`- By runtime/model: ${Object.entries(r.byModel).map(([k, v]) => `${k} (${v.attempts}x, $${v.usd.toFixed(2)})`).join(", ")}`]
       : []),
-    `- Gate failures: check=${r.gateFailures.check}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, lease=${r.gateFailures.lease}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
+    `- Gate failures: check=${r.gateFailures.check}, tamper=${r.gateFailures.tamper ?? 0}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, lease=${r.gateFailures.lease}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
   ];
   if (r.recurringGuards.length) {
     lines.push("- Recurring guard candidates for /bieber-forge:learn:");

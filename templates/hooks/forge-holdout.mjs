@@ -40,13 +40,10 @@ function inferRoot() {
 }
 
 async function execScenario(line, cwd, holdoutPath, limitSeconds) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-holdout-"));
-  const files = ["out", "err"].map((n) => path.join(dir, n));
-  const handles = files.map((f) => fs.openSync(f, "w"));
   const child = spawn(line, {
     cwd,
     shell: true,
-    stdio: ["ignore", ...handles],
+    stdio: "ignore",
     detached: !windows,
     windowsHide: true,
     env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", FORGE_HOLDOUT_DIR: holdoutPath },
@@ -56,11 +53,7 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds) {
     if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
     else try { process.kill(-child.pid, signal); } catch { /* already gone */ }
   };
-  const clean = () => {
-    for (const h of handles) { try { fs.closeSync(h); } catch { /* already closed */ } }
-    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* temp dir cleanup best-effort */ }
-  };
-  const onSig = () => { kill("SIGTERM"); clean(); process.exit(130); };
+  const onSig = () => { kill("SIGTERM"); process.exit(130); };
   process.once("SIGINT", onSig);
   process.once("SIGTERM", onSig);
   try {
@@ -80,7 +73,6 @@ async function execScenario(line, cwd, holdoutPath, limitSeconds) {
   } finally {
     process.off("SIGINT", onSig);
     process.off("SIGTERM", onSig);
-    clean();
   }
 }
 

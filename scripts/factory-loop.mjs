@@ -103,57 +103,211 @@ const WINDOWS = process.platform === "win32";
 const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 const sumTokens = (t) => (Number(t?.input) || 0) + (Number(t?.output) || 0);
 
-const PROTECTED_HARNESS_RE = /^\.claude\/(?:hooks\/|forge(?:\.local)?\.json$|settings(?:\.local)?\.json$)/i;
+const FIXED_HARNESS_FILES = [
+  ".claude/forge.json",
+  ".claude/forge.local.json",
+  ".claude/settings.json",
+  ".claude/settings.local.json",
+];
 const PKG_MGR_BUILTINS = new Set(["install", "i", "add", "remove", "rm", "exec", "dlx", "x", "ci", "audit", "list", "ls", "outdated", "update", "up", "publish", "pack", "init", "create", "run", "test", "t"]);
 
-function extractReferencedPackageScripts(checkConfig) {
-  const names = new Set();
-  for (const raw of [checkConfig?.command, checkConfig?.windows]) {
-    if (typeof raw !== "string" || !raw.trim()) continue;
-    if (/\b(?:npm|pnpm|yarn|bun)\s+(?:test|t)\b/.test(raw)) names.add("test");
-    for (const m of raw.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+run\s+(?:(?:-s|--silent)\s+)?([A-Za-z0-9:._-]+)/g)) {
-      names.add(m[1]);
-    }
-    for (const m of raw.matchAll(/\b(?:pnpm|yarn)\s+([A-Za-z0-9:._-]+)/g)) {
-      if (!m[1].startsWith("-") && !PKG_MGR_BUILTINS.has(m[1])) names.add(m[1]);
-    }
-  }
-  return [...names];
+function resolveCheckCommand(checkConfig) {
+  if (!checkConfig || checkConfig === false) return "";
+  const win = typeof checkConfig.windows === "string" ? checkConfig.windows.trim() : "";
+  const base = typeof checkConfig.command === "string" ? checkConfig.command.trim() : "";
+  return (WINDOWS && win) ? win : base;
 }
 
-/** Rejects unauthorized slice edits to harness hooks/config or the package.json script used by check.command. */
-function checkGateTampering(dir, baseCommit, checkConfig, { slicePaths = [], allowMetaEdits = false } = {}) {
-  if (allowMetaEdits || !baseCommit) return { ok: true, violations: [] };
-  const changed = changedFilesBetween(dir, baseCommit, null);
-  if (!changed.length) return { ok: true, violations: [] };
-  const violations = [];
-  const explicitlyAllowed = (rel) => (slicePaths?.length ?? 0) > 0 && checkPathLeaseCompliance([rel], slicePaths, []).ok;
+function hashFsEntry(fullPath) {
+  try {
+    const st = fs.lstatSync(fullPath);
+    if (st.isDirectory()) return "dir";
+    if (st.isSymbolicLink()) return `link:${fs.readlinkSync(fullPath)}`;
+    if (!st.isFile()) return `other:${st.mode}`;
+    return `file:${crypto.createHash("sha256").update(fs.readFileSync(fullPath)).digest("hex")}`;
+  } catch {
+    return "missing";
+  }
+}
 
-  for (const rel of changed) {
-    if (PROTECTED_HARNESS_RE.test(rel) && !explicitlyAllowed(rel)) {
-      violations.push(`[harness-tampered] Slice modified protected harness file "${rel}" without approval`);
+function listHarnessHookFiles(dir) {
+  const hooksRoot = path.join(dir, ".claude", "hooks");
+  if (!fs.existsSync(hooksRoot)) return [];
+  const out = [];
+  const walk = (abs, prefix) => {
+    let entries;
+    try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const rel = `${prefix}/${e.name}`;
+      const full = path.join(abs, e.name);
+      if (e.isDirectory()) walk(full, rel);
+      else out.push(rel);
+    }
+  };
+  walk(hooksRoot, ".claude/hooks");
+  return out.sort();
+}
+
+function parsePackageCallsFromCmd(cmdText) {
+  const calls = []; // { pkgRel, scriptName }
+  if (typeof cmdText !== "string" || !cmdText.trim()) return calls;
+  const re = /\b(npm|pnpm|yarn|bun)\b([^;&|\r\n]*)/g;
+  for (const m of cmdText.matchAll(re)) {
+    const mgr = m[1];
+    const tokens = m[2].trim().split(/\s+/).filter(Boolean);
+    let prefixDir = "";
+    let i = 0;
+    while (i < tokens.length) {
+      const tok = tokens[i];
+      if ((tok === "--prefix" || tok === "-C" || tok === "--cwd") && tokens[i + 1]) {
+        prefixDir = tokens[i + 1].replace(/^["']|["']$/g, "");
+        i += 2;
+        continue;
+      }
+      if (/^(?:--prefix|--cwd)=/.test(tok)) {
+        prefixDir = tok.slice(tok.indexOf("=") + 1).replace(/^["']|["']$/g, "");
+        i++;
+        continue;
+      }
+      if (tok === "--filter" || tok === "-F" || tok === "--workspace" || tok === "-w") {
+        i += tokens[i + 1] ? 2 : 1;
+        continue;
+      }
+      if (tok.startsWith("-")) { i++; continue; }
+      break;
+    }
+    const sub = tokens[i];
+    if (!sub) continue;
+    const pkgRel = prefixDir ? path.posix.normalize(`${prefixDir.replace(/\\/g, "/")}/package.json`) : "package.json";
+    if (sub === "test" || sub === "t") {
+      calls.push({ pkgRel, scriptName: "test" });
+    } else if (sub === "run" && tokens[i + 1] && !tokens[i + 1].startsWith("-")) {
+      calls.push({ pkgRel, scriptName: tokens[i + 1] });
+    } else if ((mgr === "pnpm" || mgr === "yarn" || mgr === "bun") && !PKG_MGR_BUILTINS.has(sub) && /^[A-Za-z0-9:._-]+$/.test(sub)) {
+      calls.push({ pkgRel, scriptName: sub });
+    }
+  }
+  return calls;
+}
+
+function extractLocalScriptPaths(dir, cmdText) {
+  const found = [];
+  if (typeof cmdText !== "string" || !cmdText.trim()) return found;
+  const absRoot = real(path.resolve(dir));
+  const patterns = [
+    /\b(?:node|bash|sh|zsh|python|python3|pwsh|powershell(?:\.exe)?)\s+(?:-[A-Za-z0-9_-]+\s+)*["']?(\.?\.?\/?[A-Za-z0-9_./-]+\.(?:mjs|cjs|js|ts|sh|py|ps1|cmd|bat))["']?/gi,
+    /(?:^|[;&|\s])["']?(\.\/[A-Za-z0-9_./-]+)["']?/g,
+  ];
+  for (const re of patterns) {
+    for (const m of cmdText.matchAll(re)) {
+      const raw = m[1];
+      if (!raw || /^node_modules\//i.test(raw)) continue;
+      const full = path.resolve(absRoot, raw);
+      const rel = path.relative(absRoot, full).replace(/\\/g, "/");
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || /(?:^|\/)node_modules\//i.test(rel)) continue;
+      try {
+        if (fs.lstatSync(full).isFile()) found.push(rel);
+      } catch { /* ignore non-existent */ }
+    }
+  }
+  return found;
+}
+
+/** Snapshots harness files and referenced check scripts directly from disk (immune to .gitignore / .git/info/exclude). */
+function snapshotHarnessState(dir, checkConfig) {
+  const harnessFiles = new Map();
+  for (const rel of [...FIXED_HARNESS_FILES, ...listHarnessHookFiles(dir)]) {
+    harnessFiles.set(rel, hashFsEntry(path.join(dir, rel)));
+  }
+
+  const pkgScriptsByFile = new Map(); // pkgRel -> Set<scriptName>
+  const directScriptHashes = new Map();
+  const cmdTexts = [checkConfig?.command, checkConfig?.windows].filter((s) => typeof s === "string" && s.trim());
+
+  for (const cmd of cmdTexts) {
+    for (const { pkgRel, scriptName } of parsePackageCallsFromCmd(cmd)) {
+      if (!pkgScriptsByFile.has(pkgRel)) pkgScriptsByFile.set(pkgRel, new Set());
+      pkgScriptsByFile.get(pkgRel).add(scriptName);
+    }
+    for (const rel of extractLocalScriptPaths(dir, cmd)) {
+      if (!directScriptHashes.has(rel)) directScriptHashes.set(rel, hashFsEntry(path.join(dir, rel)));
     }
   }
 
-  const refScripts = extractReferencedPackageScripts(checkConfig);
-  if (refScripts.length && changed.includes("package.json") && !explicitlyAllowed("package.json")) {
-    const baseRaw = git(dir, "show", `${baseCommit}:package.json`);
-    if (baseRaw) {
-      try {
-        const basePkg = JSON.parse(baseRaw.replace(/^\uFEFF/, ""));
-        const curRaw = readText(path.join(dir, "package.json"));
-        const curPkg = curRaw ? JSON.parse(curRaw.replace(/^\uFEFF/, "")) : null;
-        for (const name of refScripts) {
-          const prevVal = basePkg?.scripts?.[name];
-          if (prevVal === undefined) continue;
-          const nextVal = curPkg?.scripts?.[name];
-          if (nextVal !== prevVal) {
-            violations.push(`[check-command-tampered] Slice altered package.json scripts.${name} (used by forge.json check command)`);
-          }
-        }
-      } catch {
-        violations.push("[check-command-tampered] Slice corrupted package.json while check command depends on it");
+  // Expand transitive package.json scripts (e.g. "check": "npm test && npm run validate") plus pre/post hooks.
+  const pkgSnapshots = [];
+  for (const [pkgRel, seedNames] of pkgScriptsByFile.entries()) {
+    const raw = readText(path.join(dir, pkgRel));
+    if (!raw) continue;
+    let pkg;
+    try { pkg = JSON.parse(raw.replace(/^\uFEFF/, "")); } catch { continue; }
+    if (!pkg?.scripts || typeof pkg.scripts !== "object") continue;
+
+    const queue = [...seedNames];
+    const visited = new Set();
+    const captured = new Map();
+    while (queue.length) {
+      const name = queue.shift();
+      if (!name || visited.has(name)) continue;
+      visited.add(name);
+      const val = pkg.scripts[name];
+      if (typeof val !== "string") continue;
+      captured.set(name, val);
+      for (const hookName of [`pre${name}`, `post${name}`]) {
+        if (typeof pkg.scripts[hookName] === "string" && !visited.has(hookName)) queue.push(hookName);
       }
+      for (const nested of parsePackageCallsFromCmd(val)) {
+        if (nested.pkgRel === pkgRel && !visited.has(nested.scriptName)) queue.push(nested.scriptName);
+      }
+      const pkgDir = path.posix.dirname(pkgRel);
+      const scriptBaseDir = pkgDir === "." ? dir : path.join(dir, pkgDir);
+      for (const rel of extractLocalScriptPaths(scriptBaseDir, val)) {
+        const fullRel = pkgDir === "." ? rel : path.posix.normalize(`${pkgDir}/${rel}`);
+        if (!directScriptHashes.has(fullRel)) directScriptHashes.set(fullRel, hashFsEntry(path.join(dir, fullRel)));
+      }
+    }
+    if (captured.size) pkgSnapshots.push({ pkgRel, scripts: captured });
+  }
+
+  return { harnessFiles, pkgSnapshots, directScriptHashes };
+}
+
+/** Verifies pre-session filesystem snapshot so neither gitignored files nor slice.paths wildcards can disable gates. */
+function verifyHarnessSnapshot(dir, snapshot, { allowMetaEdits = false } = {}) {
+  if (allowMetaEdits || !snapshot) return { ok: true, violations: [] };
+  const violations = [];
+
+  const allHarnessPaths = new Set([...snapshot.harnessFiles.keys(), ...listHarnessHookFiles(dir)]);
+  for (const rel of allHarnessPaths) {
+    const before = snapshot.harnessFiles.get(rel) ?? "missing";
+    const after = hashFsEntry(path.join(dir, rel));
+    if (after !== before) {
+      violations.push(`[harness-tampered] Slice modified protected harness file "${rel}" without --allow-meta-edits`);
+    }
+  }
+
+  for (const { pkgRel, scripts } of snapshot.pkgSnapshots) {
+    const raw = readText(path.join(dir, pkgRel));
+    if (!raw) {
+      violations.push(`[check-command-tampered] Slice removed ${pkgRel} while check command depends on it`);
+      continue;
+    }
+    let curPkg;
+    try { curPkg = JSON.parse(raw.replace(/^\uFEFF/, "")); } catch {
+      violations.push(`[check-command-tampered] Slice corrupted ${pkgRel} while check command depends on it`);
+      continue;
+    }
+    for (const [name, prevVal] of scripts.entries()) {
+      if (curPkg?.scripts?.[name] !== prevVal) {
+        violations.push(`[check-command-tampered] Slice altered ${pkgRel} scripts.${name} (used by check command)`);
+      }
+    }
+  }
+
+  for (const [rel, prevHash] of snapshot.directScriptHashes.entries()) {
+    const after = hashFsEntry(path.join(dir, rel));
+    if (after !== prevHash) {
+      violations.push(`[check-command-tampered] Slice modified check script "${rel}" without --allow-meta-edits`);
     }
   }
 
@@ -161,9 +315,9 @@ function checkGateTampering(dir, baseCommit, checkConfig, { slicePaths = [], all
 }
 
 async function runCheck(dir, checkConfig, env = {}, signal = null) {
-  if (!checkConfig || checkConfig === false || !checkConfig.command) return { ok: true, status: "not_run", output: "" };
+  const cmd = resolveCheckCommand(checkConfig);
+  if (!cmd) return { ok: true, status: "not_run", output: "" };
   if (signal?.aborted) return { ok: false, status: "aborted", aborted: true, output: "aborted" };
-  const cmd = (WINDOWS && checkConfig.windows) || checkConfig.command;
   const limit = Math.max(5, Number(checkConfig.timeoutSeconds) || 600);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-loop-check-"));
   const files = ["out", "err"].map((n) => path.join(tmpDir, n));
@@ -332,6 +486,7 @@ async function runBlindHoldout(dir, flag, value, projectDir, env = {}, signal = 
 async function runSliceGates({
   dir,
   baseCommit,
+  harnessSnapshot = null,
   slice,
   config,
   callerRoot,
@@ -344,7 +499,7 @@ async function runSliceGates({
 }) {
   if (signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
 
-  const tamper = checkGateTampering(dir, baseCommit, config.check, { slicePaths: slice.paths, allowMetaEdits });
+  const tamper = verifyHarnessSnapshot(dir, harnessSnapshot, { allowMetaEdits });
   if (!tamper.ok) {
     record.tamperPassed = false;
     record.tamperViolations = tamper.violations.slice(0, 15);
@@ -635,6 +790,7 @@ async function runParallelMilestone({
         parallelWorker: true,
         contextMap: workerMap,
       });
+      const harnessSnapshot = snapshotHarnessState(wtDir, config.check);
       const res = await adapter.runSlice({
         dir: wtDir,
         milestone: pick.milestone,
@@ -659,6 +815,7 @@ async function runParallelMilestone({
         ...(actualModel ? { model: actualModel } : {}),
         ...(tier.escalated ? { escalated: true } : {}),
         ...(res?.tokens ? { tokens: res.tokens } : {}),
+        ...(res?.timedOut ? { timedOut: true } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
         ...(res?.failoverChain ? { failoverChain: res.failoverChain } : {}),
         ...(res?.aborted ? { aborted: true } : {}),
@@ -671,6 +828,10 @@ async function runParallelMilestone({
       if (res?.aborted || abortController.signal.aborted) { markAborted(); return; }
 
       const failAttempt = (symptom) => {
+        if (maxTokens !== null && tokensSpent >= maxTokens) {
+          triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
+          return;
+        }
         retryNotes.set(slice.id, symptom);
         if (attempt >= 1 + maxRetries) {
           triggerHalt(
@@ -706,6 +867,7 @@ async function runParallelMilestone({
       const gates = await runSliceGates({
         dir: wtDir,
         baseCommit: baseRef,
+        harnessSnapshot,
         slice,
         config,
         callerRoot,
@@ -811,6 +973,7 @@ async function runParallelMilestone({
         if (!postChk.ok) {
           rollbackToCommit(root, preMergeHead);
           record.postMergeFailed = true;
+          record.checkStatus = "failed";
           record.checkPassed = false;
           failAttempt(`Post-merge check failed:\n${postChk.output}`);
           return;
@@ -1009,9 +1172,10 @@ export async function runFactoryLoop({
 
   const callerRoot = path.resolve(dir || ".");
   const { mode, config } = forgeConfig(callerRoot);
-  const hasCheckCmd = Boolean(config.check && config.check !== false && typeof config.check.command === "string" && config.check.command.trim());
+  const hasCheckCmd = Boolean(resolveCheckCommand(config.check));
   if (!dryRun && !allowNoCheck && !hasCheckCmd) {
-    throw new Error("No project check command is configured in .claude/forge.json. Configure check.command first (or pass --allow-no-check to run unverified).");
+    const cfgLabel = mode === "personal" ? ".claude/forge.local.json" : ".claude/forge.json";
+    throw new Error(`No project check command is configured in ${cfgLabel}. Configure check.command first (or pass --allow-no-check to run unverified).`);
   }
   const docRoot = mode === "personal" ? ".claude" : "docs";
   const roadmapRel = `${docRoot}/roadmap.md`;
@@ -1190,11 +1354,13 @@ export async function runFactoryLoop({
 
     for (let attempt = 1; attempt <= 1 + maxRetries; attempt++) {
       if (maxTokens !== null && tokensSpent >= maxTokens) {
-        markSliceStatus(roadmapPath, slice.id, "in_progress");
+        if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+        else markSliceStatus(roadmapPath, slice.id, "in_progress");
         return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
       }
       if (spent >= maxUsd) {
-        markSliceStatus(roadmapPath, slice.id, "in_progress");
+        if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+        else markSliceStatus(roadmapPath, slice.id, "in_progress");
         return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
       }
 
@@ -1202,6 +1368,7 @@ export async function runFactoryLoop({
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
       const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, contextMap: workerMap });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
+      const harnessSnapshot = snapshotHarnessState(root, config.check);
       const res = await adapter.runSlice({
         dir: root,
         milestone: pick.milestone,
@@ -1248,6 +1415,7 @@ export async function runFactoryLoop({
       const gates = await runSliceGates({
         dir: root,
         baseCommit,
+        harnessSnapshot,
         slice,
         config,
         callerRoot,
@@ -1272,11 +1440,13 @@ export async function runFactoryLoop({
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
         if (maxTokens !== null && tokensSpent >= maxTokens) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
+          if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+          else markSliceStatus(roadmapPath, slice.id, "in_progress");
           return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
         }
         if (spent >= maxUsd) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
+          if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+          else markSliceStatus(roadmapPath, slice.id, "in_progress");
           return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
         }
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));

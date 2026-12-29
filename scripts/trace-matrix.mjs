@@ -330,7 +330,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     "",
     "## 6-Gate Proof Summary",
     "",
-    `- Gate failure counts across runs: check=${telemetry.gateFailures.check}, testIntegrity=${telemetry.gateFailures.testIntegrity}, arch=${telemetry.gateFailures.arch}, ui=${telemetry.gateFailures.ui}, holdout=${telemetry.gateFailures.holdout}, reviewer=${telemetry.gateFailures.reviewer}, lease=${telemetry.gateFailures.lease ?? 0}, postMerge=${telemetry.gateFailures.postMerge}`,
+    `- Gate failure counts across runs: check=${telemetry.gateFailures.check}, tamper=${telemetry.gateFailures.tamper ?? 0}, testIntegrity=${telemetry.gateFailures.testIntegrity}, arch=${telemetry.gateFailures.arch}, ui=${telemetry.gateFailures.ui}, holdout=${telemetry.gateFailures.holdout}, reviewer=${telemetry.gateFailures.reviewer}, lease=${telemetry.gateFailures.lease ?? 0}, postMerge=${telemetry.gateFailures.postMerge}`,
     "",
     "## PO Sign-Off Checklist",
     "",
