@@ -63,12 +63,12 @@ export function unwrapNpmCmdShim(cmdPath) {
     const dir = path.dirname(cmdPath);
     const jsMatch = body.match(/"%(?:~?dp0)%?\\([^"\r\n]+\.(?:js|mjs|cjs))"\s+%\*/i);
     if (jsMatch) {
-      const script = path.resolve(dir, jsMatch[1]);
+      const script = path.resolve(dir, ...jsMatch[1].split(/[\\/]/));
       if (fs.existsSync(script)) return { bin: process.execPath, prefixArgs: [script] };
     }
     const exeMatch = body.match(/"%(?:~?dp0)%?\\([^"\r\n]+\.(?:exe|com))"\s+%\*/i);
     if (exeMatch) {
-      const exe = path.resolve(dir, exeMatch[1]);
+      const exe = path.resolve(dir, ...exeMatch[1].split(/[\\/]/));
       if (fs.existsSync(exe)) return { bin: exe, prefixArgs: [] };
     }
     return null;
