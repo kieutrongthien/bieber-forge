@@ -247,7 +247,7 @@ export function audit(dir) {
         if (!commitInfo?.commits?.length) continue;
         const loopSlice = loopMap.get(key) ?? null;
         if (!hasSliceEvidence({ sliceId: s.id, reqs: s.reqs, commitInfo, holdouts, loopSlice })) {
-          add("warn", "req-done-untested", roadmap, `Slice ${s.id} (${s.reqs.join(", ")}) is marked done with ${commitInfo.commits.length} commit(s) but has no test file changes, holdout scenario, or passing loop run.`, `Add tests or a holdout scenario covering ${s.id} (${s.reqs.join(", ")}), or verify with scripts/trace-matrix.mjs.`);
+          add("warn", "req-done-untested", roadmap, `Slice ${s.id} (${s.reqs.join(", ")}) is marked done with ${commitInfo.commits.length} commit(s) but has no test file changes, passed holdout scenario, or passing loop run.`, `Add tests covering ${s.id} (${s.reqs.join(", ")}), or verify with scripts/trace-matrix.mjs.`);
         }
       }
     }

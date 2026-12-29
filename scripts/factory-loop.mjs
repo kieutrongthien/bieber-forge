@@ -469,9 +469,9 @@ async function runBlindHoldout(dir, flag, value, projectDir, env = {}, signal = 
     signal,
   });
   if (r.aborted) return { ok: false, aborted: true, symptoms: ["aborted"] };
-  if (r.status === 0) return { ok: true, symptoms: [] };
   try {
     const data = JSON.parse(r.stdout);
+    if (r.status === 0) return { ok: true, ran: data.status === "pass", symptoms: [] };
     if (data.status === "fail") {
       const symptoms = (data.results ?? []).filter((x) => !x.passed).map((x) => `${x.id}${x.req ? ` (${x.req})` : ""}: ${x.symptom}`);
       return { ok: false, symptoms };
@@ -503,7 +503,7 @@ async function runSliceGates({
   if (!tamper.ok) {
     record.tamperPassed = false;
     record.tamperViolations = tamper.violations.slice(0, 15);
-    return { ok: false, symptom: `Harness/check tampering detected:\n- ${tamper.violations.slice(0, 15).join("\n- ")}` };
+    return { ok: false, symptom: `Harness/check tampering detected:\n- ${tamper.violations.slice(0, 15).join("\n- ")}\nGive these files the exact content they had before this slice, and remove the ones it added.` };
   }
   record.tamperPassed = true;
 
@@ -559,7 +559,7 @@ async function runSliceGates({
       record.holdoutSymptoms = hold.symptoms;
       return { ok: false, symptom: `Hidden PO holdout scenario(s) failed:\n- ${hold.symptoms.join("\n- ")}` };
     }
-    record.holdoutPassed = true;
+    record.holdoutPassed = hold.ran ? true : null; // null: no scenario matched this slice
   }
 
   return { ok: true, symptom: "" };
@@ -1175,7 +1175,7 @@ export async function runFactoryLoop({
   const hasCheckCmd = Boolean(resolveCheckCommand(config.check));
   if (!dryRun && !allowNoCheck && !hasCheckCmd) {
     const cfgLabel = mode === "personal" ? ".claude/forge.local.json" : ".claude/forge.json";
-    throw new Error(`No project check command is configured in ${cfgLabel}. Configure check.command first (or pass --allow-no-check to run unverified).`);
+    throw new Error(`No project check command is configured in ${cfgLabel}. In a new project, build Slice S1.1 in a session with /bieber-forge:work, which sets check.command, and commit it before starting the loop. Otherwise set check.command (or pass --allow-no-check to run unverified).`);
   }
   const docRoot = mode === "personal" ? ".claude" : "docs";
   const roadmapRel = `${docRoot}/roadmap.md`;
@@ -1349,6 +1349,8 @@ export async function runFactoryLoop({
     }
 
     const baseCommit = isRepo ? git(root, "rev-parse", "HEAD") : null;
+    // Taken once for all attempts. They share this folder, so a snapshot per attempt would accept what the last one tampered with.
+    const harnessSnapshot = snapshotHarnessState(root, config.check);
     let lastSymptom = "";
     let sliceOk = false;
 
@@ -1368,7 +1370,6 @@ export async function runFactoryLoop({
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
       const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, contextMap: workerMap });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
-      const harnessSnapshot = snapshotHarnessState(root, config.check);
       const res = await adapter.runSlice({
         dir: root,
         milestone: pick.milestone,

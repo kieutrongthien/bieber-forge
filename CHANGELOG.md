@@ -28,6 +28,9 @@ Version 0.8.0: Tri-Runtime Failover, Dynamic Model Tiering, Blast-Radius Repo Ma
   - Added harness/check-command tampering protection (blocking unauthorized slice edits to `.claude/hooks/`, `.claude/forge*.json`, `.claude/settings*.json`, or `package.json` scripts referenced by `check.command`; override with `--allow-meta-edits`), required a configured check command by default (`--allow-no-check` marks `checkStatus: "not_run"` / `checkPassed: null` and never `verified`), and flagged deleted test files (`test-file-deleted`) in `templates/hooks/forge-test-integrity.mjs`.
   - Added `--max-tokens` hard ceiling and unmetered-USD warnings for Codex, Gemini, and timed-out Claude sessions (`tokensSpent`, `token_budget_reached`).
   - Removed `--reveal` and `--print-dir` from the installed project hook `templates/hooks/forge-holdout.mjs` and moved PO authoring/reveal debugging into plugin-side `scripts/holdout-admin.mjs`.
+  - The tampering guard of the serial loop compares every attempt with the state before the first one. A changed check command no longer passes on a retry, and an attempt that puts the files back does.
+  - PO Demo Bundles call a requirement `verified` only when each of its slices has proof. A holdout that never ran is no longer proof, and `holdoutPassed` is `null` when no scenario matched.
+  - In a new project, `S1.1` is built with `/bieber-forge:work` and committed, and `factory-loop.mjs` takes over from `S1.2`. The error for a missing check says so.
 
 ## [0.7.0]
 

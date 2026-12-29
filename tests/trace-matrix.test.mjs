@@ -61,7 +61,7 @@ test("buildTraceMatrix correlates brief REQ-xx, roadmap slices, git feat(S1.x): 
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "feat(S1.1): implement card charging");
 
-  // S1.2 commit touches NO test file, but is covered by holdout H-01 -> verified
+  // S1.2 commit touches NO test file, but holdout H-01 passed in a loop run -> verified
   put(dir, { "src/idempotent.js": "export const dedupe = () => true;\n" });
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "feat(S1.2): add idempotent dedupe");
@@ -70,6 +70,10 @@ test("buildTraceMatrix correlates brief REQ-xx, roadmap slices, git feat(S1.x): 
   put(dir, { "src/csv.js": "export const toCsv = () => '';\n" });
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "feat(S1.3): add CSV export");
+
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "001.json"), JSON.stringify({ milestone: "M1", runs: [{ milestone: "M1", slice: "S1.2", attempt: 1, passed: true, checkPassed: null, holdoutPassed: true }] }));
 
   const res = buildTraceMatrix(dir, { milestone: "M1", write: true });
   const byReq = Object.fromEntries(res.requirements.map((r) => [r.id, r]));

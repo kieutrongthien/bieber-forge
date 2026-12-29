@@ -122,7 +122,7 @@ export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
 
 /**
  * Shared verification-evidence predicate used identically by `trace-matrix.mjs` and `audit.mjs` (`req-done-untested`).
- * Returns true if a `done` slice has test-file changes in its commits, a non-failing matching holdout scenario, or a passing loop run.
+ * Returns true if a `done` slice has test-file changes in its commits, a matching holdout scenario in a loop run whose holdouts passed, or a passing loop run.
  */
 export function hasSliceEvidence({ sliceId, reqs = [], commitInfo = null, holdouts = [], loopSlice = null }) {
   if (commitInfo?.testFiles?.length) return true;
@@ -131,7 +131,7 @@ export function hasSliceEvidence({ sliceId, reqs = [], commitInfo = null, holdou
   const matchingHoldouts = (holdouts ?? []).filter(
     (h) => (h.slice && h.slice.toLowerCase() === lowId) || (h.req && reqSet.has(h.req.toUpperCase())),
   );
-  if (matchingHoldouts.length && loopSlice?.holdoutPassed !== false) return true;
+  if (matchingHoldouts.length && loopSlice?.holdoutPassed === true) return true;
   if (loopSlice?.passed === true && loopSlice?.checkPassed === true && loopSlice?.holdoutPassed !== false) return true;
   return false;
 }
@@ -268,7 +268,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     if (!mapped.length) {
       status = allRoadmapReqs.has(id) ? "other_milestone" : "orphan";
     } else if (mapped.every((s) => s.status === "done")) {
-      status = mapped.some((s) => s.hasEvidence) ? "verified" : "unverified_done";
+      status = mapped.every((s) => s.hasEvidence) ? "verified" : "unverified_done";
     } else if (mapped.some((s) => s.status === "blocked")) {
       status = "blocked";
     } else if (mapped.some((s) => s.status === "in_progress" || s.status === "done")) {

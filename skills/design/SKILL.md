@@ -67,6 +67,6 @@ Ask one question: **Is this design and roadmap approved to begin autonomous slic
 Only **after** a clear yes:
 1. Set `Status: approved <date>` on `architecture.md`, `design-system.md` (if present), and `roadmap.md`.
 2. Initialize `.claude/HANDOFF.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`).
-3. For high-accuracy or risky milestones, offer `/bieber-forge:holdout` so the PO can author hidden holdout scenarios before autonomous slice execution (or `scripts/factory-loop.mjs`) begins.
+3. For high-accuracy or risky milestones, offer `/bieber-forge:holdout` so the PO can author hidden holdout scenarios before autonomous slice execution (or `scripts/factory-loop.mjs`) begins. In a new project, build and commit `S1.1` with `/bieber-forge:work` before starting `factory-loop.mjs`.
 
 Do not initialize an active handoff or start writing production application code before PO approval.
