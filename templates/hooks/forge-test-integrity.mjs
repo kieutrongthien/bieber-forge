@@ -30,24 +30,41 @@ const COMMENTED_ASSERT_CALL_RE = /^\s*(?:\/\/|#|\/\*)\s*.*\b(?:assert(?:\.\w+)?\
 const COMMENTED_PY_ASSERT_RE = /^\s*#\s*assert\s+\S/;
 
 const BLANKET_SUPPRESSION_RES = [
-  { name: "@ts-nocheck", re: /(?:^|\s)(?:\/\/|\/\*)\s*@ts-nocheck\b/ },
-  { name: "@ts-ignore", re: /(?:^|\s)(?:\/\/|\/\*)\s*@ts-ignore\b/ },
-  { name: "blanket eslint-disable", re: /\/\*\s*eslint-disable(?:\s+--[\s\S]*)?\s*\*\/|\/\/\s*eslint-disable(?:-next-line|-line)?(?:\s+--.*)?\s*$/ },
+  { name: "@ts-nocheck", re: /(?:^|[^:])(?:\/\/|\/\*)\s*@ts-nocheck\b/ },
+  { name: "@ts-ignore", re: /(?:^|[^:])(?:\/\/|\/\*)\s*@ts-ignore\b/ },
+  { name: "blanket eslint-disable", re: /\/\*\s*eslint-disable(?:-next-line|-line)?(?:\s+--[\s\S]*)?\s*\*\/|\/\/\s*eslint-disable(?:-next-line|-line)?(?:\s+--.*)?\s*$/ },
   { name: "blanket type: ignore", re: /#\s*type:\s*ignore\s*(?:#.*)?$/ },
   { name: "blanket noqa", re: /#\s*noqa\s*(?:#.*)?$/ },
   { name: "blanket nolint", re: /\/\/\s*nolint\s*$/ },
 ];
 
-/** Replaces quoted string bodies with spaces so code/comment scanners do not false-positive on string literals. */
-function maskStrings(line) {
+/** Comment-aware string masker: skips masking inside `/* ... *\/` and stops at line comments so apostrophes in comments never hide code. */
+function maskStrings(line, file = "") {
+  const hashComment = HASH_COMMENT_EXT_RE.test(file);
   let out = "";
   let quote = null;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
+    const next = line[i + 1];
     if (quote) {
       if (ch === "\\" && i + 1 < line.length) { out += "  "; i++; continue; }
       if (ch === quote) { quote = null; out += ch; continue; }
       out += " ";
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      out += line.slice(i);
+      break;
+    }
+    if (hashComment && ch === "#") {
+      out += line.slice(i);
+      break;
+    }
+    if (ch === "/" && next === "*") {
+      const end = line.indexOf("*/", i + 2);
+      if (end === -1) { out += line.slice(i); break; }
+      out += line.slice(i, end + 2);
+      i = end + 1;
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") {
@@ -61,14 +78,15 @@ function maskStrings(line) {
 }
 
 function stripInlineComment(maskedLine, file) {
-  let cut = maskedLine.length;
-  const idxJs = maskedLine.indexOf("//");
+  const noBlock = maskedLine.replace(/\/\*[\s\S]*?\*\//g, " ");
+  let cut = noBlock.length;
+  const idxJs = noBlock.indexOf("//");
   if (idxJs !== -1 && idxJs < cut) cut = idxJs;
   if (HASH_COMMENT_EXT_RE.test(file)) {
-    const idxPy = maskedLine.indexOf("#");
+    const idxPy = noBlock.indexOf("#");
     if (idxPy !== -1 && idxPy < cut) cut = idxPy;
   }
-  return maskedLine.slice(0, cut);
+  return noBlock.slice(0, cut);
 }
 
 function isCommentOnly(line, file) {
@@ -84,18 +102,43 @@ function unquoteGitPath(raw) {
   return s;
 }
 
-/** Parses `git diff --no-prefix --unified=0` into per-file added/removed lines with 1-indexed line numbers. */
+/** Parses `git diff --no-prefix --unified=0` using exact hunk line counts so `+++`/`---` inside hunk bodies can never spoof headers or shift line numbers. */
 function parseUnifiedDiff(diffText) {
   const files = new Map();
   let cur = null;
   let pendingNew = false;
   let newLine = 0;
   let oldLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
 
   for (const line of String(diffText ?? "").split(/\r?\n/)) {
+    if (cur && (oldLeft > 0 || newLeft > 0)) {
+      if (line.startsWith("+") && newLeft > 0) {
+        cur.added.push({ line: newLine++, text: line.slice(1) });
+        newLeft--;
+        continue;
+      }
+      if (line.startsWith("-") && oldLeft > 0) {
+        cur.removed.push({ line: oldLine++, text: line.slice(1) });
+        oldLeft--;
+        continue;
+      }
+      if (line.startsWith(" ")) {
+        if (oldLeft > 0) { oldLine++; oldLeft--; }
+        if (newLeft > 0) { newLine++; newLeft--; }
+        continue;
+      }
+      if (line.startsWith("\\ ")) continue; // "\ No newline at end of file"
+      // Unexpected EOF / header break — reset remaining counts and fall through.
+      oldLeft = 0;
+      newLeft = 0;
+    }
     if (line.startsWith("diff --git ")) {
       cur = null;
       pendingNew = false;
+      oldLeft = 0;
+      newLeft = 0;
       continue;
     }
     if (line.startsWith("--- ")) {
@@ -121,18 +164,14 @@ function parseUnifiedDiff(diffText) {
       continue;
     }
     if (line.startsWith("@@ ") && cur) {
-      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
       if (m) {
         oldLine = Number(m[1]);
-        newLine = Number(m[2]);
+        oldLeft = m[2] !== undefined ? Number(m[2]) : 1;
+        newLine = Number(m[3]);
+        newLeft = m[4] !== undefined ? Number(m[4]) : 1;
       }
       continue;
-    }
-    if (!cur) continue;
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      cur.added.push({ line: newLine++, text: line.slice(1) });
-    } else if (line.startsWith("-") && !line.startsWith("---")) {
-      cur.removed.push({ line: oldLine++, text: line.slice(1) });
     }
   }
   return [...files.values()];
@@ -153,7 +192,7 @@ function countAssertions(entries, file) {
   const isPy = PY_EXT_RE.test(file);
   for (const { text } of entries) {
     if (!text || isCommentOnly(text, file)) continue;
-    const code = stripInlineComment(maskStrings(text), file);
+    const code = stripInlineComment(maskStrings(text, file), file);
     const callMatches = code.match(ASSERTION_CALL_RE);
     if (callMatches) count += callMatches.length;
     if (isPy) {
@@ -180,7 +219,7 @@ const MUTATION_OPS = [
 function findLineMutation(lineText, file) {
   if (!lineText || lineText.includes(IGNORE_MARKER) || isCommentOnly(lineText, file)) return null;
   if (/^\s*(?:import|export\s+\*|from\s+\S+\s+import|package\s+|const\s+\w+\s*=\s*require\b)/.test(lineText)) return null;
-  const code = stripInlineComment(maskStrings(lineText), file);
+  const code = stripInlineComment(maskStrings(lineText, file), file);
   for (const op of MUTATION_OPS) {
     op.re.lastIndex = 0;
     const m = op.re.exec(code);
@@ -323,7 +362,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
 
     for (const { line, text } of rec.added) {
       if (!text || text.includes(IGNORE_MARKER)) continue;
-      const masked = maskStrings(text);
+      const masked = maskStrings(text, rec.file);
       if (isTest && forbidWeakening) {
         const codeOnly = stripInlineComment(masked, rec.file);
         if (SKIP_CALL_RE.test(codeOnly)) {

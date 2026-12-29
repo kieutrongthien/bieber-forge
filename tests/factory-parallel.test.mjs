@@ -294,3 +294,67 @@ test("parallel review regressions: personal-mode roadmap preserved across merges
     if (zRes.worktreeDir) removeLoopWorktree(zDir, zRes.worktreeDir, zRes.worktreeBranch);
   }
 });
+
+test("parallel double-check regressions: worker that runs git commit inside worktree merges cleanly, and IEEE-754 float drift never deadlocks large-slice reviewer wait (C2, C4)", async () => {
+  // C4: Worker commits directly inside its worktree (and optionally adds a follow-up edit) -> must merge cleanly instead of failing with "no code changes".
+  const cDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Paths | Status |\n| --- | --- | --- | --- |\n| S1.1 | Commits inside wt | src/api/** | todo |\n| S1.2 | Normal edit | src/ui/** | todo |\n`,
+  });
+  apply(cDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(cDir);
+  const cRes = await runFactoryLoop({
+    dir: cDir,
+    milestone: "M1",
+    parallel: 2,
+    runner: {
+      async runSlice({ dir: wtDir, slice }) {
+        if (slice.id === "S1.1") {
+          put(wtDir, { "src/api/first.js": "export const a = 1;\n" });
+          git(wtDir, "add", "-A");
+          git(wtDir, "commit", "-qm", "wip: first commit");
+          put(wtDir, { "src/api/second.js": "export const b = 2;\n" });
+        } else {
+          put(wtDir, { "src/ui/u.js": "export const u = 3;\n" });
+        }
+        return { usd: 0.1, seconds: 0.05, error: null };
+      },
+    },
+  });
+  try {
+    assert.equal(cRes.outcome, "milestone_demo", `worker git-commit inside worktree must merge cleanly: ${JSON.stringify(cRes)}`);
+    assert.ok(fs.existsSync(path.join(cRes.worktreeDir, "src/api/first.js")), "first committed file inside worker must not be dropped");
+    assert.ok(fs.existsSync(path.join(cRes.worktreeDir, "src/api/second.js")), "second uncommitted file inside worker must also be merged");
+  } finally {
+    if (cRes.worktreeDir) removeLoopWorktree(cDir, cRes.worktreeDir, cRes.worktreeBranch);
+  }
+
+  // C2: Float drift configuration (`maxUsd: 2`, `sliceMaxUsd: 0.4`, `parallel: 4`) reaching exhausted budget on large slice must terminate cleanly with `budget_reached`, NEVER deadlock!
+  const dDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Paths | Risk | Status |\n| --- | --- | --- | --- | --- |\n| S1.1 | A | src/a/** | small | todo |\n| S1.2 | B | src/b/** | small | todo |\n| S1.3 | C | src/c/** | small | todo |\n| S1.4 | D | src/d/** | large | todo |\n`,
+  });
+  apply(dDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dDir);
+  const dRes = await runFactoryLoop({
+    dir: dDir,
+    milestone: "M1",
+    parallel: 4,
+    maxUsd: 2.0,
+    sliceMaxUsd: 0.4,
+    runner: {
+      async runSlice({ dir: wtDir, slice }) {
+        if (slice.id === "S1.4") await sleep(80);
+        put(wtDir, { [`src/${slice.id.toLowerCase().slice(3)}/f.js`]: "export const x = 1;\n" });
+        // Total spent hits 2.0 across the 4 slices (0.5 each) while reservations were 0.4 each -> triggers exact IEEE-754 float drift if tracked with +=/-=.
+        return { usd: 0.5, seconds: 0.05, error: null };
+      },
+      async runReviewer() { return { ready: true, findings: "", usd: 0.1, seconds: 0.01, error: null }; },
+    },
+  });
+  try {
+    assert.equal(dRes.outcome, "budget_reached", `expected clean budget_reached without deadlock, got ${JSON.stringify(dRes)}`);
+  } finally {
+    if (dRes.worktreeDir) removeLoopWorktree(dDir, dRes.worktreeDir, dRes.worktreeBranch);
+  }
+});

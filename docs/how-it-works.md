@@ -209,6 +209,7 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `ui-config-invalid` | error | The optional `ui` craft block in `.claude/forge.json` has invalid types or out-of-range `timeoutSeconds` |
 | `roadmap-dep-unknown` | error | A Slice in `roadmap.md` declares a `Depends` entry referencing an unknown Slice ID |
 | `roadmap-dag-cycle` | error | Slice `Depends` entries in `roadmap.md` contain a dependency cycle |
+| `roadmap-duplicate-slice` | error | Two or more Slices in `roadmap.md` share the same Slice ID |
 | `mcp-bloat` | warning | Five or more active MCP servers are enabled, or an MCP server duplicates built-in local CLI tools (`git`, `github`, `filesystem`, `fs`, `shell`, `terminal`, `bash`, `command`). Reads server names only, never env values |
 | `cache-buster-in-instructions` | warning | Always-loaded instruction files (`AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`) contain volatile timestamps, current-commit headers, or `## Current Status` / `## Now` sections that bust prompt prefix caches |
 | `unscoped-rules-bloat` | warning | `.claude/rules/*.md` files without `paths:` frontmatter exceed 2,000 estimated tokens |

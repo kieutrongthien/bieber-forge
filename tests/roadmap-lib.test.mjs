@@ -141,4 +141,8 @@ Status: approved 2026-12-29
   const after = parseRoadmap(fs.readFileSync(fp, "utf8"));
   assert.equal(after.milestones[0].slices[1].status, "done");
   assert.equal(nextSlice(after, "M1").slice.id, "S1.1", "S1.1 becomes runnable once S1.2 is done");
+
+  // M3: nextSlice without milestoneId must NOT jump past a blocked unfinished milestone M1 into M2.
+  const blockedM1 = parseRoadmap(`# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Status |\n| --- | --- | --- |\n| S1.1 | Blocked | blocked |\n### M2 — Later\n| Slice | Goal | Status |\n| --- | --- | --- |\n| S2.1 | Next | todo |\n`);
+  assert.equal(nextSlice(blockedM1, null), null, "nextSlice must stop at unfinished blocked milestone M1 instead of skipping to M2");
 });

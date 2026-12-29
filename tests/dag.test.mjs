@@ -107,3 +107,10 @@ test("dag review regressions: mid-segment wildcard & unanchored glob overlap, br
   const dupRd = parseRoadmap(`# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Status |\n| --- | --- | --- |\n| S1.1 | First | todo |\n| S1.1 | Second | todo |\n`);
   assert.ok(validateRoadmapDag(dupRd).errors.some((e) => e.code === "roadmap-duplicate-slice"), "duplicate slice ID must be reported");
 });
+
+test("dag double-check regressions: wildcards inside brace globs do not throw SyntaxError and match properly (I5)", () => {
+  const res = checkPathLeaseCompliance(["src/a.js", "src/b.ts", "src/api/foo.js"], ["src/{*.js,*.ts}", "src/{api/*.js,ui/*.ts}"], []);
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const bad = checkPathLeaseCompliance(["src/c.css"], ["src/{*.js,*.ts}"], []);
+  assert.equal(bad.ok, false);
+});

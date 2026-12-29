@@ -99,10 +99,12 @@ main(() => {
   const many = { type: "string", multiple: true, default: [] };
   const text = { type: "string" };
   const flag = { type: "boolean" };
-  const { values: v } = parseArgs({ options: {
-    dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-    handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
-  } });
+  const { values: v } = parseArgs({
+    options: {
+      dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
+      handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
+    }
+  });
   const dir = path.resolve(v.dir);
   const dry = Boolean(v["dry-run"]);
   if (!fs.statSync(dir).isDirectory()) throw new Error(`${dir} is not a folder`);
@@ -136,7 +138,7 @@ main(() => {
   if (v.guard !== undefined) {
     if (!["on", "off"].includes(v.guard)) throw new Error("--guard must be on or off");
     if (v.guard === "off") forge.guard = false;
-    else if (personal && before.shared?.guard === false) forge.guard = true;
+    else if (personal && before.shared?.guard === false) { if (!forge.guard || typeof forge.guard !== "object") forge.guard = true; }
     else if (forge.guard === false) delete forge.guard;
   }
   if (v.holdout !== undefined) {
@@ -182,12 +184,8 @@ main(() => {
     if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
     if (active.handoff !== false) wanted.push(["PreCompact", null, hook("forge-handoff.mjs", 30, "--precompact")]);
     if (active.guard !== false) wanted.push(["PreToolUse", "Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
-    const sharedHookFiles = new Set(
-      Object.values(files[SHARED]?.hooks ?? {}).flat().flatMap((g) => g.hooks ?? []).filter(isOurs).map((h) => h.args?.[0]),
-    );
-    const teamHasHooks = personal && sharedHookFiles.size > 0;
-    const localWanted = teamHasHooks ? wanted.filter(([, , entry]) => !sharedHookFiles.has(entry.args?.[0])) : wanted;
-    setHooks(settings, localWanted);
+    const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
+    setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
     const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
     addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);

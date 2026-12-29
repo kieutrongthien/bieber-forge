@@ -325,7 +325,13 @@ async function runParallelMilestone({
 }) {
   const runs = [];
   let spent = 0;
-  let reserved = 0;
+  // Track active USD reservations as exact token objects (never += / -= float drift).
+  const reservations = new Set();
+  const reservedUsd = () => {
+    let sum = 0;
+    for (const r of reservations) sum += r.amount;
+    return sum;
+  };
   let slicesCompleted = 0;
   let activeMilestoneId = milestone;
   let verifiedHead = git(root, "rev-parse", "HEAD");
@@ -339,6 +345,7 @@ async function runParallelMilestone({
   const budgetWaiters = new Set();
 
   const floor = Math.min(sliceMaxUsd, 0.25);
+  const EPS = 1e-9;
 
   const notifyBudgetWaiters = () => {
     for (const wake of [...budgetWaiters]) {
@@ -362,13 +369,27 @@ async function runParallelMilestone({
     }
   };
 
+  let sigCleanupStarted = false;
+  const onSignal = (sig) => {
+    if (sigCleanupStarted) return;
+    sigCleanupStarted = true;
+    triggerHalt({ outcome: "blocked", milestone: activeMilestoneId, reason: `Interrupted by ${sig}` });
+    Promise.allSettled([...activePromises])
+      .then(() => mergeChain)
+      .finally(() => { process.exit(sig === "SIGINT" ? 130 : 143); });
+  };
+  const onSigInt = () => onSignal("SIGINT");
+  const onSigTerm = () => onSignal("SIGTERM");
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+
   const enqueueMerge = (fn) => {
     const p = mergeChain.then(fn, fn);
     mergeChain = p.catch(() => {});
     return p;
   };
 
-  const runOneWorker = async (pick, attempt, attemptReserve) => {
+  const runOneWorker = async (pick, attempt, reserveToken) => {
     const slice = pick.slice;
     const mId = pick.milestone.id;
     let workerWt = null;
@@ -376,7 +397,7 @@ async function runParallelMilestone({
     const releaseReserve = (actualUsd) => {
       if (settledReserve) return;
       settledReserve = true;
-      reserved = Math.max(0, reserved - attemptReserve);
+      reservations.delete(reserveToken);
       spent += actualUsd;
       notifyBudgetWaiters();
     };
@@ -400,7 +421,7 @@ async function runParallelMilestone({
         milestone: pick.milestone,
         slice,
         prompt,
-        maxUsd: attemptReserve,
+        maxUsd: reserveToken.amount,
         attempt,
         signal: abortController.signal,
       });
@@ -509,23 +530,23 @@ async function runParallelMilestone({
       }
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
-        // Wait while siblings hold conservative reservations before deciding whether maxUsd is truly exhausted.
-        while (!abortController.signal.aborted && maxUsd - spent - reserved <= 0 && reserved > 0) {
+        // Wait while siblings hold active reservations before deciding whether maxUsd is truly exhausted.
+        while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() <= EPS && reservations.size > 0) {
           await waitForBudgetChange();
         }
         if (abortController.signal.aborted) { markAborted(); return; }
-        const revAvail = maxUsd - spent - reserved;
-        if (revAvail <= 0) {
+        const revAvail = maxUsd - spent - reservedUsd();
+        if (revAvail <= EPS) {
           triggerHalt({ outcome: "budget_reached", milestone: mId, nextSlice: slice.id });
           return;
         }
-        const revReserve = Math.min(sliceMaxUsd, revAvail);
-        reserved += revReserve;
+        const revToken = { amount: Math.min(sliceMaxUsd, revAvail) };
+        reservations.add(revToken);
         let rev;
         try {
-          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revReserve, signal: abortController.signal });
+          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, signal: abortController.signal });
         } finally {
-          reserved = Math.max(0, reserved - revReserve);
+          reservations.delete(revToken);
           spent += rev?.usd ?? 0;
           notifyBudgetWaiters();
         }
@@ -539,6 +560,16 @@ async function runParallelMilestone({
       }
 
       if (abortController.signal.aborted) { markAborted(); return; }
+
+      // If the worker agent made local git commits inside wtDir, soft-reset back to baseRef so all commits + uncommitted edits squash cleanly into one slice commit.
+      const wtHead = git(wtDir, "rev-parse", "HEAD");
+      if (wtHead && wtHead !== baseRef) {
+        const rs = spawnSync("git", ["reset", "--soft", baseRef], { cwd: wtDir, encoding: "utf8", windowsHide: true });
+        if (rs.status !== 0) {
+          failAttempt(`Failed to squash worker commits back to baseRef: ${(rs.stderr || rs.stdout || "git reset --soft failed").trim()}`);
+          return;
+        }
+      }
 
       const committed = commitSlice(wtDir, {
         sliceId: slice.id,
@@ -648,19 +679,19 @@ async function runParallelMilestone({
         const batch = pickReadyBatch(roadmap, activeMilestoneId, { inFlight: [...inFlight], maxBatch: slots });
         for (const pick of batch) {
           activeMilestoneId = pick.milestone.id;
-          const avail = maxUsd - spent - reserved;
-          if (avail < floor) {
+          const avail = maxUsd - spent - reservedUsd();
+          if (avail + EPS < floor) {
             if (inFlight.size === 0) {
               triggerHalt({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: pick.slice.id });
             }
             break;
           }
-          const attemptReserve = Math.min(sliceMaxUsd, avail);
-          reserved += attemptReserve;
+          const reserveToken = { amount: Math.min(sliceMaxUsd, avail) };
+          reservations.add(reserveToken);
           const nextAttempt = (attemptCounts.get(pick.slice.id) ?? 0) + 1;
           attemptCounts.set(pick.slice.id, nextAttempt);
           inFlight.add(pick.slice.id);
-          const p = runOneWorker(pick, nextAttempt, attemptReserve).finally(() => activePromises.delete(p));
+          const p = runOneWorker(pick, nextAttempt, reserveToken).finally(() => activePromises.delete(p));
           activePromises.add(p);
         }
       }
@@ -707,6 +738,8 @@ async function runParallelMilestone({
       return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, spent, runs });
     }
   } finally {
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
     if (activePromises.size > 0) {
       abortController.abort();
       notifyBudgetWaiters();

@@ -29,12 +29,37 @@ const SECRET_RULES = [
 // Sensitive credential files (explicitly excluding .env.example / .env.sample / .env.template).
 const SENSITIVE_PATH_RE = /(?:^|[\s"'`<=~/$\\@])(?:\.env(?!\.(?:example|sample|template)\b)(?:\.[A-Za-z0-9_.-]+)?|\.ssh(?:[\\/]|(?=$|[\s"'`;:|&]))|id_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws[\\/]credentials\b|\.kube[\\/]config\b|\.npmrc\b|\.pypirc\b|\.netrc\b)/i;
 const EXFIL_PRIMITIVE_RE = /\b(?:curl|wget|nc|ncat|netcat|scp|sftp|rsync|ftp|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|Start-BitsTransfer|nslookup|dig)\b|\/dev\/(?:tcp|udp)\/|\b(?:Net\.WebClient|HttpClient|DownloadString|UploadFile)\b|\b(?:python3?|node)\b[^\n;]*(?:\s(?:-[a-zA-Z]*[cep]|--eval)\b|\s<<)|\bbase64\b[^\n]*\|/i;
-const REMOTE_PIPE_RE = /\b(?:curl|wget)\b[^\n;]*\|\s*(?:[^\n;]*\|\s*)*(?:sudo\s+)?(?:env\s+)?(?:[\w/\\.-]*[\\/])?(?:sh|bash|zsh|dash|pwsh|powershell|node|python3?)\b|\b(?:sh|bash|zsh|dash|pwsh|powershell|eval)\b[^\n;]*(?:<\s*\(|"\$\(|\$\()\s*(?:curl|wget)\b|\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;]*\|\s*(?:[^\n;]*\|\s*)*(?:iex|Invoke-Expression)\b|\b(?:iex|Invoke-Expression)\s*\(\s*(?:[^\n)]*\b)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|New-Object\s+Net\.WebClient)\b/i;
 
-function findSecretKind(text) {
+const POSIX_FETCH_RE = /\b(?:curl|wget)\b/i;
+const POSIX_EXEC_STAGE_RE = /^\s*(?:sudo\s+)?(?:env\s+)?(?:[\w/\\.-]*[\\/])?(?:sh|bash|zsh|dash|pwsh|powershell|node|python3?)\b/i;
+const PS_FETCH_RE = /\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b/i;
+const PS_EXEC_STAGE_RE = /^\s*(?:iex|Invoke-Expression)\b/i;
+const INLINE_REMOTE_EXEC_RE = /\b(?:sh|bash|zsh|dash|pwsh|powershell|eval)\b[^\n;|&]*(?:<\s*\(|"\$\(|\$\()\s*(?:curl|wget)\b|\b(?:iex|Invoke-Expression)\s*\(\s*(?:[^\n)]*\b)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|New-Object\s+Net\.WebClient)\b/i;
+
+/** Linear O(N) pipeline detector — zero ReDoS, never false-positives across `||` or `&&`. */
+function hasRemotePipe(command) {
+  const segments = command.split(/\r?\n|;|&&|\|\|/);
+  for (const seg of segments) {
+    if (!seg.trim()) continue;
+    if (INLINE_REMOTE_EXEC_RE.test(seg)) return true;
+    const stages = seg.split("|");
+    if (stages.length < 2) continue;
+    let sawPosixFetch = false;
+    let sawPsFetch = false;
+    for (const stage of stages) {
+      if (sawPosixFetch && POSIX_EXEC_STAGE_RE.test(stage)) return true;
+      if (sawPsFetch && PS_EXEC_STAGE_RE.test(stage)) return true;
+      if (POSIX_FETCH_RE.test(stage)) sawPosixFetch = true;
+      if (PS_FETCH_RE.test(stage)) sawPsFetch = true;
+    }
+  }
+  return false;
+}
+
+function findSecretKind(text, { allowIgnore = true } = {}) {
   if (!text) return null;
   for (const line of String(text).split(/\r?\n/)) {
-    if (!line || line.includes(IGNORE_MARKER)) continue;
+    if (!line || (allowIgnore && line.includes(IGNORE_MARKER))) continue;
     for (const rule of SECRET_RULES) {
       rule.re.lastIndex = 0;
       for (const m of line.matchAll(rule.re)) {
@@ -71,7 +96,9 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
   if (guard === false) return { blocked: false };
   const secretsOn = guard?.secrets !== false;
   const exfilOn = guard?.exfiltration !== false;
-  const allowPaths = Array.isArray(guard?.allowPaths) ? guard.allowPaths : [];
+  const allowPaths = Array.isArray(guard?.allowPaths)
+    ? guard.allowPaths.filter((p) => typeof p === "string" && p.trim())
+    : [];
 
   const tool = String(input.tool_name ?? "");
   const params = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
@@ -89,7 +116,7 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
       for (const e of params.edits) if (typeof e?.new_string === "string") chunks.push(e.new_string);
     }
     for (const chunk of chunks) {
-      const kind = findSecretKind(chunk);
+      const kind = findSecretKind(chunk, { allowIgnore: true });
       if (kind) {
         return {
           blocked: true,
@@ -104,9 +131,9 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
   if (tool === "Bash" || tool === "PowerShell") {
     const rawCommand = String(params.command ?? "");
     if (!rawCommand.trim()) return { blocked: false };
-    // Collapse shell line continuations (`\` or PowerShell backtick followed by newline) before security matching.
-    const command = rawCommand.replace(/[\\`]\r?\n/g, " ");
-    if (exfilOn && REMOTE_PIPE_RE.test(command)) {
+    // Collapse shell line continuations (`\` or PowerShell backtick followed by newline) into empty string so token-split evasions (`cu\\\nrl`) reconstruct cleanly.
+    const command = rawCommand.replace(/[\\`]\r?\n/g, "");
+    if (exfilOn && hasRemotePipe(command)) {
       return {
         blocked: true,
         rule: "guard-remote-pipe",
@@ -121,7 +148,7 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
       };
     }
     if (secretsOn) {
-      const kind = findSecretKind(rawCommand);
+      const kind = findSecretKind(command, { allowIgnore: false });
       if (kind) {
         return {
           blocked: true,

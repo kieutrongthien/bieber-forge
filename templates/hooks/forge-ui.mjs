@@ -27,7 +27,8 @@ const MARKUP_EXT_RE = /\.(?:html|htm|tsx|jsx|vue|svelte)$/i;
 const LINE_COMMENT_EXT_RE = /\.(?:tsx|jsx|ts|js|scss|sass|less)$/i;
 
 const CSS_PROP_COLOR_RE = /(?:^|[{;\s])(?!content\s*:)([a-z-]+)\s*:\s*[^;{}\n]*(?<!url\()(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
-const MARKUP_INLINE_COLOR_RE = /\b(?:style|color|background|backgroundColor|border(?:Top|Right|Bottom|Left|Color)?|fill|stroke)\s*[:=]\s*[^\n>}]*(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
+const RAW_COLOR_VAL_RE = /(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?)\s*\()/i;
+const MARKUP_COLOR_ATTR_RE = /\b(?:style|color|background|backgroundColor|border(?:Top|Right|Bottom|Left|Color)?|fill|stroke)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\{([^}]*)\}\}|\{([^}]*)\})|\b(?:color|background|backgroundColor|border(?:Top|Right|Bottom|Left|Color)?|fill|stroke)\s*:\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/gi;
 const LOREM_RE = /\b(?:lorem\s+ipsum|dolor\s+sit\s+amet|consectetur\s+adipiscing)\b/i;
 const TW_SLOP_GRADIENT_RE = /\bfrom-(?:purple|violet|indigo)-\d{2,3}\b[^\n"']*\bto-(?:indigo|purple|violet|fuchsia|pink)-\d{2,3}\b|\bto-(?:indigo|purple|violet|fuchsia|pink)-\d{2,3}\b[^\n"']*\bfrom-(?:purple|violet|indigo)-\d{2,3}\b/i;
 const CSS_SLOP_GRADIENT_RE = /linear-gradient\([^)]*(?:#6366f1|#7c3aed|#8b5cf6|#a855f7|#4f46e5|#9333ea)[^)]*\)/gi;
@@ -54,14 +55,20 @@ function listFiles(root) {
 }
 
 /**
- * Single-pass string-aware comment stripper preserving newlines so quoted URLs (`//cdn...`)
- * and glob strings (`src/**\/*.tsx`) are never mistakenly blanked.
+ * Single-pass string- and markup-aware comment stripper preserving newlines.
+ * In HTML/Vue/Svelte text nodes, apostrophes (`User's`, `Don't`) never trigger JS string mode;
+ * inside tags, `{...}` expressions, JS/TSX code, or `<script>`/`<style>` blocks, quotes protect URLs (`//cdn...`) and globs (`src/**\/*.tsx`).
  */
-function stripCommentsPreserveLines(text, { allowHtml, allowLine }) {
+function stripCommentsPreserveLines(text, { allowHtml, allowLine, pureHtml }) {
   let out = "";
   let i = 0;
   const n = text.length;
   let quote = null;
+  let inTag = false;
+  let braceDepth = 0;
+  let rawBlockEnd = null; // "</script" or "</style"
+
+  const quotesActive = () => !pureHtml || inTag || braceDepth > 0 || rawBlockEnd !== null;
 
   while (i < n) {
     const ch = text[i];
@@ -73,23 +80,7 @@ function stripCommentsPreserveLines(text, { allowHtml, allowLine }) {
       i++;
       continue;
     }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quote = ch;
-      out += ch;
-      i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      out += "  ";
-      i += 2;
-      while (i < n && !(text[i] === "*" && text[i + 1] === "/")) {
-        out += text[i] === "\n" ? "\n" : " ";
-        i++;
-      }
-      if (i + 1 < n) { out += "  "; i += 2; }
-      continue;
-    }
-    if (allowHtml && text.startsWith("<!--", i)) {
+    if (allowHtml && !inTag && rawBlockEnd === null && text.startsWith("<!--", i)) {
       out += "    ";
       i += 4;
       while (i < n && !text.startsWith("-->", i)) {
@@ -99,8 +90,59 @@ function stripCommentsPreserveLines(text, { allowHtml, allowLine }) {
       if (text.startsWith("-->", i)) { out += "   "; i += 3; }
       continue;
     }
-    if (allowLine && ch === "/" && next === "/") {
+    if (ch === "/" && next === "*" && (!pureHtml || rawBlockEnd !== null || braceDepth > 0)) {
+      out += "  ";
+      i += 2;
+      while (i < n && !(text[i] === "*" && text[i + 1] === "/")) {
+        out += text[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i + 1 < n) { out += "  "; i += 2; }
+      continue;
+    }
+    if ((allowLine || rawBlockEnd === "</script") && ch === "/" && next === "/") {
       while (i < n && text[i] !== "\n") { out += " "; i++; }
+      continue;
+    }
+    if (pureHtml && rawBlockEnd !== null && text.slice(i, i + rawBlockEnd.length).toLowerCase() === rawBlockEnd) {
+      rawBlockEnd = null;
+      inTag = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (pureHtml && rawBlockEnd === null && !inTag && ch === "<" && /[a-zA-Z!/]/.test(next || "")) {
+      const m = text.slice(i, i + 12).match(/^<(script|style)(?=[\s>])/i);
+      if (m) rawBlockEnd = `</${m[1].toLowerCase()}`;
+      inTag = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (pureHtml && inTag && ch === ">" && braceDepth === 0) {
+      inTag = false;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "{" && (!pureHtml || inTag || rawBlockEnd !== null)) {
+      braceDepth++;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "}" && braceDepth > 0) {
+      braceDepth--;
+      out += ch;
+      i++;
+      continue;
+    }
+    // For TSX/JSX, only enter string quotes inside code/attributes/expressions (not apostrophes inside JSX text between `>` and `<`).
+    const isJsxTextQuote = !pureHtml && allowHtml && ch === "'" && !inTag && braceDepth === 0 && /[a-zA-Z]/.test(text[i - 1] || "") && /[a-zA-Z]/.test(next || "");
+    if ((ch === '"' || ch === "'" || ch === "`") && quotesActive() && !isJsxTextQuote) {
+      quote = ch;
+      out += ch;
+      i++;
       continue;
     }
     out += ch;
@@ -109,8 +151,10 @@ function stripCommentsPreserveLines(text, { allowHtml, allowLine }) {
   return out;
 }
 
+const OPEN_TAG_STICKY_RE = /<([a-zA-Z][a-zA-Z0-9_-]*)(?=[\s/>])/y;
+
 /**
- * Quote- and `{...}`-balanced opening tag scanner for HTML/JSX/Vue/Svelte so JSX arrow
+ * O(N) quote- and `{...}`-balanced opening tag scanner for HTML/JSX/Vue/Svelte so JSX arrow
  * functions (`onClick={() => open()}`) never prematurely terminate an opening tag.
  */
 function scanOpenTags(text) {
@@ -120,7 +164,8 @@ function scanOpenTags(text) {
   while (i < n) {
     if (text[i] !== "<") { i++; continue; }
     const start = i;
-    const m = text.slice(i).match(/^<([a-zA-Z][a-zA-Z0-9_-]*)(?=[\s/>])/);
+    OPEN_TAG_STICKY_RE.lastIndex = i;
+    const m = OPEN_TAG_STICKY_RE.exec(text);
     if (!m) { i++; continue; }
     const name = m[1];
     let j = i + m[0].length;
@@ -148,6 +193,15 @@ function scanOpenTags(text) {
     i = j + 1;
   }
   return tags;
+}
+
+function hasMarkupRawColor(line) {
+  MARKUP_COLOR_ATTR_RE.lastIndex = 0;
+  for (const m of line.matchAll(MARKUP_COLOR_ATTR_RE)) {
+    const val = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? m[7] ?? "").replace(/url\([^)]*\)/gi, " ");
+    if (RAW_COLOR_VAL_RE.test(val)) return true;
+  }
+  return false;
 }
 
 function lineNumberAt(text, index) {
@@ -263,10 +317,12 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
 
     const isStyle = STYLE_EXT_RE.test(rel);
     const isMarkup = MARKUP_EXT_RE.test(rel);
+    const pureHtml = /\.(?:html|htm|vue|svelte)$/i.test(rel);
     const tokenFile = isTokenFile(rel);
     const clean = stripCommentsPreserveLines(raw, {
       allowHtml: isMarkup,
       allowLine: LINE_COMMENT_EXT_RE.test(rel),
+      pureHtml,
     });
     const cleanLines = clean.split(/\r?\n/);
 
@@ -286,7 +342,7 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
         const cssChecked = isStyle
           ? line.replace(/[^{};]*\{/g, "{").replace(/"[^"]*"|'[^']*'|url\([^)]*\)/g, " ")
           : line;
-        if ((isStyle && CSS_PROP_COLOR_RE.test(cssChecked)) || (isMarkup && MARKUP_INLINE_COLOR_RE.test(line))) {
+        if ((isStyle && CSS_PROP_COLOR_RE.test(cssChecked)) || (isMarkup && hasMarkupRawColor(line))) {
           violations.push({
             rule: "ui-raw-color",
             file: rel,
@@ -335,9 +391,10 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
           }
         }
         if (tag.name === "button" && !tag.selfClosing) {
-          const closeIdx = clean.indexOf("</button>", tag.end);
-          if (closeIdx !== -1) {
-            const inner = clean.slice(tag.end, closeIdx);
+          const rest = clean.slice(tag.end);
+          const closeMatch = rest.match(/<\/button\s*>/i);
+          if (closeMatch) {
+            const inner = rest.slice(0, closeMatch.index);
             const strippedTags = inner.replace(/<[^>]+>/g, "").trim();
             const hasIcon = /<(?:svg|icon|i)\b/i.test(inner);
             if (!strippedTags && hasIcon && !/\b(?:aria-label|aria-labelledby|title)\s*=/i.test(tag.attrs)) {

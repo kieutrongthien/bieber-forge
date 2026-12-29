@@ -158,3 +158,27 @@ test("ui-gate review regressions: explicit --dir, JSX arrow functions in a11y, p
   assert.ok(viols.some((v) => v.rule === "ui-raw-color" && v.file === "src/BadReact.tsx"), `inline border hex must fail ui-raw-color: ${JSON.stringify(viols)}`);
   assert.ok(viols.some((v) => v.rule === "ui-ai-slop" && v.file === "src/bad.css"), `multiline CSS purple-indigo gradient must fail ui-ai-slop: ${JSON.stringify(viols)}`);
 });
+
+test("ui-gate double-check regressions: apostrophes in markup text do not break comment stripping, SVG url(#fade) & adjacent href=#feed/title=#1234 do not false-positive, uppercase </BUTTON> caught (I1, I2, M5)", () => {
+  const dir = project({
+    ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", ui: {} }),
+    "src/Page.html": [
+      "<main>",
+      "  <h1>User's Dashboard — Don't lose your cart</h1>",
+      '  <!-- <img src="/commented-out.png" /> Lorem ipsum -->',
+      '  <svg><path fill="url(#fade)" /></svg>',
+      '  <a style="display:flex" href="#feed">Feed</a>',
+      '  <span style="color: var(--ink)" title="Ticket #1234">Hi</span>',
+      "</main>",
+    ].join("\n"),
+  });
+  const ok = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(ok.code, 0, `apostrophe text, SVG url(#fade), and adjacent attrs must pass: ${ok.out}`);
+
+  put(dir, {
+    "src/Upper.html": '<BUTTON><svg><path d="M0 0" /></svg></BUTTON>\n',
+  });
+  const bad = run(dir, UI_PATH, ["--dir", dir, "--json"]);
+  assert.equal(bad.code, 2, bad.out);
+  assert.ok(bad.json().violations.some((v) => v.rule === "ui-a11y" && v.file === "src/Upper.html"));
+});

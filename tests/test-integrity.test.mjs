@@ -181,3 +181,39 @@ test("test-integrity review regressions: explicit --dir overrides CLAUDE_PROJECT
   const rNan = run(jsDir, INTEGRITY_PATH, ["--dir", jsDir, "--base", "HEAD", "--mutate", "--max-mutants", "abc", "--json"]);
   assert.equal(rNan.code, 1, "non-numeric --max-mutants must exit 1");
 });
+
+test("test-integrity double-check regressions: +++ /dev/null and +++count inside hunk body, comment apostrophes, JSX suppressions (C3, I3)", () => {
+  // C3: Adding `++ /dev/null` inside a test file MUST NOT mark the file deleted and bypass skip detection!
+  const dir = project({
+    "tests/tricky.test.js": 'test("ok", () => { expect(1).toBe(1); });\n',
+    "src/counter.mjs": "export function bump(c) {\n  let count = c;\n  return count >= 1;\n}\n",
+  });
+  put(dir, {
+    "tests/tricky.test.js": '/*\n++ /dev/null\n*/\ntest.skip("bypassed", () => { expect(1).toBe(1); });\n',
+  });
+  const rBypass = run(dir, INTEGRITY_PATH, ["--dir", dir, "--base", "HEAD", "--json"]);
+  assert.equal(rBypass.code, 2, `+++ /dev/null in hunk must NOT bypass test-skip-added: ${rBypass.out}`);
+  assert.ok(rBypass.json().violations.some((v) => v.rule === "test-skip-added"));
+
+  // C3: Unindented `++count;` (`+++count;` in diff) must increment hunk line numbers accurately!
+  put(dir, {
+    "tests/tricky.test.js": 'test("ok", () => { expect(1).toBe(1); });\n',
+    "src/counter.mjs": "export function bump(c) {\n  let count = c;\n++count;\n// @ts-nocheck\n  return count >= 1;\n}\n",
+  });
+  const rLine = run(dir, INTEGRITY_PATH, ["--dir", dir, "--base", "HEAD", "--json"]);
+  assert.equal(rLine.code, 2, rLine.out);
+  const sup = rLine.json().violations.find((v) => v.rule === "lint-suppression-added");
+  assert.equal(sup?.line, 4, `expected line 4 after unindented ++count;, got ${JSON.stringify(sup)}`);
+
+  // I3: Comment apostrophe (`/* don't run */ test.skip(...)`) and JSX `{/* @ts-ignore */}` / `{/* eslint-disable-next-line */}` MUST be caught!
+  put(dir, {
+    "src/counter.mjs": "export function bump(c) {\n  let count = c;\n  return count >= 1;\n}\n",
+    "tests/tricky.test.js": '/* don\'t run */ test.skip("a", () => { expect(1).toBe(1); });\n',
+    "src/View.tsx": 'export const V = () => <div>{/* @ts-ignore */}{/* eslint-disable-next-line */}</div>;\n',
+  });
+  const rI3 = run(dir, INTEGRITY_PATH, ["--dir", dir, "--base", "HEAD", "--json"]);
+  assert.equal(rI3.code, 2, rI3.out);
+  const viols = rI3.json().violations;
+  assert.ok(viols.some((v) => v.rule === "test-skip-added" && v.file === "tests/tricky.test.js"), `apostrophe in block comment must not mask .skip(: ${JSON.stringify(viols)}`);
+  assert.ok(viols.some((v) => v.rule === "lint-suppression-added" && v.file === "src/View.tsx"), `JSX suppression must be caught: ${JSON.stringify(viols)}`);
+});

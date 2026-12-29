@@ -226,7 +226,10 @@ export function audit(dir) {
   if (roadmap) {
     const parsedRoadmap = parseRoadmap(text(roadmap) ?? "");
     for (const err of validateRoadmapDag(parsedRoadmap).errors) {
-      add("error", err.code, roadmap, `${err.message}.`, `Fix the Depends column in ${roadmap} so every dependency exists and forms an acyclic DAG.`);
+      const fix = err.code === "roadmap-duplicate-slice"
+        ? `Give each Slice a unique ID in ${roadmap}.`
+        : `Fix the Depends column in ${roadmap} so every dependency exists and forms an acyclic DAG.`;
+      add("error", err.code, roadmap, `${err.message}.`, fix);
     }
   }
 

@@ -19,26 +19,31 @@ function staticPrefix(pattern) {
   return raw.replace(/\/+$/, "");
 }
 
-function globToRegex(pattern) {
-  const clean = normPath(pattern);
-  let body = "";
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    if (clean.startsWith("**/", i)) { body += "(?:.*/)?"; i += 2; continue; }
-    if (clean.startsWith("**", i)) { body += ".*"; i += 1; continue; }
-    if (ch === "*") { body += "[^/]*"; continue; }
-    if (ch === "?") { body += "[^/]"; continue; }
+function globBody(str) {
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (str.startsWith("**/", i)) { out += "(?:.*/)?"; i += 2; continue; }
+    if (str.startsWith("**", i)) { out += ".*"; i += 1; continue; }
+    if (ch === "*") { out += "[^/]*"; continue; }
+    if (ch === "?") { out += "[^/]"; continue; }
     if (ch === "{") {
-      const close = clean.indexOf("}", i);
+      const close = str.indexOf("}", i);
       if (close !== -1) {
-        const alts = clean.slice(i + 1, close).split(",").map((s) => s.replace(/[.+^${}()|[\]\\]/g, "\\$&"));
-        body += `(?:${alts.join("|")})`;
+        const alts = str.slice(i + 1, close).split(",").map((s) => globBody(s));
+        out += `(?:${alts.join("|")})`;
         i = close;
         continue;
       }
     }
-    body += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    out += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   }
+  return out;
+}
+
+function globToRegex(pattern) {
+  const clean = normPath(pattern);
+  const body = globBody(clean);
   return new RegExp(clean.includes("/") ? `^${body}(?:/.*)?$` : `(?:^|/)${body}(?:/.*)?$`);
 }
 

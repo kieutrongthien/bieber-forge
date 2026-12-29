@@ -121,12 +121,14 @@ export function nextSlice(roadmap, milestoneId = null) {
   const list = milestoneId
     ? roadmap.milestones.filter((m) => m.id.toLowerCase() === milestoneId.toLowerCase())
     : roadmap.milestones;
-  for (const milestone of list) {
-    const inProgress = milestone.slices.find((s) => s.status === "in_progress" && depsSatisfied(s, doneIds));
-    if (inProgress) return { milestone, slice: inProgress };
-    const todo = milestone.slices.find((s) => s.status === "todo" && depsSatisfied(s, doneIds));
-    if (todo) return { milestone, slice: todo };
-  }
+  const target = milestoneId
+    ? list[0]
+    : list.find((m) => m.slices.some((s) => s.status !== "done"));
+  if (!target) return null;
+  const inProgress = target.slices.find((s) => s.status === "in_progress" && depsSatisfied(s, doneIds));
+  if (inProgress) return { milestone: target, slice: inProgress };
+  const todo = target.slices.find((s) => s.status === "todo" && depsSatisfied(s, doneIds));
+  if (todo) return { milestone: target, slice: todo };
   return null;
 }
 
