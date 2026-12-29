@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+// Deterministic Requirements Traceability Matrix & PO Milestone Demo Bundle generator.
+// Read-only (writes optional PO demo Markdown strictly under `<gitCommonDir>/forge/demos/`).
+// Never executes holdout commands and never leaks holdout source, commands, or symptoms.
+//
+//   node scripts/trace-matrix.mjs --dir <project> [--milestone M1] [--write] [--json]
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { holdoutDir, locate } from "../templates/hooks/forge-common.mjs";
+import { exists, forgeConfig, git, main, print, readText } from "./lib.mjs";
+import { analyzeLoopRuns } from "./loop-report.mjs";
+import { parseRoadmap } from "./roadmap-lib.mjs";
+
+const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const TEST_FILE_RE = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:\.(?:test|spec)\.[a-z0-9]+|_test\.go|Test\.(?:java|kt)|test_[^/]+\.py)$/i;
+
+/** Reads ONLY non-sensitive metadata `{ id, req, slice, milestone }` from `<holdoutDir>/manifest.json`. */
+export function readHoldoutMetadata(dir, config = {}) {
+  if (config?.holdout === false) return [];
+  const root = real(path.resolve(dir || "."));
+  const place = locate(root);
+  const hDir = holdoutDir(root, place, config);
+  if (!hDir) return [];
+  const manifestPath = path.join(hDir, "manifest.json");
+  if (!fs.existsSync(manifestPath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+    const scenarios = Array.isArray(parsed?.scenarios) ? parsed.scenarios : [];
+    return scenarios
+      .filter((s) => s && typeof s === "object" && typeof s.id === "string" && s.id.trim())
+      .map((s) => ({
+        id: s.id.trim(),
+        req: typeof s.req === "string" ? s.req.trim() : null,
+        slice: typeof s.slice === "string" ? s.slice.trim() : null,
+        milestone: typeof s.milestone === "string" ? s.milestone.trim() : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/** Collects git commits matching `feat(<sliceId>):` along with their changed files and changed test files. */
+export function collectSliceCommits(dir) {
+  const root = real(path.resolve(dir || "."));
+  const map = new Map(); // lowerSliceId -> { commits: string[], files: Set, testFiles: Set }
+  const out = git(root, "-c", "core.quotePath=false", "log", "--no-merges", "--format=__COMMIT__%H%x09%s", "--name-only", "--", ".");
+  if (!out) return new Map();
+
+  let currentKey = null;
+  for (const rawLine of out.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("__COMMIT__")) {
+      const rest = line.slice("__COMMIT__".length);
+      const tab = rest.indexOf("\t");
+      const hash = tab === -1 ? rest : rest.slice(0, tab);
+      const subject = tab === -1 ? "" : rest.slice(tab + 1);
+      const m = subject.match(/^feat\(([A-Za-z0-9._-]+)\)\s*:/i);
+      if (m) {
+        currentKey = m[1].toLowerCase();
+        if (!map.has(currentKey)) map.set(currentKey, { commits: [], files: new Set(), testFiles: new Set() });
+        map.get(currentKey).commits.push(hash.slice(0, 7));
+      } else {
+        currentKey = null;
+      }
+      continue;
+    }
+    if (currentKey) {
+      const rel = line.replace(/\\/g, "/");
+      const entry = map.get(currentKey);
+      entry.files.add(rel);
+      if (TEST_FILE_RE.test(rel)) entry.testFiles.add(rel);
+    }
+  }
+
+  const normalized = new Map();
+  for (const [k, v] of map) {
+    normalized.set(k, {
+      commits: v.commits,
+      files: [...v.files].sort(),
+      testFiles: [...v.testFiles].sort(),
+    });
+  }
+  return normalized;
+}
+
+/** Collects latest per-slice pass & holdout status from `.git/forge/loop-runs/*.json`. */
+export function collectLoopSliceMap(dir) {
+  const root = real(path.resolve(dir || "."));
+  const common = git(root, "rev-parse", "--git-common-dir") ?? git(root, "rev-parse", "--git-dir");
+  const result = new Map(); // lowerSliceId -> { passed, checkPassed, holdoutPassed }
+  if (!common) return result;
+  const logDir = path.resolve(root, common, "forge", "loop-runs");
+  if (!fs.existsSync(logDir)) return result;
+
+  for (const name of fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort()) {
+    let data;
+    try { data = JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8")); } catch { continue; }
+    for (const r of Array.isArray(data?.runs) ? data.runs : []) {
+      if (!r || typeof r !== "object" || !r.slice || r.aborted === true) continue;
+      const key = String(r.slice).toLowerCase();
+      const prev = result.get(key) ?? { passed: false, checkPassed: false, holdoutPassed: null };
+      result.set(key, {
+        passed: prev.passed || r.passed === true,
+        checkPassed: prev.checkPassed || r.checkPassed === true,
+        holdoutPassed: r.holdoutPassed !== undefined ? r.holdoutPassed : prev.holdoutPassed,
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * Shared verification-evidence predicate used identically by `trace-matrix.mjs` and `audit.mjs` (`req-done-untested`).
+ * Returns true if a `done` slice has test-file changes in its commits, a non-failing matching holdout scenario, or a passing loop run.
+ */
+export function hasSliceEvidence({ sliceId, reqs = [], commitInfo = null, holdouts = [], loopSlice = null }) {
+  if (commitInfo?.testFiles?.length) return true;
+  const lowId = String(sliceId ?? "").toLowerCase();
+  const reqSet = new Set((reqs ?? []).map((r) => r.toUpperCase()));
+  const matchingHoldouts = (holdouts ?? []).filter(
+    (h) => (h.slice && h.slice.toLowerCase() === lowId) || (h.req && reqSet.has(h.req.toUpperCase())),
+  );
+  if (matchingHoldouts.length && loopSlice?.holdoutPassed !== false) return true;
+  if (loopSlice?.passed === true && loopSlice?.checkPassed === true && loopSlice?.holdoutPassed !== false) return true;
+  return false;
+}
+
+function parseBriefRequirements(markdown) {
+  const clean = String(markdown ?? "").replace(/^\uFEFF/, "").replace(/<!--[\s\S]*?-->/g, "");
+  const map = new Map();
+  for (const rawLine of clean.split(/\r?\n/)) {
+    const matches = [...rawLine.matchAll(/\b(REQ-\d+)\b/g)];
+    if (!matches.length) continue;
+    for (const m of matches) {
+      const id = m[1].toUpperCase();
+      if (map.has(id)) continue;
+      const desc = rawLine
+        .replace(/^[\s\-*|]+/, "")
+        .replace(new RegExp(`[*` + "`" + `]*\\b${id}\\b[*` + "`" + `]*[:\\s—–-]*`), "")
+        .replace(/\|.*$/, "")
+        .trim()
+        .slice(0, 120);
+      map.set(id, desc || id);
+    }
+  }
+  return map;
+}
+
+function writeDemoBundle(dir, milestoneId, markdown) {
+  const root = real(path.resolve(dir || "."));
+  const common = git(root, "rev-parse", "--git-common-dir") ?? git(root, "rev-parse", "--git-dir");
+  const demoDir = common ? path.resolve(root, common, "forge", "demos") : path.join(os.tmpdir(), "forge-demos");
+  fs.mkdirSync(demoDir, { recursive: true });
+  const safeM = String(milestoneId || "all").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "all";
+  const stamp = `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${crypto.randomBytes(2).toString("hex")}`;
+  const stampedPath = path.join(demoDir, `${safeM}-${stamp}.md`);
+  const latestPath = path.join(demoDir, `${safeM}-latest.md`);
+  fs.writeFileSync(stampedPath, markdown);
+  const tmpLatest = `${latestPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpLatest, markdown);
+  fs.renameSync(tmpLatest, latestPath);
+  return { bundlePath: stampedPath, latestBundlePath: latestPath };
+}
+
+/** Builds a machine-grounded Requirements Traceability Matrix and optional PO Milestone Demo Bundle. */
+export function buildTraceMatrix(dir, { milestone = null, write = false } = {}) {
+  const root = real(path.resolve(dir || "."));
+  const { mode, config } = forgeConfig(root);
+  const docRoot = mode === "personal" ? ".claude" : "docs";
+  const briefPath = exists(root, `${docRoot}/project-brief.md`)
+    ? `${docRoot}/project-brief.md`
+    : ["docs/project-brief.md", ".claude/project-brief.md"].find((f) => exists(root, f)) ?? null;
+  const roadmapPath = exists(root, `${docRoot}/roadmap.md`)
+    ? `${docRoot}/roadmap.md`
+    : ["docs/roadmap.md", ".claude/roadmap.md"].find((f) => exists(root, f)) ?? null;
+
+  const briefReqs = briefPath ? parseBriefRequirements(readText(path.join(root, briefPath))) : new Map();
+  const roadmap = roadmapPath ? parseRoadmap(readText(path.join(root, roadmapPath)) ?? "") : { status: "unknown", milestones: [] };
+  const scopedMilestones = milestone
+    ? roadmap.milestones.filter((m) => m.id.toLowerCase() === milestone.toLowerCase())
+    : roadmap.milestones;
+
+  const sliceCommits = collectSliceCommits(root);
+  const holdouts = readHoldoutMetadata(root, config);
+  const loopSlices = collectLoopSliceMap(root);
+  const telemetry = analyzeLoopRuns(root, { all: true });
+
+  const allRoadmapReqs = new Set();
+  for (const m of roadmap.milestones) {
+    for (const s of m.slices) for (const req of s.reqs) allRoadmapReqs.add(req.toUpperCase());
+  }
+
+  const slices = [];
+  const reqToSlices = new Map();
+
+  for (const m of scopedMilestones) {
+    for (const s of m.slices) {
+      const lowId = s.id.toLowerCase();
+      const commitInfo = sliceCommits.get(lowId) ?? { commits: [], files: [], testFiles: [] };
+      const loopSlice = loopSlices.get(lowId) ?? null;
+      const reqSet = new Set(s.reqs.map((r) => r.toUpperCase()));
+      const matchingHoldouts = holdouts
+        .filter((h) => (h.slice && h.slice.toLowerCase() === lowId) || (h.req && reqSet.has(h.req.toUpperCase())))
+        .map((h) => h.id);
+      const evidence = hasSliceEvidence({ sliceId: s.id, reqs: s.reqs, commitInfo, holdouts, loopSlice });
+      const entry = {
+        milestone: m.id,
+        id: s.id,
+        goal: s.goal,
+        reqs: s.reqs,
+        risk: s.risk,
+        status: s.status,
+        demoCriteria: s.demoCriteria,
+        commits: commitInfo.commits,
+        testFiles: commitInfo.testFiles,
+        holdouts: [...new Set(matchingHoldouts)],
+        hasEvidence: evidence,
+      };
+      slices.push(entry);
+      for (const req of s.reqs) {
+        const key = req.toUpperCase();
+        if (!reqToSlices.has(key)) reqToSlices.set(key, []);
+        reqToSlices.get(key).push(entry);
+      }
+    }
+  }
+
+  const reqIds = [...new Set([...briefReqs.keys(), ...reqToSlices.keys()])].sort();
+  const requirements = [];
+  for (const id of reqIds) {
+    const mapped = reqToSlices.get(id) ?? [];
+    const reqHoldouts = [...new Set([
+      ...holdouts.filter((h) => h.req && h.req.toUpperCase() === id).map((h) => h.id),
+      ...mapped.flatMap((s) => s.holdouts),
+    ])];
+    const commits = [...new Set(mapped.flatMap((s) => s.commits))];
+    const testFiles = [...new Set(mapped.flatMap((s) => s.testFiles))];
+
+    let status;
+    if (!mapped.length) {
+      status = allRoadmapReqs.has(id) ? "other_milestone" : "orphan";
+    } else if (mapped.every((s) => s.status === "done")) {
+      status = mapped.some((s) => s.hasEvidence) ? "verified" : "unverified_done";
+    } else if (mapped.some((s) => s.status === "blocked")) {
+      status = "blocked";
+    } else if (mapped.some((s) => s.status === "in_progress" || s.status === "done")) {
+      status = "in_progress";
+    } else {
+      status = "todo";
+    }
+
+    if (status === "other_milestone") continue;
+    requirements.push({
+      id,
+      description: briefReqs.get(id) ?? id,
+      slices: mapped.map((s) => s.id),
+      commits,
+      testFiles,
+      holdouts: reqHoldouts,
+      status,
+    });
+  }
+
+  const summary = {
+    totalRequirements: requirements.length,
+    verified: requirements.filter((r) => r.status === "verified").length,
+    unverifiedDone: requirements.filter((r) => r.status === "unverified_done").length,
+    inProgress: requirements.filter((r) => r.status === "in_progress").length,
+    todo: requirements.filter((r) => r.status === "todo").length,
+    blocked: requirements.filter((r) => r.status === "blocked").length,
+    orphan: requirements.filter((r) => r.status === "orphan").length,
+    slicesTotal: slices.length,
+    slicesDone: slices.filter((s) => s.status === "done").length,
+  };
+
+  const generatedAt = new Date().toISOString();
+  const titleM = milestone || (scopedMilestones.length === 1 ? scopedMilestones[0].id : "All Milestones");
+  const mdLines = [
+    `# PO Milestone Demo Bundle: ${titleM}`,
+    "",
+    `Generated: ${generatedAt}`,
+    "",
+    "## Executive Summary",
+    "",
+    `- Requirements verified: **${summary.verified}/${summary.totalRequirements}** (unverified_done: ${summary.unverifiedDone}, orphan: ${summary.orphan}, remaining: ${summary.inProgress + summary.todo + summary.blocked})`,
+    `- Slices done: **${summary.slicesDone}/${summary.slicesTotal}**`,
+    `- Loop telemetry: ${telemetry.runsAnalyzed} run(s), ${telemetry.firstPassYield}% First-Pass Yield, $${telemetry.totalUsd.toFixed(2)} total, ${telemetry.totalSeconds}s`,
+    "",
+    "## Requirements Traceability",
+    "",
+    "| Requirement | Slices | Commits | Tests / Holdouts | Status |",
+    "| --- | --- | --- | --- | --- |",
+    ...requirements.map((r) => {
+      const proofs = [
+        ...(r.testFiles.length ? [`${r.testFiles.length} test file(s)`] : []),
+        ...(r.holdouts.length ? [`holdouts: ${r.holdouts.join(", ")}`] : []),
+      ].join("; ") || "none";
+      return `| ${r.id} | ${r.slices.join(", ") || "-"} | ${r.commits.join(", ") || "-"} | ${proofs} | ${r.status} |`;
+    }),
+    "",
+    "## 6-Gate Proof Summary",
+    "",
+    `- Gate failure counts across runs: check=${telemetry.gateFailures.check}, testIntegrity=${telemetry.gateFailures.testIntegrity}, arch=${telemetry.gateFailures.arch}, ui=${telemetry.gateFailures.ui}, holdout=${telemetry.gateFailures.holdout}, reviewer=${telemetry.gateFailures.reviewer}, lease=${telemetry.gateFailures.lease ?? 0}, postMerge=${telemetry.gateFailures.postMerge}`,
+    "",
+    "## PO Sign-Off Checklist",
+    "",
+    "- [ ] Every `REQ-xx` above matches product intent on the running app",
+    "- [ ] All `unverified_done` / `orphan` items (if any) are resolved or explicitly deferred",
+    "- [ ] Decision: **Go** (advance milestone / release) or **Changes requested**",
+    "",
+  ];
+  const markdown = mdLines.join("\n");
+
+  const written = write ? writeDemoBundle(root, milestone || (scopedMilestones[0]?.id ?? "all"), markdown) : {};
+  return {
+    milestone: milestone || (scopedMilestones.length === 1 ? scopedMilestones[0].id : null),
+    generatedAt,
+    summary,
+    requirements,
+    slices,
+    telemetry,
+    markdown,
+    ...written,
+  };
+}
+
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
+  main(() => {
+    const { values: v } = parseArgs({
+      options: {
+        dir: { type: "string", default: "." },
+        milestone: { type: "string" },
+        write: { type: "boolean" },
+        json: { type: "boolean" },
+      },
+    });
+    const res = buildTraceMatrix(v.dir, { milestone: v.milestone ?? null, write: Boolean(v.write) });
+    if (v.json) print(res);
+    else {
+      process.stdout.write(res.markdown);
+      if (res.bundlePath) process.stdout.write(`\nSaved PO Demo Bundle: ${res.bundlePath}\n`);
+    }
+  });
+}
