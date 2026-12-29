@@ -45,6 +45,8 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     meanUsdPerSlice: 0,
     totalSeconds: 0,
     failovers: 0,
+    escalations: 0,
+    byModel: {},
     gateFailures: { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 },
     recurringGuards: [],
   };
@@ -59,6 +61,8 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
   let totalUsd = 0;
   let totalSeconds = 0;
   let failovers = 0;
+  let escalations = 0;
+  const byModel = {};
   const gateFailures = { check: 0, testIntegrity: 0, arch: 0, ui: 0, holdout: 0, reviewer: 0, lease: 0, postMerge: 0, error: 0, blocked: 0 };
   const sliceMap = new Map(); // key: runIdx::milestone::slice -> { attempts, passedFirst }
   const symptomCounts = new Map(); // key: source::pattern -> { source, pattern, count }
@@ -86,11 +90,19 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
 
     for (const [rIdx, r] of data.runs.entries()) {
       if (!r || typeof r !== "object") continue;
-      attemptUsdSum += Number.isFinite(r.usd) ? r.usd : 0;
+      const runUsd = Number.isFinite(r.usd) ? r.usd : 0;
+      attemptUsdSum += runUsd;
       totalSeconds += (Number.isFinite(r.seconds) ? r.seconds : 0) + (Number.isFinite(r.reviewSeconds) ? r.reviewSeconds : 0);
       if (r.failoverFrom && r.failoverTo) failovers++;
       if (r.reviewFailoverFrom && r.reviewFailoverTo) failovers++;
       if (r.aborted === true) continue;
+
+      if (r.escalated === true) escalations++;
+      if (r.runtime || r.model) {
+        const mKey = `${r.runtime || "unknown"}:${r.model || "default"}`;
+        const prevM = byModel[mKey] ?? { attempts: 0, usd: 0 };
+        byModel[mKey] = { attempts: prevM.attempts + 1, usd: Number((prevM.usd + runUsd).toFixed(4)) };
+      }
 
       const key = `${idx}::${r.milestone ?? ""}::${r.slice ?? ""}`;
       const st = sliceMap.get(key) ?? { attempts: 0, firstAttemptOk: false };
@@ -185,6 +197,8 @@ export function analyzeLoopRuns(dir, { all = false } = {}) {
     meanUsdPerSlice,
     totalSeconds: Number(totalSeconds.toFixed(1)),
     failovers,
+    escalations,
+    byModel,
     gateFailures,
     recurringGuards,
   };
@@ -198,7 +212,10 @@ function formatMarkdown(r) {
   const lines = [
     `Loop telemetry (${r.runsAnalyzed} run${r.runsAnalyzed === 1 ? "" : "s"}${r.corruptedLogs ? `, ${r.corruptedLogs} corrupted skipped` : ""}):`,
     `- Slices: ${r.slicesFirstPass}/${r.slicesAttempted} first-pass (${r.firstPassYield}% First-Pass Yield)`,
-    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice), ${r.totalSeconds}s total, ${r.failovers} quota failover(s)`,
+    `- Cost & time: $${r.totalUsd.toFixed(2)} total ($${r.meanUsdPerSlice.toFixed(2)}/slice), ${r.totalSeconds}s total, ${r.failovers} quota failover(s), ${r.escalations} escalation(s)`,
+    ...(Object.keys(r.byModel ?? {}).length
+      ? [`- By runtime/model: ${Object.entries(r.byModel).map(([k, v]) => `${k} (${v.attempts}x, $${v.usd.toFixed(2)})`).join(", ")}`]
+      : []),
     `- Gate failures: check=${r.gateFailures.check}, testIntegrity=${r.gateFailures.testIntegrity}, arch=${r.gateFailures.arch}, ui=${r.gateFailures.ui}, holdout=${r.gateFailures.holdout}, reviewer=${r.gateFailures.reviewer}, lease=${r.gateFailures.lease}, postMerge=${r.gateFailures.postMerge}, error=${r.gateFailures.error}, blocked=${r.gateFailures.blocked}`,
   ];
   if (r.recurringGuards.length) {

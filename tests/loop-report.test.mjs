@@ -128,3 +128,25 @@ test("loop-report review regressions: aborted siblings do not distort error coun
   assert.equal(report.gateFailures.lease, 2, "path-lease violations must increment gateFailures.lease");
   assert.ok(report.recurringGuards.some((g) => g.source === "lease" && g.count === 2), JSON.stringify(report.recurringGuards));
 });
+
+test("loop-report v0.8: tracks escalations and per-runtime:model spend breakdown in byModel", () => {
+  const dir = project({ "a.js": "1\n" });
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "2026-12-29T03-00-00-000Z.json"), JSON.stringify({
+    outcome: "milestone_demo",
+    milestone: "M1",
+    spent: 0.85,
+    runs: [
+      { milestone: "M1", slice: "S1.1", attempt: 1, runtime: "claude", model: "haiku", usd: 0.05, seconds: 1, checkPassed: false, passed: false },
+      { milestone: "M1", slice: "S1.1", attempt: 2, runtime: "claude", model: "opus", escalated: true, usd: 0.5, seconds: 3, checkPassed: true, passed: true },
+      { milestone: "M1", slice: "S1.2", attempt: 1, runtime: "gemini", model: "pro", usd: 0, seconds: 2, checkPassed: true, passed: true },
+    ],
+  }));
+
+  const report = analyzeLoopRuns(dir, { all: true });
+  assert.equal(report.escalations, 1);
+  assert.deepEqual(report.byModel["claude:haiku"], { attempts: 1, usd: 0.05 });
+  assert.deepEqual(report.byModel["claude:opus"], { attempts: 1, usd: 0.5 });
+  assert.deepEqual(report.byModel["gemini:pro"], { attempts: 1, usd: 0 });
+});

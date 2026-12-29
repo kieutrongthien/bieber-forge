@@ -21,15 +21,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkPathLeaseCompliance, computeDryRunWaves, pickReadyBatch, validateRoadmapDag } from "./dag-lib.mjs";
+import { buildRepoMap } from "./forge-map.mjs";
 import { exists, forgeConfig, git, print, readText } from "./lib.mjs";
 import { markSliceStatus, nextSlice, parseRoadmap } from "./roadmap-lib.mjs";
 import {
   createClaudeAdapter,
   createCodexAdapter,
   createFailoverAdapter,
+  createGeminiAdapter,
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
+import { buildTraceMatrix } from "./trace-matrix.mjs";
 import {
   changedFilesBetween,
   cherryPickCommit,
@@ -41,8 +44,52 @@ import {
   rollbackToCommit,
 } from "./worktree-lib.mjs";
 
-export { createClaudeAdapter, createCodexAdapter, createFailoverAdapter, parseClaudeResult };
+export { createClaudeAdapter, createCodexAdapter, createFailoverAdapter, createGeminiAdapter, parseClaudeResult };
 export const pickWindowsClaudeBin = (lines, fallback = "claude") => pickWindowsBin(lines, fallback);
+
+/** Selects the primary-runtime model tier for a slice attempt (with optional retry escalation). */
+export function selectSliceModel(slice, attempt, { modelSmall = null, model = null, modelLarge = null, escalateModel = null } = {}) {
+  if (attempt >= 2 && escalateModel) return { model: escalateModel, escalated: true };
+  if (slice?.risk === "small" && modelSmall) return { model: modelSmall, escalated: false };
+  if (slice?.risk === "large" && modelLarge) return { model: modelLarge, escalated: false };
+  return { model: model ?? null, escalated: false };
+}
+
+function buildWorkerContextMap(dir, slice, enabled) {
+  if (enabled === false) return "";
+  try {
+    const map = buildRepoMap(dir, { paths: slice?.paths ?? [], depth: 1, maxTokens: 900 });
+    if (!map.markdown) return "";
+    if (!slice?.paths?.length && map.filesScanned < 5) return "";
+    return map.markdown;
+  } catch {
+    return "";
+  }
+}
+
+function buildReviewerContextMap(dir, baseCommit, enabled) {
+  if (enabled === false) return "";
+  try {
+    const changed = baseCommit ? changedFilesBetween(dir, baseCommit, null) : [];
+    const map = buildRepoMap(dir, { files: changed, depth: 1, maxTokens: 900 });
+    return map.markdown || "";
+  } catch {
+    return "";
+  }
+}
+
+function generateMilestoneDemo(root, milestoneId) {
+  try {
+    const trace = buildTraceMatrix(root, { milestone: milestoneId, write: true });
+    return {
+      ...(trace.bundlePath ? { demoBundle: trace.bundlePath } : {}),
+      ...(trace.latestBundlePath ? { latestDemoBundle: trace.latestBundlePath } : {}),
+      reqCoverage: trace.summary,
+    };
+  } catch {
+    return {};
+  }
+}
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
@@ -234,7 +281,7 @@ function readHandoffState(dir) {
 const oneLine = (text, cap = 280) =>
   String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, cap);
 
-function writeHandoffStatus(dir, { state, milestone, slice, reason, branch }) {
+function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null }) {
   const file = path.join(dir, ".claude", "HANDOFF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const now = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -247,11 +294,12 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch }) {
     `Milestone: ${milestone ?? "none"}`,
     `Slice: ${slice ?? "none"}`,
     `Branch: ${branch ?? "unknown"}`,
+    ...(demoBundle ? [`Demo Bundle: ${demoBundle}`] : []),
     "",
     "## Exact Next Step",
     "",
     state === "milestone_demo"
-      ? `- Review PO Milestone Demo for ${milestone} and approve moving to the next milestone.`
+      ? `- Review PO Milestone Demo for ${milestone}${demoBundle ? ` (${demoBundle})` : ""} and approve moving to the next milestone.`
       : `- Resolve blocker and re-run factory-loop (details in .git/forge/loop-runs/).`,
     "",
     "## Open PO Questions / Blockers",
@@ -277,7 +325,7 @@ function findSlice(roadmap, milestoneId, sliceId) {
   return m?.slices.find((s) => s.id.toLowerCase() === sliceId.toLowerCase()) ?? null;
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false }) {
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, contextMap = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
@@ -293,6 +341,7 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
       : leaseLine,
     "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question and stop immediately.",
   ];
+  if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
   return parts.join("\n\n");
 }
@@ -317,6 +366,11 @@ async function runParallelMilestone({
   sliceMaxUsd,
   parallel,
   mutate,
+  modelSmall = null,
+  model = null,
+  modelLarge = null,
+  escalateModel = null,
+  contextMap = true,
   branch,
   wtExcludePaths = [],
   env,
@@ -408,6 +462,8 @@ async function runParallelMilestone({
       if (mode === "personal") copyPersonalSetupToWorktree(root, workerWt.worktreeDir);
       const wtDir = workerWt.worktreeDir;
 
+      const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
+      const workerMap = buildWorkerContextMap(wtDir, slice, contextMap);
       const prompt = buildSlicePrompt({
         milestone: pick.milestone,
         slice,
@@ -415,6 +471,7 @@ async function runParallelMilestone({
         retryNote: retryNotes.get(slice.id) || "",
         mode,
         parallelWorker: true,
+        contextMap: workerMap,
       });
       const res = await adapter.runSlice({
         dir: wtDir,
@@ -422,6 +479,7 @@ async function runParallelMilestone({
         slice,
         prompt,
         maxUsd: reserveToken.amount,
+        ...(tier.model ? { model: tier.model } : {}),
         attempt,
         signal: abortController.signal,
       });
@@ -434,8 +492,11 @@ async function runParallelMilestone({
         usd: res?.usd ?? 0,
         seconds: res?.seconds ?? 0,
         runtime: res?.runtime ?? adapter.name ?? "claude",
+        ...(res?.model || tier.model ? { model: res?.model ?? tier.model } : {}),
+        ...(tier.escalated ? { escalated: true } : {}),
         ...(res?.tokens ? { tokens: res.tokens } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
+        ...(res?.failoverChain ? { failoverChain: res.failoverChain } : {}),
         ...(res?.aborted ? { aborted: true } : {}),
         error: res?.error ?? null,
         passed: false,
@@ -544,7 +605,8 @@ async function runParallelMilestone({
         reservations.add(revToken);
         let rev;
         try {
-          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, signal: abortController.signal });
+          const revMap = buildReviewerContextMap(wtDir, baseRef, contextMap);
+          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, contextMap: revMap, signal: abortController.signal });
         } finally {
           reservations.delete(revToken);
           spent += rev?.usd ?? 0;
@@ -734,8 +796,9 @@ async function runParallelMilestone({
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
-      writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch });
-      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, spent, runs });
+      const demoMeta = generateMilestoneDemo(root, mId);
+      writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
+      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, spent, runs });
     }
   } finally {
     process.off("SIGINT", onSigInt);
@@ -759,6 +822,11 @@ export async function runFactoryLoop({
   sliceMaxUsd = 3,
   parallel = 1,
   mutate = false,
+  modelSmall = null,
+  model = null,
+  modelLarge = null,
+  escalateModel = null,
+  contextMap = true,
   allowDirty = false,
   dryRun = false,
   worktree = false,
@@ -869,6 +937,11 @@ export async function runFactoryLoop({
       sliceMaxUsd,
       parallel,
       mutate,
+      modelSmall,
+      model,
+      modelLarge,
+      escalateModel,
+      contextMap,
       branch,
       wtExcludePaths: wtInfo?.copiedFiles ?? [],
       env,
@@ -913,8 +986,9 @@ export async function runFactoryLoop({
         }
       }
       const demoSummary = targetM.slices.map((s) => `${s.id} (${s.reqs.join(",") || "no REQ"}): ${s.demoCriteria || s.goal}`).join("; ");
-      writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch });
-      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, spent, runs });
+      const demoMeta = generateMilestoneDemo(root, mId);
+      writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
+      return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, spent, runs });
     }
 
     activeMilestoneId = pick.milestone.id;
@@ -935,9 +1009,19 @@ export async function runFactoryLoop({
         return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
       }
 
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode });
+      const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
+      const workerMap = buildWorkerContextMap(root, slice, contextMap);
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, contextMap: workerMap });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
-      const res = await adapter.runSlice({ dir: root, milestone: pick.milestone, slice, prompt, maxUsd: attemptBudget, attempt });
+      const res = await adapter.runSlice({
+        dir: root,
+        milestone: pick.milestone,
+        slice,
+        prompt,
+        maxUsd: attemptBudget,
+        ...(tier.model ? { model: tier.model } : {}),
+        attempt,
+      });
       spent += res?.usd ?? 0;
       const record = {
         milestone: activeMilestoneId,
@@ -946,8 +1030,11 @@ export async function runFactoryLoop({
         usd: res?.usd ?? 0,
         seconds: res?.seconds ?? 0,
         runtime: res?.runtime ?? adapter.name ?? "claude",
+        ...(res?.model || tier.model ? { model: res?.model ?? tier.model } : {}),
+        ...(tier.escalated ? { escalated: true } : {}),
         ...(res?.tokens ? { tokens: res.tokens } : {}),
         ...(res?.failoverFrom ? { failoverFrom: res.failoverFrom, failoverTo: res.failoverTo } : {}),
+        ...(res?.failoverChain ? { failoverChain: res.failoverChain } : {}),
         error: res?.error ?? null,
         passed: false,
       };
@@ -1034,7 +1121,8 @@ export async function runFactoryLoop({
           return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, spent, runs });
         }
         const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
-        const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget });
+        const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
+        const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap });
         spent += rev?.usd ?? 0;
         record.reviewSeconds = rev?.seconds ?? 0;
         if (rev?.runtime) record.reviewRuntime = rev.runtime;
@@ -1096,26 +1184,45 @@ async function runCli() {
     parallel: { ...text, default: "1" }, mutate: flag,
     runner: { ...text, default: "claude" }, fallback: { ...text, default: "none" },
     "reviewer-runner": { ...text, default: "same" },
-    model: { ...text, default: "sonnet" }, "reviewer-model": { ...text, default: "opus" },
-    "codex-model": text,
+    model: text, "model-small": text, "model-large": text, "escalate-model": text,
+    "reviewer-model": { ...text, default: "opus" },
+    "codex-model": text, "gemini-model": text,
+    "no-context-map": flag,
     "permission-mode": { ...text, default: "acceptEdits" },
     worktree: flag, "worktree-branch": text, "commit-slices": flag, "rollback-on-fail": flag,
     "allow-dirty": flag, "dry-run": flag, json: flag,
   } });
 
-  const makeAdapter = (name) => name === "codex"
-    ? createCodexAdapter({ model: v["codex-model"] ?? null, reviewerModel: v["codex-model"] ?? null })
-    : createClaudeAdapter({ model: v.model, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
-  if (!["claude", "codex"].includes(v.runner)) throw new Error(`--runner must be claude or codex, got "${v.runner}"`);
-  if (!["none", "claude", "codex"].includes(v.fallback)) throw new Error(`--fallback must be none, claude, or codex, got "${v.fallback}"`);
-  if (!["same", "claude", "codex"].includes(v["reviewer-runner"])) throw new Error(`--reviewer-runner must be same, claude, or codex, got "${v["reviewer-runner"]}"`);
+  const VALID_RUNNERS = ["claude", "codex", "gemini"];
+  if (!VALID_RUNNERS.includes(v.runner)) throw new Error(`--runner must be claude, codex, or gemini, got "${v.runner}"`);
+  if (!["same", ...VALID_RUNNERS].includes(v["reviewer-runner"])) throw new Error(`--reviewer-runner must be same, claude, codex, or gemini, got "${v["reviewer-runner"]}"`);
+
+  const claudeDefaultModel = v.runner === "claude" ? (v.model || "sonnet") : "sonnet";
+  const makeAdapter = (name) => {
+    if (name === "codex") return createCodexAdapter({ model: v["codex-model"] ?? null, reviewerModel: v["codex-model"] ?? null });
+    if (name === "gemini") return createGeminiAdapter({ model: v["gemini-model"] ?? null, reviewerModel: v["gemini-model"] ?? null });
+    return createClaudeAdapter({ model: claudeDefaultModel, reviewerModel: v["reviewer-model"], permissionMode: v["permission-mode"] });
+  };
+
+  const fallbackNames = v.fallback === "none"
+    ? []
+    : v.fallback.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const fn of fallbackNames) {
+    if (!VALID_RUNNERS.includes(fn)) throw new Error(`--fallback entries must be claude, codex, or gemini, got "${fn}"`);
+  }
 
   const primary = makeAdapter(v.runner);
-  const fallback = v.fallback === "none" || v.fallback === v.runner ? null : makeAdapter(v.fallback);
+  const fallbacks = fallbackNames.filter((fn) => fn !== v.runner).map(makeAdapter);
   const reviewerPrimary = (v["reviewer-runner"] === "same" || v["reviewer-runner"] === v.runner) ? primary : makeAdapter(v["reviewer-runner"]);
-  const runner = (fallback || reviewerPrimary !== primary)
-    ? createFailoverAdapter({ primary, fallback, reviewerPrimary })
+  const runner = (fallbacks.length || reviewerPrimary !== primary)
+    ? createFailoverAdapter({ primary, fallbacks, reviewerPrimary })
     : primary;
+
+  const primaryDefaultModel = v.runner === "claude"
+    ? (v.model || "sonnet")
+    : v.runner === "codex"
+      ? (v.model ?? v["codex-model"] ?? null)
+      : (v.model ?? v["gemini-model"] ?? null);
 
   const result = await runFactoryLoop({
     dir: v.dir,
@@ -1126,6 +1233,11 @@ async function runCli() {
     sliceMaxUsd: Number(v["slice-max-usd"]),
     parallel: Number(v.parallel),
     mutate: Boolean(v.mutate),
+    modelSmall: v["model-small"] ?? null,
+    model: primaryDefaultModel,
+    modelLarge: v["model-large"] ?? null,
+    escalateModel: v["escalate-model"] ?? null,
+    contextMap: !v["no-context-map"],
     allowDirty: Boolean(v["allow-dirty"]),
     dryRun: Boolean(v["dry-run"]),
     worktree: Boolean(v.worktree),
@@ -1145,6 +1257,7 @@ async function runCli() {
     }
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
+    if (result.demoBundle) process.stdout.write(`PO Demo Bundle: ${result.demoBundle}\n`);
   }
   if (result.outcome === "blocked" || result.outcome === "budget_reached") process.exitCode = 3;
 }
