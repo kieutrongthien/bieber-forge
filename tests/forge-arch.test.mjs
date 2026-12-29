@@ -215,3 +215,23 @@ test("forge-arch double-check regressions: >40 named imports, JSX closing tags, 
   assert.ok(viols.some((v) => v.file === "src/domain/view.tsx" && v.target === "src/infra/db.ts"), "JSX </tag> must not swallow require()");
   assert.ok(viols.some((v) => v.file === "src/domain/multi.py"), "multiline Python from .. import (...) must be detected");
 });
+
+test("forge-arch ignores Go raw backtick string embedded imports", () => {
+  const dir = project({
+    "go.mod": "module example.com/app\n\ngo 1.22\n",
+    "internal/domain/doc.go": 'package domain\nconst sample = `\nimport (\n  "example.com/app/internal/infra"\n)\n`\n',
+    "internal/infra/db.go": "package infra\n",
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0");
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "node -e 0" },
+      arch: { layers: [{ from: "internal/domain/**", forbid: ["internal/infra/**"] }] },
+    }),
+  });
+  const res = runArch(dir, ["--json"]);
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.equal(res.json().status, "pass");
+});

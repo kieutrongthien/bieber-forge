@@ -45,8 +45,8 @@ function copyWorktreeIncludes(srcDir, dstDir) {
   if (!safePatterns.length) return { copiedFiles, skippedUnsafe };
 
   const realSrc = real(srcDir);
-  // ONLY copy git-ignored files so unignored secrets are never accidentally committed by commitSlice.
-  const ignoredOut = git(srcDir, "ls-files", "-o", "-i", "--exclude-standard", "-z");
+  // ONLY copy git-ignored files (skipping heavy dependency/build directories for speed) so unignored secrets are never committed.
+  const ignoredOut = git(srcDir, "ls-files", "-o", "-i", "--exclude-standard", "-z", "--", ".", ":(exclude)node_modules", ":(exclude).venv", ":(exclude)venv", ":(exclude)target", ":(exclude)dist", ":(exclude)build");
   const candidates = ignoredOut ? ignoredOut.split("\0").filter(Boolean).map((f) => f.replace(/\\/g, "/")) : [];
 
   const regexes = safePatterns.map(globToRegex);

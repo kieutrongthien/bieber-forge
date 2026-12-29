@@ -218,4 +218,8 @@ test("runner-adapters double-check regressions: cmd bin quoting with spaces, %~d
   const r = await ad.runReviewer({ dir: ".", slice: { id: "S1.1", goal: "x" }, baseCommit: "HEAD", maxUsd: 1 });
   assert.equal(fbCalled, true, "same-name reviewerPrimary must fail over to fallback, not primary");
   assert.equal(r.failoverTo, "codex");
+
+  // Malformed non-empty blockingFindings with empty message must still fail closed.
+  const emptyMsg = parseReviewVerdict({ verdict: "ready", summary: "ok", blockingFindings: [{ dimension: "safety", file: null, message: "" }] }, "");
+  assert.equal(emptyMsg.ready, false, "non-empty blockingFindings with empty message must fail closed");
 });

@@ -562,6 +562,22 @@ test("v0.6 minor polish: apply preserves custom projectId & allows ..holdouts; a
   const mcpFinding = audit(localMcp).findings.find((f) => f.code === "mcp-bloat");
   assert.ok(mcpFinding, "expected mcp-bloat");
   assert.equal(mcpFinding.file, ".claude/settings.local.json");
+
+  // 4. Personal-mode invalid arch in forge.local.json reports forge.local.json and rejects empty glob strings;
+  //    disabled .mcp.json servers do not misattribute active local MCP servers.
+  const persArch = project({ "a.js": "1\n", "AGENTS.md": "# App\n", "CLAUDE.md": "@AGENTS.md\n" });
+  apply(persArch, "--mode", "personal", "--check", "node -e 0");
+  put(persArch, {
+    ".claude/forge.local.json": JSON.stringify({ version: 1, mode: "personal", check: { command: "node -e 0" }, arch: { ignore: ["  "] } }),
+    ".mcp.json": JSON.stringify({ mcpServers: { disabledSrv: { command: "npx" } } }),
+    ".claude/settings.local.json": JSON.stringify({ disabledMcpjsonServers: ["disabledSrv"], mcpServers: { filesystem: { command: "npx" } } }),
+  });
+  const persAudit = audit(persArch).findings;
+  const archBad = persAudit.find((f) => f.code === "arch-config-invalid");
+  assert.ok(archBad, "whitespace-only arch.ignore entry must trigger arch-config-invalid");
+  assert.equal(archBad.file, ".claude/forge.local.json");
+  const localAttr = persAudit.find((f) => f.code === "mcp-bloat");
+  assert.equal(localAttr?.file, ".claude/settings.local.json", "disabled .mcp.json server must not claim source attribution");
 });
 
 test("holdoutDir resolves identical external path across git worktrees of the same repo", async () => {

@@ -99,7 +99,8 @@ function runArchCheck(dir, archConfig, projectDir, env = {}) {
 function runBlindHoldout(dir, flag, value, projectDir, env = {}) {
   const localScript = path.join(dir, ".claude", "hooks", "forge-holdout.mjs");
   const script = fs.existsSync(localScript) ? localScript : path.join(PLUGIN_ROOT, "templates", "hooks", "forge-holdout.mjs");
-  const r = spawnSync("node", [script, flag, value, "--json"], {
+  const args = [script, ...(script === localScript ? [] : ["--dir", dir]), flag, value, "--json"];
+  const r = spawnSync("node", args, {
     cwd: dir,
     encoding: "utf8",
     windowsHide: true,
@@ -181,10 +182,11 @@ function findSlice(roadmap, milestoneId, sliceId) {
 function revertSliceToInProgress(roadmapPath, sliceId) {
   const text = readText(roadmapPath);
   if (!text) return;
-  const escaped = sliceId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const rowRe = new RegExp(`^(\\s*\\|\\s*[\`*]*${escaped}[\`*]*\\s*\\|[^\\n]*\\|\\s*)(?:[\`*]*done[\`*]*)(\\s*(?:\\||$))`, "i");
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const stripMd = (s) => s.trim().replace(/^[`*\s]+|[`*\s]+$/g, "");
   let inComment = false;
+  let statusIdx = -1;
+  let sliceIdx = -1;
   let changed = false;
   const lines = text.split(/\r?\n/).map((line) => {
     if (inComment) {
@@ -195,9 +197,27 @@ function revertSliceToInProgress(roadmapPath, sliceId) {
       if (!line.includes("-->")) inComment = true;
       return line;
     }
-    if (rowRe.test(line)) {
-      changed = true;
-      return line.replace(rowRe, "$1in_progress$2");
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|")) {
+      statusIdx = -1;
+      sliceIdx = -1;
+      return line;
+    }
+    const hasTrailing = trimmed.endsWith("|");
+    const rawCells = trimmed.slice(1, hasTrailing ? -1 : undefined).split("|");
+    if (rawCells.every((c) => /^\s*:?-+:?\s*$/.test(c))) return line;
+    if (statusIdx === -1) {
+      const headers = rawCells.map((c) => stripMd(c).toLowerCase());
+      sliceIdx = headers.findIndex((h) => h === "slice" || h === "slice id");
+      statusIdx = headers.findIndex((h) => h === "status");
+      return line;
+    }
+    if (sliceIdx >= 0 && statusIdx >= 0 && rawCells.length > Math.max(sliceIdx, statusIdx)) {
+      if (stripMd(rawCells[sliceIdx]).toLowerCase() === sliceId.toLowerCase() && stripMd(rawCells[statusIdx]).toLowerCase() === "done") {
+        rawCells[statusIdx] = rawCells[statusIdx].replace(/[`*]*done[`*]*/i, "in_progress");
+        changed = true;
+        return `|${rawCells.join("|")}${hasTrailing ? "|" : ""}`;
+      }
     }
     return line;
   });
@@ -259,8 +279,8 @@ export async function runFactoryLoop({
 
   const isRepo = git(callerRoot, "rev-parse", "--git-dir") !== null;
   const shouldCommitSlices = commitSlices ?? Boolean(worktree);
-  if (rollbackOnFail && !worktree && !shouldCommitSlices) {
-    throw new Error("--rollback-on-fail requires --worktree or --commit-slices so previously completed slices and uncommitted work cannot be destroyed.");
+  if (rollbackOnFail && !shouldCommitSlices) {
+    throw new Error("--rollback-on-fail requires --commit-slices (enabled by default with --worktree) so previously completed slices and uncommitted work cannot be destroyed.");
   }
   if (rollbackOnFail && allowDirty && !worktree) {
     throw new Error("--rollback-on-fail cannot be combined with --allow-dirty outside --worktree.");
@@ -472,7 +492,6 @@ export async function runFactoryLoop({
         }
       }
 
-      record.passed = true;
       sliceOk = true;
       break;
     }
@@ -494,6 +513,7 @@ export async function runFactoryLoop({
         return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason: oneLine(reason), spent, runs });
       }
     }
+    if (runs.length) runs[runs.length - 1].passed = true;
 
     slicesCompleted++;
   }
@@ -551,7 +571,10 @@ async function runCli() {
     print(result);
   } else {
     process.stdout.write(`bieber-forge factory-loop: ${result.outcome} (spent $${result.spent.toFixed(2)}, runs: ${result.runs.length})\n`);
-    if (result.worktreeBranch) process.stdout.write(`Worktree: ${result.worktreeDir} (branch: ${result.worktreeBranch})\n`);
+    if (result.worktreeBranch) {
+      process.stdout.write(`Worktree: ${result.worktreeDir} (branch: ${result.worktreeBranch})\n`);
+      process.stdout.write(`Inspect: git diff HEAD..${result.worktreeBranch}  |  Cleanup: git worktree remove --force "${result.worktreeDir}"\n`);
+    }
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
   }

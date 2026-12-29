@@ -120,11 +120,11 @@ function emit(payload, asJson) {
 }
 
 const { values: v } = parseArgs({ options: {
-  slice: { type: "string" }, milestone: { type: "string" }, all: { type: "boolean" },
+  dir: { type: "string" }, slice: { type: "string" }, milestone: { type: "string" }, all: { type: "boolean" },
   json: { type: "boolean" }, reveal: { type: "boolean" }, "print-dir": { type: "boolean" },
 } });
 
-const root = inferRoot();
+const root = v.dir ? real(path.resolve(v.dir)) : inferRoot();
 const place = locate(root);
 const config = readConfig(root);
 if (config?.error) {

@@ -192,3 +192,19 @@ test("forge-holdout --all skips malformed null entries cleanly and caps revealed
   assert.equal(data.total, 1);
   assert.ok(data.results[0].output.length <= 4000);
 });
+
+test("forge-holdout supports --dir when invoked directly from plugin templates against another repo", () => {
+  const dir = project({ "a.js": "1\n" });
+  const other = project({ "b.js": "1\n" });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout-dir", ".forge-holdouts");
+  put(dir, {
+    ".forge-holdouts/manifest.json": JSON.stringify({
+      version: 1,
+      scenarios: [{ id: "H-DIR", req: "REQ-01", command: "node -e \"process.exit(1)\"", symptomOnFail: "Dir flag worked" }],
+    }),
+  });
+  const pluginScript = path.resolve("templates/hooks/forge-holdout.mjs");
+  const res = run(other, pluginScript, ["--dir", dir, "--all", "--json"], { env: { CLAUDE_PROJECT_DIR: other } });
+  assert.equal(res.code, 2, res.err);
+  assert.equal(res.json().results[0].id, "H-DIR");
+});

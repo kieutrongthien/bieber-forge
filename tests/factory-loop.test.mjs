@@ -423,3 +423,45 @@ test("factory-loop review regressions: reviewer error does NOT skip review on re
   assert.equal(res.runs[1].reviewFailoverFrom, "claude");
   assert.equal(res.runs[1].passed, true);
 });
+
+test("factory-loop v0.6 hardening: rollbackOnFail requires commitSlices even with worktree, and revertSliceToInProgress only rewrites Status column", async () => {
+  const dir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Delivery Roadmap: Shop
+Status: approved 2026-12-28
+
+## Milestones
+
+### M1 — Core
+
+| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- |
+| S1.1 | Basic cart | REQ-01 | medium | todo | done |
+`,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e \"process.exit(1)\"", "--holdout", "off");
+  commit(dir);
+
+  // worktree: true + commitSlices: false + rollbackOnFail: true must be rejected.
+  await assert.rejects(
+    () => runFactoryLoop({ dir, milestone: "M1", worktree: true, commitSlices: false, rollbackOnFail: true, runner: {} }),
+    /rollback-on-fail.*commit-slices/i,
+  );
+
+  // When PO Demo Criteria literally equals "done", rollback must revert Status column ONLY, preserving PO Demo Criteria.
+  const r = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxRetries: 0,
+    runner: {
+      runSlice: () => {
+        const f = path.join(dir, "docs/roadmap.md");
+        fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("| todo | done |", "| done | done |"));
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.equal(r.outcome, "blocked");
+  const after = fs.readFileSync(path.join(dir, "docs/roadmap.md"), "utf8");
+  assert.match(after, /\|\s*S1\.1\s*\|\s*Basic cart\s*\|\s*REQ-01\s*\|\s*medium\s*\|\s*in_progress\s*\|\s*done\s*\|/, "must revert Status column, NOT PO Demo Criteria");
+});

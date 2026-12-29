@@ -180,12 +180,11 @@ export function parseReviewVerdict(structuredOutput, rawText) {
     if (typeof structuredOutput !== "object" || !["ready", "not_ready"].includes(structuredOutput.verdict)) {
       return { ready: false, findings: "Reviewer returned malformed structured verdict" };
     }
-    const items = Array.isArray(structuredOutput.blockingFindings)
-      ? structuredOutput.blockingFindings
-        .filter((f) => f && typeof f === "object" && f.message)
-        .map((f) => `- [${f.dimension || "review"}]${f.file ? ` ${f.file}:` : ""} ${f.message}`)
-      : [];
-    if (structuredOutput.verdict === "ready" && !items.length) return { ready: true, findings: "" };
+    const rawFindings = Array.isArray(structuredOutput.blockingFindings) ? structuredOutput.blockingFindings : [];
+    const items = rawFindings
+      .filter((f) => f && typeof f === "object")
+      .map((f) => `- [${f.dimension || "review"}]${f.file ? ` ${f.file}:` : ""} ${String(f.message || "unspecified blocking finding").trim()}`);
+    if (structuredOutput.verdict === "ready" && !rawFindings.length) return { ready: true, findings: "" };
     const header = structuredOutput.summary ? `${structuredOutput.summary}\n` : "";
     return { ready: false, findings: `${header}${items.join("\n")}`.trim() || "Reviewer reported not_ready" };
   }

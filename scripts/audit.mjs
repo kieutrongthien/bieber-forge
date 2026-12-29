@@ -93,7 +93,10 @@ export function audit(dir) {
   try { forge = forgeConfig(dir); } catch (e) { add("error", "bad-json", ".claude/forge.json", e.message, "Fix the syntax."); }
   const check = forge.config.check;
   const archErr = validateArch(forge.config.arch);
-  if (archErr) add("error", "arch-config-invalid", ".claude/forge.json", `Invalid arch fitness config: ${archErr}.`, "Fix the arch section in .claude/forge.json (maxFileLines, noCycles, ignore, layers).");
+  if (archErr) {
+    const archFile = forge.local?.arch !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
+    add("error", "arch-config-invalid", archFile, `Invalid arch fitness config: ${archErr}.`, `Fix the arch section in ${archFile} (maxFileLines, noCycles, ignore, layers).`);
+  }
   const hasStop = all.some((s) => (s.hooks?.Stop ?? []).length);
   const code = files.some((f) => /\.(ts|tsx|js|jsx|mjs|vue|php|java|kt|rs|go|py|cs|gd)$/.test(f) && !f.startsWith(".claude/"));
   if (check?.command && !hasStop) add("error", "check-not-wired", ".claude/forge.json", "A check command is set, but no Stop hook runs it.", "Run apply.mjs again.");
@@ -270,8 +273,10 @@ export function audit(dir) {
     }
   }
 
-  return { mode: forge.mode, brief, briefConfirmed: brief ? /^Status:\s*confirmed/m.test(text(brief)) : false, instructions, check: check?.command ?? null,
-    errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warn").length, findings };
+  return {
+    mode: forge.mode, brief, briefConfirmed: brief ? /^Status:\s*confirmed/m.test(text(brief)) : false, instructions, check: check?.command ?? null,
+    errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warn").length, findings
+  };
 }
 
 /** Validates optional forge.json -> arch fitness configuration. */
@@ -280,14 +285,14 @@ function validateArch(arch) {
   if (typeof arch !== "object" || Array.isArray(arch)) return "arch must be an object or false";
   if (arch.maxFileLines !== undefined && (!Number.isInteger(arch.maxFileLines) || arch.maxFileLines < 1)) return "maxFileLines must be a positive integer";
   if (arch.noCycles !== undefined && typeof arch.noCycles !== "boolean") return "noCycles must be a boolean";
-  if (arch.ignore !== undefined && (!Array.isArray(arch.ignore) || arch.ignore.some((p) => typeof p !== "string"))) return "ignore must be an array of glob strings";
+  if (arch.ignore !== undefined && (!Array.isArray(arch.ignore) || arch.ignore.some((p) => typeof p !== "string" || !p.trim()))) return "ignore must be an array of non-empty glob strings";
   if (arch.layers !== undefined) {
     if (!Array.isArray(arch.layers)) return "layers must be an array";
     for (const [i, l] of arch.layers.entries()) {
-      if (!l || typeof l !== "object" || typeof l.from !== "string" || !Array.isArray(l.forbid) || !l.forbid.length || l.forbid.some((p) => typeof p !== "string")) {
-        return `layers[${i}] must have string "from" and non-empty string[] "forbid"`;
+      if (!l || typeof l !== "object" || typeof l.from !== "string" || !l.from.trim() || !Array.isArray(l.forbid) || !l.forbid.length || l.forbid.some((p) => typeof p !== "string" || !p.trim())) {
+        return `layers[${i}] must have non-empty string "from" and non-empty string[] "forbid"`;
       }
-      if (l.allow !== undefined && (!Array.isArray(l.allow) || l.allow.some((p) => typeof p !== "string"))) return `layers[${i}].allow must be string[]`;
+      if (l.allow !== undefined && (!Array.isArray(l.allow) || l.allow.some((p) => typeof p !== "string" || !p.trim()))) return `layers[${i}].allow must be non-empty string[]`;
     }
   }
   return null;
@@ -295,11 +300,12 @@ function validateArch(arch) {
 
 /** Active MCP server names across project and user settings. Returns names only, never credentials or env values. */
 function activeMcpServers(dir, projectSettingPairs) {
+  const disabled = new Set(projectSettingPairs.flatMap(([, s]) => s?.disabledMcpjsonServers ?? []));
   const names = new Set();
   let source = null;
   const addFrom = (obj, label) => {
     if (!obj || typeof obj !== "object") return;
-    const keys = Object.keys(obj.mcpServers ?? {});
+    const keys = Object.keys(obj.mcpServers ?? {}).filter((k) => !disabled.has(k));
     if (keys.length && !source) source = label;
     for (const key of keys) names.add(key);
   };
@@ -317,8 +323,7 @@ function activeMcpServers(dir, projectSettingPairs) {
     addFrom(proj, "~/.claude.json");
   } catch { /* ignore */ }
   for (const [label, s] of projectSettingPairs) if (s) addFrom(s, label);
-  const disabled = new Set(projectSettingPairs.flatMap(([, s]) => s?.disabledMcpjsonServers ?? []));
-  return { servers: [...names].filter((n) => !disabled.has(n)), source: source ?? ".claude/settings.json" };
+  return { servers: [...names], source: source ?? ".claude/settings.json" };
 }
 
 /** Enabled plugins that compete with this one. The project's settings win over the user's. */

@@ -22,14 +22,16 @@ First find every caller of the code you will change.
 
 Say the size in one line. If it turns out larger, stop and say so.
 
-| Task, whatever its size | Read first |
+Open **at most 1–2** references not already covered by project docs (`architecture.md`, `design-system.md`):
+
+| Primary need | Reference |
 | --- | --- |
-| Roadmap slice, active `.claude/HANDOFF.md`, large work, or `docs/work/` | [references/contract.md](references/contract.md) |
-| Feature, refactor, or architecture-touching work | [references/craft.md](references/craft.md) |
-| Something is broken | [references/debug.md](references/debug.md) |
-| A refactor, or code without tests | [references/existing-code.md](references/existing-code.md) |
-| A risk area, or input from outside | [references/risk.md](references/risk.md) |
-| Something a person looks at | [references/interface.md](references/interface.md) |
+| Roadmap slice, active `.claude/HANDOFF.md`, or `docs/work/` | [references/contract.md](references/contract.md) |
+| Boundaries/patterns not in `architecture.md` | [references/craft.md](references/craft.md) |
+| Hard failure or two failed tries | [references/debug.md](references/debug.md) |
+| Untested legacy refactor | [references/existing-code.md](references/existing-code.md) |
+| Money, auth, personal data, outside input | [references/risk.md](references/risk.md) |
+| UI without `design-system.md` | [references/interface.md](references/interface.md) |
 
 ## 2. Agree on the checks
 
@@ -56,8 +58,8 @@ What you could not run is not proven. Say so.
 
 ## 5. One review, for large work
 
-Start the agent `bieber-forge:reviewer` once. Give it the base to compare with and the path of the work file, and no opinion of yours about the quality. Confirm each finding in the code before you fix it. Do not ask for a second round: later rounds mostly invent problems. If a fix changed the design, prove it again instead.
+Only when a work file was used or 3+ source files changed: start `bieber-forge:reviewer` once with the base and work file, and no opinion of yours. Confirm each finding before fixing. No second round; if a fix changed the design, prove it again.
 
 ## 6. Report
 
-Short: each check with what you saw, assumptions, what is missing. Follow the project's commit rules. For a repeat mistake, name `/bieber-forge:learn`.
+Short: each check with what you saw, assumptions (including open brief items), what is missing. Follow commit rules. For a repeat mistake, name `/bieber-forge:learn`.

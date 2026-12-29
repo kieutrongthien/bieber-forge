@@ -206,9 +206,13 @@ function stripSimpleComments(code, ext) {
       .replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, (m) => m.replace(/[^\n]/g, " "))
       .replace(/#[^\n]*/g, "");
   }
-  return code
+  let stripped = code
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
     .replace(/\/\/[^\n]*/g, "");
+  if (ext === ".go") {
+    stripped = stripped.replace(/`[^`]*`/g, (m) => m.replace(/[^\n]/g, " "));
+  }
+  return stripped;
 }
 
 function extractRawImports(code, ext) {
