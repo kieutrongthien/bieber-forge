@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { runFactoryLoop } from "../scripts/factory-loop.mjs";
+import { parseRoadmap } from "../scripts/roadmap-lib.mjs";
+import { removeLoopWorktree } from "../scripts/worktree-lib.mjs";
+import { apply, commit, git, project, put } from "./helpers.mjs";
+
+const PARALLEL_ROADMAP = `# Delivery Roadmap: Parallel App
+Status: approved 2026-12-29
+
+## Milestones
+
+### M1 — Core MVP
+
+| Slice | Goal | Requirements | Depends | Paths | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S1.1 | API module | REQ-01 | - | src/api/** | medium | todo | API exported |
+| S1.2 | UI module | REQ-02 | - | src/ui/** | medium | todo | UI exported |
+| S1.3 | Wire both | REQ-03 | S1.1, S1.2 | - | medium | todo | Combined check passes |
+`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("parallel dry-run returns computed waves respecting Depends and exclusive empty Paths", async () => {
+  const dir = project({ "a.js": "1\n", "docs/roadmap.md": PARALLEL_ROADMAP });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dir);
+  const dry = await runFactoryLoop({ dir, milestone: "M1", parallel: 2, dryRun: true, runner: {} });
+  assert.equal(dry.outcome, "dry_run");
+  assert.deepEqual(dry.waves, [["S1.1", "S1.2"], ["S1.3"]]);
+  assert.deepEqual(dry.planned, ["S1.1", "S1.2", "S1.3"]);
+});
+
+test("parallel=2 executes path-disjoint slices concurrently in worker worktrees, merges via Serial Merge Queue, and cleans all worker worktrees/branches", async () => {
+  const dir = project({ "a.js": "1\n", "docs/roadmap.md": PARALLEL_ROADMAP });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dir);
+
+  let active = 0;
+  let peakActive = 0;
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    parallel: 2,
+    maxSlices: 5,
+    runner: {
+      async runSlice({ dir: wtDir, slice }) {
+        active++;
+        peakActive = Math.max(peakActive, active);
+        await sleep(120);
+        if (slice.id === "S1.1") put(wtDir, { "src/api/index.js": "export const api = 1;\n" });
+        else if (slice.id === "S1.2") put(wtDir, { "src/ui/index.js": "export const ui = 2;\n" });
+        else if (slice.id === "S1.3") {
+          // S1.3 runs ONLY after S1.1 and S1.2 are merged, so both files must exist here!
+          assert.ok(fs.existsSync(path.join(wtDir, "src/api/index.js")), "S1.1 must be merged before S1.3 starts");
+          assert.ok(fs.existsSync(path.join(wtDir, "src/ui/index.js")), "S1.2 must be merged before S1.3 starts");
+          put(wtDir, { "src/app.js": "import { api } from './api/index.js'; import { ui } from './ui/index.js'; export const total = api + ui;\n" });
+        }
+        active--;
+        return { usd: 0.2, seconds: 0.1, error: null };
+      },
+    },
+  });
+
+  try {
+    assert.equal(res.outcome, "milestone_demo", JSON.stringify(res));
+    assert.equal(peakActive, 2, "S1.1 and S1.2 must overlap concurrently");
+    assert.ok(!fs.existsSync(path.join(dir, "src/api/index.js")), "caller checkout must stay untouched");
+    assert.ok(fs.existsSync(path.join(res.worktreeDir, "src/api/index.js")));
+    assert.ok(fs.existsSync(path.join(res.worktreeDir, "src/ui/index.js")));
+    assert.ok(fs.existsSync(path.join(res.worktreeDir, "src/app.js")));
+
+    const finalRoad = parseRoadmap(fs.readFileSync(path.join(res.worktreeDir, "docs/roadmap.md"), "utf8"));
+    assert.deepEqual(finalRoad.milestones[0].slices.map((s) => s.status), ["done", "done", "done"]);
+
+    const wtList = git(dir, "worktree", "list", "--porcelain");
+    assert.ok(!/worker-/.test(wtList), `no orphan worker worktrees may remain:\n${wtList}`);
+    const branches = git(dir, "branch", "--list", "forge-worker/*").trim();
+    assert.equal(branches, "", `no orphan worker branches may remain: ${branches}`);
+  } finally {
+    if (res.worktreeDir) removeLoopWorktree(dir, res.worktreeDir, res.worktreeBranch);
+  }
+});
+
+test("parallel=2 rejects out-of-lease edits and rolls back post-merge ui.command failures before retrying", async () => {
+  const dir = project({
+    "src/tokens.css": ":root { --ink: #111; }\n",
+    "docs/roadmap.md": `# Roadmap
+Status: approved 2026-12-29
+## Milestones
+### M1 — Core
+| Slice | Goal | Requirements | Depends | Paths | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S1.1 | API | REQ-01 | - | src/api/** | medium | todo | API ok |
+| S1.2 | UI | REQ-02 | - | src/ui/** | medium | todo | UI ok |
+`,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  const cfg = JSON.parse(fs.readFileSync(path.join(dir, ".claude/forge.json"), "utf8"));
+  // ui.command runs ONLY post-merge in parallel mode; fails if src/ui/FAIL_POST_MERGE exists!
+  cfg.ui = {
+    tokenFiles: ["src/tokens.css"],
+    command: 'node -e "const fs=require(\'fs\'); if(fs.existsSync(\'src/ui/FAIL_POST_MERGE\')) process.exit(1);"',
+  };
+  put(dir, { ".claude/forge.json": JSON.stringify(cfg, null, 2) });
+  commit(dir);
+
+  const attempts = { "S1.1": 0, "S1.2": 0 };
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    parallel: 2,
+    maxRetries: 1,
+    runner: {
+      async runSlice({ dir: wtDir, slice, prompt }) {
+        attempts[slice.id]++;
+        if (slice.id === "S1.1") {
+          if (attempts["S1.1"] === 1) {
+            // Violate Paths lease (touches src/other/bad.js outside src/api/**)
+            put(wtDir, { "src/api/ok.js": "1\n", "src/other/bad.js": "bad\n" });
+          } else {
+            assert.match(prompt, /path lease|outside/i);
+            put(wtDir, { "src/api/ok.js": "1\n" });
+          }
+        } else if (slice.id === "S1.2") {
+          if (attempts["S1.2"] === 1) {
+            // Passes worker static UI check, but trips post-merge ui.command!
+            put(wtDir, { "src/ui/view.css": ".v { color: var(--ink); }\n", "src/ui/FAIL_POST_MERGE": "1\n" });
+          } else {
+            put(wtDir, { "src/ui/view.css": ".v { color: var(--ink); }\n" });
+          }
+        }
+        return { usd: 0.1, seconds: 0.05, error: null };
+      },
+    },
+  });
+
+  try {
+    assert.equal(res.outcome, "milestone_demo", JSON.stringify(res));
+    assert.equal(attempts["S1.1"], 2);
+    assert.equal(attempts["S1.2"], 2);
+    assert.ok(!fs.existsSync(path.join(res.worktreeDir, "src/other/bad.js")), "out-of-lease file must never merge");
+    assert.ok(!fs.existsSync(path.join(res.worktreeDir, "src/ui/FAIL_POST_MERGE")), "post-merge rollback must remove bad file");
+    assert.ok(res.runs.some((r) => r.slice === "S1.2" && r.postMergeFailed === true));
+  } finally {
+    if (res.worktreeDir) removeLoopWorktree(dir, res.worktreeDir, res.worktreeBranch);
+  }
+});
+
+test("parallel=2 enforces hard maxUsd reservation and aborts sibling via AbortSignal on blocker while keeping merged commits", async () => {
+  const dir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap
+Status: approved 2026-12-29
+## Milestones
+### M1 — Core
+| Slice | Goal | Requirements | Depends | Paths | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S1.1 | Fast OK | REQ-01 | - | src/a/** | small | todo | A ok |
+| S1.2 | Blocks PO | REQ-02 | S1.1 | src/b/** | medium | todo | B ok |
+| S1.3 | Slow sibling | REQ-03 | S1.1 | src/c/** | medium | todo | C ok |
+`,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dir);
+
+  let siblingAborted = false;
+  const res = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    parallel: 2,
+    maxUsd: 2.0,
+    sliceMaxUsd: 1.5,
+    runner: {
+      async runSlice({ dir: wtDir, slice, maxUsd, signal }) {
+        // Hard reservation check: when S1.2 & S1.3 run concurrently after S1.1 spent $0.20, remaining is $1.80 -> S1.2 gets $1.50, S1.3 gets $0.30 (total reserved <= $1.80).
+        if (slice.id === "S1.1") {
+          put(wtDir, { "src/a/ok.js": "export const a = 1;\n" });
+          return { usd: 0.2, seconds: 0.05, error: null };
+        }
+        if (slice.id === "S1.2") {
+          await sleep(50);
+          put(wtDir, { ".claude/HANDOFF.md": "# Handoff\n\nState: blocked\n\n## Open PO Questions / Blockers\n\n- Need pricing rule\n" });
+          return { usd: 0.1, seconds: 0.05, error: null };
+        }
+        if (slice.id === "S1.3") {
+          assert.ok(maxUsd <= 0.35, `second concurrent worker must be clamped by hard maxUsd reservation, got ${maxUsd}`);
+          await new Promise((resolve) => {
+            if (signal?.aborted) { siblingAborted = true; resolve(); return; }
+            signal?.addEventListener("abort", () => { siblingAborted = true; resolve(); }, { once: true });
+            setTimeout(resolve, 2000);
+          });
+          return { usd: 0, seconds: 0.1, error: "aborted", aborted: true };
+        }
+        return { usd: 0, seconds: 0, error: null };
+      },
+    },
+  });
+
+  try {
+    assert.equal(res.outcome, "blocked");
+    assert.equal(siblingAborted, true, "in-flight sibling must receive AbortSignal immediately on fatal block");
+    assert.ok(fs.existsSync(path.join(res.worktreeDir, "src/a/ok.js")), "already-merged S1.1 commit must be preserved on integration branch");
+    const wtList = git(dir, "worktree", "list", "--porcelain");
+    assert.ok(!/worker-/.test(wtList), "all worker worktrees must be cleaned up after abort");
+  } finally {
+    if (res.worktreeDir) removeLoopWorktree(dir, res.worktreeDir, res.worktreeBranch);
+  }
+});

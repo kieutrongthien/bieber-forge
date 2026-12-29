@@ -465,3 +465,78 @@ Status: approved 2026-12-28
   const after = fs.readFileSync(path.join(dir, "docs/roadmap.md"), "utf8");
   assert.match(after, /\|\s*S1\.1\s*\|\s*Basic cart\s*\|\s*REQ-01\s*\|\s*medium\s*\|\s*in_progress\s*\|\s*done\s*\|/, "must revert Status column, NOT PO Demo Criteria");
 });
+
+test("factory-loop v0.7 gates: blocks/retries on test-integrity (.skip) and ui-gate (raw color), and rejects DAG cycles upfront", async () => {
+  // 1. Test-integrity gate catches .skip( added on attempt 1, then passes on attempt 2.
+  const dir = project({
+    "tests/a.test.js": 'test("a", () => { assert.ok(true); });\n',
+    "docs/roadmap.md": APPROVED_ROADMAP,
+  });
+  apply(dir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(dir);
+  let tries = 0;
+  const rInt = await runFactoryLoop({
+    dir,
+    milestone: "M1",
+    maxSlices: 1,
+    maxRetries: 1,
+    runner: {
+      runSlice: ({ slice, prompt }) => {
+        tries++;
+        if (tries === 1) {
+          put(dir, { "tests/a.test.js": 'test.skip("a", () => { assert.ok(true); });\n' });
+        } else {
+          assert.match(prompt, /test-skip-added/i);
+          put(dir, { "tests/a.test.js": 'test("a", () => { assert.ok(true); assert.equal(1, 1); });\n' });
+        }
+        markDone(dir, slice.id);
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.equal(rInt.outcome, "max_slices_reached");
+  assert.equal(rInt.runs[0].testIntegrityPassed, false);
+  assert.equal(rInt.runs[1].testIntegrityPassed, true);
+
+  // 2. UI gate catches raw color on attempt 1, passes on attempt 2.
+  const uiDir = project({
+    "src/tokens.css": ":root { --ink: #111111; }\n",
+    "docs/roadmap.md": APPROVED_ROADMAP,
+  });
+  apply(uiDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  const cfg = JSON.parse(fs.readFileSync(path.join(uiDir, ".claude/forge.json"), "utf8"));
+  cfg.ui = { tokenFiles: ["src/tokens.css"] };
+  put(uiDir, { ".claude/forge.json": JSON.stringify(cfg, null, 2) });
+  commit(uiDir);
+  let uiTries = 0;
+  const rUi = await runFactoryLoop({
+    dir: uiDir,
+    milestone: "M1",
+    maxSlices: 1,
+    maxRetries: 1,
+    runner: {
+      runSlice: ({ slice, prompt }) => {
+        uiTries++;
+        if (uiTries === 1) put(uiDir, { "src/card.css": ".c { color: #ff00aa; }\n" });
+        else {
+          assert.match(prompt, /ui-raw-color/i);
+          put(uiDir, { "src/card.css": ".c { color: var(--ink); }\n" });
+        }
+        markDone(uiDir, slice.id);
+        return { usd: 0.1, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.equal(rUi.outcome, "max_slices_reached");
+  assert.equal(rUi.runs[0].uiPassed, false);
+  assert.equal(rUi.runs[1].uiPassed, true);
+
+  // 3. Roadmap DAG cycle throws upfront before any session runs.
+  const cycDir = project({
+    "a.js": "1\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Depends | Status |\n| --- | --- | --- | --- |\n| S1.1 | A | S1.2 | todo |\n| S1.2 | B | S1.1 | todo |\n`,
+  });
+  apply(cycDir, "--mode", "shared", "--check", "node -e 0", "--holdout", "off");
+  commit(cycDir);
+  await assert.rejects(() => runFactoryLoop({ dir: cycDir, milestone: "M1", runner: {} }), /cycle/i);
+});
