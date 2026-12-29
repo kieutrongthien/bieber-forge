@@ -199,3 +199,59 @@ test("a worker is told not to commit when the loop commits", async () => {
   }
   assert.doesNotMatch((await loop(app(), [build])).calls[0].prompt, note);
 });
+
+const twoSlices = `# Roadmap
+Status: approved 2026-12-29
+## Milestones
+### M1 — Core
+| Slice | Goal | Requirements | Risk | Status | Depends | Paths | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S1.1 | First | REQ-01 | large | todo | - | a/** | ok |
+| S1.2 | Second | REQ-01 | small | todo | - | b/** | ok |
+`;
+
+test("a review waits for siblings instead of running on the crumbs they left", async () => {
+  const dir = app();
+  put(dir, { "docs/roadmap.md": twoSlices });
+  commit(dir);
+  const budgets = [];
+  const res = await runFactoryLoop({
+    dir, milestone: "M1", parallel: 2, maxUsd: 2.05, sliceMaxUsd: 1, maxRetries: 0, contextMap: false,
+    runner: {
+      name: "claude",
+      async runSlice({ dir: d, slice }) {
+        const first = slice.id === "S1.1";
+        // The sibling keeps its reservation while the first slice reaches its review.
+        if (!first) await new Promise((r) => setTimeout(r, 6000));
+        put(d, { [first ? "a/x.js" : "b/x.js"]: "1" });
+        return { runtime: "claude", usd: first ? 0.95 : 0.1, seconds: 1, error: null };
+      },
+      async runReviewer({ maxUsd }) { budgets.push(maxUsd); return { ready: true, findings: "", usd: 0.1, seconds: 1, error: null }; },
+    },
+  });
+  assert.equal(budgets.length, 1, JSON.stringify(res));
+  assert.ok(budgets[0] >= 0.25, `review got $${budgets[0]}`);
+  assert.equal(res.outcome, "milestone_demo", JSON.stringify(res));
+});
+
+test("a review that the budget cannot pay stops the run instead of failing the slice", async () => {
+  for (const options of [{}, { parallel: 2 }]) {
+    const budgets = [];
+    const res = await runFactoryLoop({
+      dir: app({ risk: "large" }), milestone: "M1", maxUsd: 1, sliceMaxUsd: 1, maxRetries: 1, contextMap: false, ...options,
+      runner: {
+        name: "claude",
+        runSlice({ dir: d }) { build(d); return { runtime: "claude", usd: 0.9, seconds: 1, error: null }; },
+        runReviewer({ maxUsd }) { budgets.push(maxUsd); return { ready: false, findings: "error_max_budget_usd", usd: 0, seconds: 1, error: "error_max_budget_usd" }; },
+      },
+    });
+    assert.equal(res.outcome, "budget_reached", `${JSON.stringify(options)} ${JSON.stringify(res)}`);
+    assert.deepEqual(budgets, [], JSON.stringify(options));
+    assert.equal(res.runs.length, 1);
+  }
+});
+
+test("a worker is told to run the check on its own, without cd or pipes", async () => {
+  const prompt = (await loop(app(), [build])).calls[0].prompt;
+  assert.match(prompt, /exactly as `node -e 0`[\s\S]*cd[\s\S]*refused/);
+});

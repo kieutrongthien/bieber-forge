@@ -648,18 +648,19 @@ const NO_CHANGE = "The session changed no file, so another attempt would cost mo
 /** A headless worker has to be allowed to run the check that the loop will judge it by. */
 const checkRules = (check) => [...new Set([check?.command, check?.windows].filter(Boolean))].flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]);
 
+const checkCommand = (check) => (process.platform === "win32" && check?.windows) || check?.command;
+
 /** What the gates really ran, for the reviewer: it works read-only and must not fail a slice for proof it cannot produce. */
 function gateProof(record, check) {
-  const command = (process.platform === "win32" && check?.windows) || check?.command;
   return [
-    record.checkStatus === "passed" ? `- Project check \`${command}\`: exit 0.` : "- Project check: not run.",
+    record.checkStatus === "passed" ? `- Project check \`${checkCommand(check)}\`: exit 0.` : "- Project check: not run.",
     ...(record.holdoutPassed === true ? ["- Holdout scenarios of this slice: passed."] : []),
     ...(record.testIntegrityPassed ? ["- Test integrity: passed."] : []),
     ...(record.archPassed ? ["- Architecture rules: passed."] : []),
   ].join("\n");
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, contextMap = "" }) {
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, contextMap = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
@@ -676,6 +677,7 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
     "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question, end your reply with one line that starts with `FORGE-BLOCKED: ` and states that question, and stop immediately.",
     "If writing .claude/HANDOFF.md is refused, do not retry: the loop maintains that file, and the FORGE-BLOCKED line is how you report a blocker.",
   ];
+  if (checkCommand(check)) parts.push(`Run the project check exactly as \`${checkCommand(check)}\`, as a command of its own, in the folder you are already in. Combined with cd, pipes or && it is refused.`);
   if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
@@ -826,6 +828,7 @@ async function runParallelMilestone({
         mode,
         parallelWorker: true,
         loopCommits: true,
+        check: config.check,
         contextMap: workerMap,
       });
       const harnessSnapshot = snapshotHarnessState(wtDir, config.check);
@@ -941,13 +944,13 @@ async function runParallelMilestone({
           triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
           return;
         }
-        // Wait while siblings hold active reservations before deciding whether maxUsd is truly exhausted.
-        while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() <= EPS && reservations.size > 0) {
+        // Siblings may hold almost the whole budget. A review started on the rest dies and the slice would be built again.
+        while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() < floor - EPS && reservations.size > 0) {
           await waitForBudgetChange();
         }
         if (abortController.signal.aborted) { markAborted(); return; }
         const revAvail = maxUsd - spent - reservedUsd();
-        if (revAvail <= EPS) {
+        if (revAvail < floor - EPS) {
           triggerHalt({ outcome: "budget_reached", milestone: mId, nextSlice: slice.id });
           return;
         }
@@ -1417,7 +1420,7 @@ export async function runFactoryLoop({
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), contextMap: workerMap });
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), check: config.check, contextMap: workerMap });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
       clearStaleBlock(root);
       const treeBefore = isRepo && baseCommit ? treeFingerprint(root, baseCommit, roadmapRel) : null;
@@ -1505,12 +1508,12 @@ export async function runFactoryLoop({
           else markSliceStatus(roadmapPath, slice.id, "in_progress");
           return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
         }
-        if (spent >= maxUsd) {
+        if (maxUsd - spent < Math.min(sliceMaxUsd, 0.25) - 1e-9) {
           if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
           else markSliceStatus(roadmapPath, slice.id, "in_progress");
           return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
         }
-        const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
+        const revBudget = Math.min(sliceMaxUsd, maxUsd - spent);
         const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
         const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap, proof: gateProof(record, config.check) });
         spent += rev?.usd ?? 0;
