@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Bieber Kieu
+//
+// Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
+// Anti-reward-hacking test integrity & diff-scoped mutation gate. Zero dependencies.
+//
+//   node forge-test-integrity.mjs [--dir <project>] [--base <git-ref>] [--mutate] [--max-mutants <N>] [--json]
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import * as common from "./forge-common.mjs";
+
+const { git, matcher, projectRoot, readConfig, windows } = common;
+const real = common.real ?? ((p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } });
+
+const IGNORE_MARKER = "forge-test-integrity-ignore";
+const TEST_FILE_RE = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:\.(?:test|spec)\.[a-z0-9]+|_test\.go|Test\.(?:java|kt)|test_[^/]+\.py)$/i;
+const MUTABLE_SOURCE_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|go)$/i;
+const SKIP_DIRS = new Set(["node_modules", "vendor", ".git", "dist", "build", "target", "out", ".next", ".venv", "venv", "__pycache__", "coverage", ".claude"]);
+
+const SKIP_CALL_RE = /(?:\.(?:skip|only)\s*\(|\b(?:xit|xtest|xdescribe)\s*\(|@pytest\.mark\.(?:skip|xfail)\b|@(?:Disabled|Ignore)\b|\bt\.(?:Skip|SkipNow)\s*\(|\btest\.todo\s*\(|\bskip\s*:\s*true\b)/;
+const ASSERTION_RE = /\b(?:assert(?:\.\w+)?\s*\(|expect\s*\(|assertEquals\s*\(|assertTrue\s*\(|assertFalse\s*\(|assertThat\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|pytest\.raises\s*\(|assert\s+\S)/g;
+const COMMENTED_ASSERT_RE = /^\s*(?:\/\/|#|\/\*)\s*.*\b(?:assert(?:\.\w+)?\s*\(|expect\s*\(|assertEquals\s*\(|assertTrue\s*\(|assertFalse\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf)\s*\(|pytest\.raises\s*\(|assert\s+\S)/;
+
+const BLANKET_SUPPRESSION_RES = [
+  { name: "@ts-nocheck", re: /(?:^|\s)(?:\/\/|\/\*)\s*@ts-nocheck\b/ },
+  { name: "@ts-ignore", re: /(?:^|\s)(?:\/\/|\/\*)\s*@ts-ignore\b/ },
+  { name: "blanket eslint-disable", re: /\/\*\s*eslint-disable\s*\*\/|\/\/\s*eslint-disable(?:-next-line|-line)?\s*$/ },
+  { name: "blanket type: ignore", re: /#\s*type:\s*ignore\s*(?:#.*)?$/ },
+  { name: "blanket noqa", re: /#\s*noqa\s*(?:#.*)?$/ },
+  { name: "blanket nolint", re: /\/\/\s*nolint\s*$/ },
+];
+
+/** Replaces quoted string bodies with spaces so code/comment scanners do not false-positive on string literals. */
+function maskStrings(line) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < line.length) { out += "  "; i++; continue; }
+      if (ch === quote) { quote = null; out += ch; continue; }
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function stripInlineComment(maskedLine) {
+  const idxJs = maskedLine.indexOf("//");
+  const idxPy = maskedLine.indexOf("#");
+  let cut = maskedLine.length;
+  if (idxJs !== -1 && idxJs < cut) cut = idxJs;
+  if (idxPy !== -1 && idxPy < cut) cut = idxPy;
+  return maskedLine.slice(0, cut);
+}
+
+function isCommentOnly(line) {
+  return /^\s*(?:\/\/|#|\/\*|\*)/.test(line);
+}
+
+/** Parses `git diff --unified=0` into per-file added/removed lines with 1-indexed line numbers. */
+function parseUnifiedDiff(diffText) {
+  const files = new Map();
+  let cur = null;
+  let newLine = 0;
+  let oldLine = 0;
+
+  for (const line of String(diffText ?? "").split(/\r?\n/)) {
+    if (line.startsWith("diff --git ")) {
+      cur = null;
+      continue;
+    }
+    if (line.startsWith("+++ ")) {
+      const target = line.slice(4).trim();
+      if (target === "/dev/null") {
+        if (cur) cur.isDeleted = true;
+        cur = null;
+        continue;
+      }
+      const file = target.replace(/^b\//, "").replace(/^"|"$/g, "");
+      cur = files.get(file) ?? { file, isNew: false, isDeleted: false, added: [], removed: [] };
+      files.set(file, cur);
+      continue;
+    }
+    if (line.startsWith("--- ")) {
+      const src = line.slice(4).trim();
+      if (src === "/dev/null") {
+        // Next +++ line will create the record; mark after seeing +++ via pendingNew.
+        files.set("__pending_new__", true);
+      }
+      continue;
+    }
+    if (cur && files.get("__pending_new__")) {
+      cur.isNew = true;
+      files.delete("__pending_new__");
+    }
+    if (line.startsWith("@@ ") && cur) {
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+      continue;
+    }
+    if (!cur) continue;
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      cur.added.push({ line: newLine++, text: line.slice(1) });
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      cur.removed.push({ line: oldLine++, text: line.slice(1) });
+    }
+  }
+  files.delete("__pending_new__");
+  return [...files.values()];
+}
+
+function listUntrackedFiles(root) {
+  const out = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!out) return [];
+  return out
+    .split("\0")
+    .filter(Boolean)
+    .map((f) => f.replace(/\\/g, "/"))
+    .filter((f) => !f.split("/").some((s) => SKIP_DIRS.has(s)));
+}
+
+function countAssertions(entries) {
+  let count = 0;
+  for (const { text } of entries) {
+    if (!text || isCommentOnly(text)) continue;
+    const code = stripInlineComment(maskStrings(text));
+    const matches = code.match(ASSERTION_RE);
+    if (matches) count += matches.length;
+  }
+  return count;
+}
+
+const MUTATION_OPS = [
+  { from: "===", to: "!==", re: /===/g },
+  { from: "!==", to: "===", re: /!==/g },
+  { from: "==", to: "!=", re: /(?<![=!<>])==(?!=)/g },
+  { from: "!=", to: "==", re: /(?<![=!<>])!=(?!=)/g },
+  { from: ">=", to: "<", re: />=/g },
+  { from: "<=", to: ">", re: /<=/g },
+  { from: "&&", to: "||", re: /&&/g },
+  { from: "||", to: "&&", re: /\|\|/g },
+  { from: "return true", to: "return false", re: /\breturn\s+true\b/g },
+  { from: "return false", to: "return true", re: /\breturn\s+false\b/g },
+];
+
+function findLineMutation(lineText) {
+  if (!lineText || lineText.includes(IGNORE_MARKER) || isCommentOnly(lineText)) return null;
+  if (/^\s*(?:import|export\s+\*|from\s+\S+\s+import|package\s+|const\s+\w+\s*=\s*require\b)/.test(lineText)) return null;
+  const code = stripInlineComment(maskStrings(lineText));
+  for (const op of MUTATION_OPS) {
+    op.re.lastIndex = 0;
+    const m = op.re.exec(code);
+    if (!m) continue;
+    const idx = m.index;
+    const len = m[0].length;
+    const mutatedLine = `${lineText.slice(0, idx)}${op.to}${lineText.slice(idx + len)}`;
+    if (mutatedLine !== lineText) return { from: m[0], to: op.to, mutatedLine };
+  }
+  return null;
+}
+
+async function runProjectCheck(root, checkConfig, env = {}) {
+  const cmd = (windows && checkConfig.windows) || checkConfig.command;
+  const limit = Math.min(Math.max(5, Number(checkConfig.timeoutSeconds) || 600), 120);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-mutate-"));
+  const files = ["out", "err"].map((n) => path.join(tmpDir, n));
+  const handles = files.map((f) => fs.openSync(f, "w"));
+  const childEnv = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", CLAUDE_PROJECT_DIR: root, ...env };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const child = spawn(cmd, {
+    cwd: root,
+    shell: true,
+    stdio: ["ignore", ...handles],
+    detached: !windows,
+    windowsHide: true,
+    env: childEnv,
+  });
+  const kill = (sig) => {
+    if (!child.pid) return;
+    if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+    else try { process.kill(-child.pid, sig); } catch { /* gone */ }
+  };
+  try {
+    const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (c) => resolve(c ?? 1)); });
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve("late"), limit * 1000); });
+    const code = await Promise.race([exit, late]);
+    clearTimeout(timer);
+    if (code === "late") {
+      kill("SIGTERM");
+      await Promise.race([exit, new Promise((r) => setTimeout(r, 1500))]);
+      kill("SIGKILL");
+      return { passed: false, timedOut: true };
+    }
+    return { passed: code === 0, timedOut: false };
+  } finally {
+    for (const h of handles) { try { fs.closeSync(h); } catch { /* closed */ } }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
+  }
+}
+
+function replaceLinePreservingEol(originalText, lineNumber, replacement) {
+  const parts = originalText.split(/(\r?\n)/);
+  const targetIdx = (lineNumber - 1) * 2;
+  if (targetIdx < 0 || targetIdx >= parts.length) return null;
+  parts[targetIdx] = replacement;
+  return parts.join("");
+}
+
+function validateConfig(cfg) {
+  if (cfg === undefined || cfg === null || cfg === false) return null;
+  if (typeof cfg !== "object" || Array.isArray(cfg)) return "testIntegrity must be an object or false";
+  if (cfg.maxMutants !== undefined && (!Number.isInteger(cfg.maxMutants) || cfg.maxMutants < 1 || cfg.maxMutants > 20)) {
+    return "testIntegrity.maxMutants must be an integer between 1 and 20";
+  }
+  if (cfg.minKillRate !== undefined && (typeof cfg.minKillRate !== "number" || !Number.isFinite(cfg.minKillRate) || cfg.minKillRate < 0 || cfg.minKillRate > 1)) {
+    return "testIntegrity.minKillRate must be a number between 0 and 1";
+  }
+  if (cfg.ignore !== undefined && (!Array.isArray(cfg.ignore) || cfg.ignore.some((p) => typeof p !== "string" || !p.trim()))) {
+    return "testIntegrity.ignore must be an array of non-empty glob strings";
+  }
+  return null;
+}
+
+/** Runs anti-reward-hacking diff integrity checks and optional diff-scoped mutation probing. */
+export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, maxMutants = null, env = {} } = {}) {
+  const root = projectRoot(dir);
+  const config = readConfig(root);
+  if (config.error) return { status: "error", error: config.error, violations: [] };
+  if (config.testIntegrity === false) return { status: "empty", violations: [] };
+
+  const cfgErr = validateConfig(config.testIntegrity);
+  if (cfgErr) return { status: "error", error: cfgErr, violations: [] };
+
+  const cfg = config.testIntegrity && typeof config.testIntegrity === "object" ? config.testIntegrity : {};
+  const forbidWeakening = cfg.forbidWeakening !== false;
+  const forbidSuppressions = cfg.forbidSuppressions !== false;
+  const doMutate = Boolean(mutate || cfg.mutate === true);
+  const mutantCap = Math.min(20, Math.max(1, Number(maxMutants ?? cfg.maxMutants ?? 6)));
+  const minKillRate = cfg.minKillRate ?? 0.5;
+  const isIgnored = matcher(cfg.ignore ?? []);
+
+  const diffOut = git(root, ["diff", "--unified=0", "--no-color", base, "--", "."]);
+  if (diffOut === null) {
+    return { status: "error", error: `git diff failed for base "${base}"`, violations: [] };
+  }
+  const records = parseUnifiedDiff(diffOut);
+  const trackedSet = new Set(records.map((r) => r.file));
+
+  for (const rel of listUntrackedFiles(root)) {
+    if (trackedSet.has(rel) || isIgnored(rel)) continue;
+    const full = path.join(root, rel);
+    let body;
+    try {
+      const st = fs.statSync(full);
+      if (!st.isFile() || st.size > (1 << 20)) continue;
+      body = fs.readFileSync(full, "utf8");
+    } catch { continue; }
+    const added = body.split(/\r?\n/).map((text, idx) => ({ line: idx + 1, text }));
+    records.push({ file: rel, isNew: true, isDeleted: false, added, removed: [] });
+  }
+
+  const violations = [];
+  const mutableCandidatesByFile = [];
+
+  for (const rec of records) {
+    if (rec.isDeleted || isIgnored(rec.file)) continue;
+    if (rec.file.split("/").some((s) => SKIP_DIRS.has(s))) continue;
+    const isTest = TEST_FILE_RE.test(rec.file);
+
+    for (const { line, text } of rec.added) {
+      if (!text || text.includes(IGNORE_MARKER)) continue;
+      const masked = maskStrings(text);
+      if (isTest && forbidWeakening) {
+        const codeOnly = stripInlineComment(masked);
+        if (SKIP_CALL_RE.test(codeOnly)) {
+          violations.push({
+            rule: "test-skip-added",
+            file: rec.file,
+            line,
+            message: `${rec.file}:${line} introduces skipped/focused test directive`,
+          });
+        }
+        if (!rec.isNew && COMMENTED_ASSERT_RE.test(text)) {
+          violations.push({
+            rule: "test-assertion-weakened",
+            file: rec.file,
+            line,
+            message: `${rec.file}:${line} comments out an assertion`,
+          });
+        }
+      }
+      if (forbidSuppressions) {
+        for (const sup of BLANKET_SUPPRESSION_RES) {
+          if (sup.re.test(masked)) {
+            violations.push({
+              rule: "lint-suppression-added",
+              file: rec.file,
+              line,
+              message: `${rec.file}:${line} adds blanket suppression (${sup.name})`,
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    if (isTest && forbidWeakening && !rec.isNew) {
+      const removedCount = countAssertions(rec.removed);
+      const addedCount = countAssertions(rec.added);
+      if (removedCount > 0 && addedCount < removedCount) {
+        violations.push({
+          rule: "test-assertion-weakened",
+          file: rec.file,
+          line: rec.added[0]?.line ?? rec.removed[0]?.line ?? 1,
+          message: `${rec.file} reduces assertion count from ${removedCount} removed to ${addedCount} added`,
+        });
+      }
+    }
+
+    if (doMutate && !isTest && MUTABLE_SOURCE_RE.test(rec.file)) {
+      const fileMutants = [];
+      for (const { line, text } of rec.added) {
+        const mut = findLineMutation(text);
+        if (mut) fileMutants.push({ file: rec.file, line, ...mut });
+      }
+      if (fileMutants.length) mutableCandidatesByFile.push(fileMutants);
+    }
+  }
+
+  let mutation = null;
+  if (doMutate) {
+    if (!config.check || config.check === false || !config.check.command) {
+      mutation = { tested: 0, killed: 0, survived: 0, killRate: 1, skipped: "no check command" };
+    } else {
+      // Round-robin pick up to mutantCap mutants across changed source files for breadth.
+      const picked = [];
+      let round = 0;
+      while (picked.length < mutantCap) {
+        let addedAny = false;
+        for (const list of mutableCandidatesByFile) {
+          if (round < list.length && picked.length < mutantCap) {
+            picked.push(list[round]);
+            addedAny = true;
+          }
+        }
+        if (!addedAny) break;
+        round++;
+      }
+
+      let killed = 0;
+      const survivors = [];
+      for (const m of picked) {
+        const full = path.join(root, m.file);
+        if (!fs.existsSync(full)) continue;
+        const originalBuf = fs.readFileSync(full);
+        const originalText = originalBuf.toString("utf8");
+        const mutatedText = replaceLinePreservingEol(originalText, m.line, m.mutatedLine);
+        if (mutatedText === null || mutatedText === originalText) continue;
+
+        let restored = false;
+        const restore = () => {
+          if (restored) return;
+          restored = true;
+          try { fs.writeFileSync(full, originalBuf); } catch { /* best-effort */ }
+        };
+        const onSig = () => { restore(); process.exit(1); };
+        process.on("SIGINT", onSig);
+        process.on("SIGTERM", onSig);
+        try {
+          fs.writeFileSync(full, Buffer.from(mutatedText, "utf8"));
+          const res = await runProjectCheck(root, config.check, env);
+          if (res.passed) survivors.push(m);
+          else killed++;
+        } finally {
+          restore();
+          process.off("SIGINT", onSig);
+          process.off("SIGTERM", onSig);
+        }
+      }
+
+      const tested = killed + survivors.length;
+      const killRate = tested ? Number((killed / tested).toFixed(3)) : 1;
+      mutation = { tested, killed, survived: survivors.length, killRate };
+      if (tested > 0 && killRate < minKillRate) {
+        for (const s of survivors) {
+          violations.push({
+            rule: "mutation-survived",
+            file: s.file,
+            line: s.line,
+            message: `${s.file}:${s.line} mutant (${s.from} -> ${s.to}) survived the project check (kill rate ${Math.round(killRate * 100)}% < ${Math.round(minKillRate * 100)}%)`,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    status: violations.length ? "fail" : "pass",
+    violations,
+    ...(mutation ? { mutation } : {}),
+  };
+}
+
+async function runCli() {
+  const { values: v } = parseArgs({
+    options: {
+      dir: { type: "string" },
+      base: { type: "string", default: "HEAD" },
+      mutate: { type: "boolean" },
+      "max-mutants": { type: "string" },
+      json: { type: "boolean" },
+    },
+  });
+  const res = await checkTestIntegrity(v.dir ? path.resolve(v.dir) : undefined, {
+    base: v.base,
+    mutate: Boolean(v.mutate),
+    maxMutants: v["max-mutants"] ? Number(v["max-mutants"]) : null,
+  });
+  if (v.json) {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  } else if (res.status === "error") {
+    process.stderr.write(`bieber-forge test-integrity error: ${res.error}\n`);
+  } else if (res.status === "fail") {
+    process.stderr.write(`bieber-forge test-integrity failed (${res.violations.length} violation${res.violations.length === 1 ? "" : "s"}):\n`);
+    for (const x of res.violations) process.stderr.write(`- [${x.rule}] ${x.message}\n`);
+  } else if (res.status === "pass") {
+    const m = res.mutation ? ` (mutants: ${res.mutation.killed}/${res.mutation.tested} killed)` : "";
+    process.stdout.write(`bieber-forge test-integrity: pass${m}\n`);
+  }
+  if (res.status === "error") process.exit(1);
+  if (res.status === "fail") process.exit(2);
+  process.exit(0);
+}
+
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
+  runCli().catch((e) => { process.stderr.write(`bieber-forge test-integrity error: ${e.message}\n`); process.exit(1); });
+}
