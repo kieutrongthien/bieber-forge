@@ -11,6 +11,7 @@
 //     --check-timeout <seconds>       default 600
 //     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
 //     --handoff on|off                enable or disable PreCompact snapshot and SessionStart handoff digest
+//     --guard on|off                  enable or disable PreToolUse security guard (default: on)
 //     --holdout external|off          configure external holdout scenarios (default) or disable them
 //     --holdout-dir <path>            opt-in repo holdout folder (e.g. .forge-holdouts), guarded by deny rules
 //     --format "ts,vue=prettier --write {file}"      repeatable
@@ -26,7 +27,7 @@ import { covered, envFiles } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -46,7 +47,7 @@ const holdoutRules = (d) => {
 };
 
 const hook = (file, timeout, ...args) => ({ type: "command", command: "node", args: [`\${CLAUDE_PROJECT_DIR}/.claude/hooks/${file}`, ...args], timeout });
-const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format|handoff)\.mjs$/.test(h.args?.[0] ?? "");
+const isOurs = (h) => h.command === "node" && /\/\.claude\/hooks\/forge-(check|format|handoff|guard)\.mjs$/.test(h.args?.[0] ?? "");
 
 /** Rewrites only our hooks. Everything else in the settings keeps its place. */
 function setHooks(settings, wanted) {
@@ -100,7 +101,7 @@ main(() => {
   const flag = { type: "boolean" };
   const { values: v } = parseArgs({ options: {
     dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-    handoff: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
+    handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, "no-attribution": flag, "dry-run": flag,
   } });
   const dir = path.resolve(v.dir);
   const dry = Boolean(v["dry-run"]);
@@ -131,6 +132,12 @@ main(() => {
     if (v.handoff === "off") forge.handoff = false;
     else if (personal && before.shared?.handoff === false) forge.handoff = true;
     else delete forge.handoff;
+  }
+  if (v.guard !== undefined) {
+    if (!["on", "off"].includes(v.guard)) throw new Error("--guard must be on or off");
+    if (v.guard === "off") forge.guard = false;
+    else if (personal && before.shared?.guard === false) forge.guard = true;
+    else delete forge.guard;
   }
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
@@ -174,6 +181,7 @@ main(() => {
     ];
     if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
     if (active.handoff !== false) wanted.push(["PreCompact", null, hook("forge-handoff.mjs", 30, "--precompact")]);
+    if (active.guard !== false) wanted.push(["PreToolUse", "Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
     const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
     setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
