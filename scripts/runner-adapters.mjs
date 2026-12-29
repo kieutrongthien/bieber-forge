@@ -39,7 +39,7 @@ export const REVIEW_SCHEMA = {
   },
 };
 
-const QUOTA_PATTERNS = /rate[_\s-]*limit|quota[_\s-]*exceeded|insufficient[_\s-]*quota|usage[_\s-]*limit|hit your.*limit|overloaded[_\s-]*error|\b429\b|too many requests|capacity exhausted/i;
+const QUOTA_PATTERNS = /rate[_\s-]*limit|quota[_\s-]*exceeded|insufficient[_\s-]*quota|usage[_\s-]*limit|hit your.*limit|overloaded[_\s-]*error|resource[_\s-]*exhausted|\b429\b|too many requests|capacity exhausted/i;
 
 /** Returns true when a runner error string indicates quota/rate-limit/capacity exhaustion. */
 export function isQuotaError(errorText) {
@@ -246,6 +246,73 @@ export function parseCodexJsonl(stdout, lastMessageText, r, seconds) {
   };
 }
 
+function parseTrailingJson(stdout) {
+  const raw = String(stdout ?? "").trim();
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { /* scan for trailing JSON object */ }
+  const lines = raw.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const candidate = lines.slice(i).join("\n").trim();
+    if (!candidate.startsWith("{")) continue;
+    try { return JSON.parse(candidate); } catch { /* keep scanning upward */ }
+  }
+  return null;
+}
+
+/** Parses `gemini -p "" --output-format json` stdout (supports both flat `stats` and nested `stats.models` shapes). */
+export function parseGeminiJson(stdout, r, seconds) {
+  const parsed = parseTrailingJson(stdout);
+  const tokens = { input: 0, cachedInput: 0, output: 0 };
+  const st = parsed?.stats;
+  if (st && typeof st === "object") {
+    if (st.models && typeof st.models === "object") {
+      for (const m of Object.values(st.models)) {
+        const t = m?.tokens;
+        if (!t || typeof t !== "object") continue;
+        tokens.input += Number(t.prompt ?? t.input ?? 0) || 0;
+        tokens.cachedInput += Number(t.cached ?? t.cachedInput ?? 0) || 0;
+        tokens.output += Number(t.candidates ?? t.output ?? 0) || 0;
+      }
+    } else {
+      tokens.input = Number(st.promptTokens ?? st.inputTokens ?? 0) || 0;
+      tokens.cachedInput = Number(st.cachedTokens ?? st.cachedInputTokens ?? 0) || 0;
+      tokens.output = Number(st.responseTokens ?? st.outputTokens ?? 0) || 0;
+    }
+  }
+  const text = String(parsed?.response ?? "");
+  const parsedErr = parsed?.error
+    ? (typeof parsed.error === "string" ? parsed.error : (parsed.error.message || JSON.stringify(parsed.error)))
+    : null;
+  const errMsg = r.error?.message || parsedErr || (r.status !== 0 ? (r.stderr || text || "gemini failed") : (!parsed ? "invalid gemini JSON output" : null));
+  return {
+    usd: 0,
+    seconds,
+    tokens,
+    text,
+    error: errMsg ? String(errMsg).slice(0, 400) : null,
+  };
+}
+
+function stripJsonFence(raw) {
+  const s = String(raw ?? "").trim();
+  const fenced = s.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
+  return fenced ? fenced[1].trim() : s;
+}
+
+function boundedGitDiff(cwd, baseCommit, maxBytes = 24576) {
+  const ref = baseCommit || "HEAD~1";
+  const r = spawnSync("git", ["--no-optional-locks", "-c", "core.quotePath=false", "diff", "--no-color", ref, "--", "."], {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 1 << 24,
+  });
+  if (r.status !== 0 || !r.stdout) return "";
+  const out = r.stdout;
+  if (Buffer.byteLength(out, "utf8") <= maxBytes) return out;
+  return `${out.slice(0, maxBytes)}\n... [diff truncated at ${maxBytes} bytes]`;
+}
+
 /** Validates structured JSON review output first; falls back to strict anchored text line only if structured output is null. */
 export function parseReviewVerdict(structuredOutput, rawText) {
   if (structuredOutput !== null && structuredOutput !== undefined) {
@@ -273,11 +340,16 @@ export function parseReviewVerdict(structuredOutput, rawText) {
   return { ready, findings: ready ? "" : text.slice(-2000) };
 }
 
-const buildReviewerPrompt = ({ slice, baseCommit }) => [
-  `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
-  "Do not modify any files.",
-  'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings (use null for file when a finding is not file-specific).',
-].join("\n\n");
+const buildReviewerPrompt = ({ slice, baseCommit, contextMap = "", embeddedDiff = "" }) => {
+  const parts = [
+    `Review finished Slice ${slice.id} (${slice.goal}) independently against ${baseCommit || "HEAD~1"} using bieber-forge:reviewer 5-dimension criteria (goal, safety, architecture, ui, proof).`,
+    "Do not modify any files.",
+    'Return JSON matching the required schema with verdict "ready" or "not_ready", a short summary, and blockingFindings (use null for file when a finding is not file-specific).',
+  ];
+  if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
+  if (embeddedDiff) parts.push(`## Git Diff (${baseCommit || "HEAD~1"}..working-tree)\n\n\`\`\`diff\n${embeddedDiff}\n\`\`\``);
+  return parts.join("\n\n");
+};
 
 /** Claude Code CLI RunnerAdapter (supports --json-schema for structured reviews). */
 export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
@@ -298,19 +370,20 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
     const r = await spawnBinAsync(resolved, args, {
       cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, env, signal,
     });
-    if (r.aborted) return { runtime: "claude", usd: 0, seconds: (Date.now() - started) / 1000, text: "", structuredOutput: null, error: "aborted", aborted: true };
-    return { runtime: "claude", ...parseClaudeResult(r, (Date.now() - started) / 1000) };
+    if (r.aborted) return { runtime: "claude", model: targetModel, usd: 0, seconds: (Date.now() - started) / 1000, text: "", structuredOutput: null, error: "aborted", aborted: true };
+    return { runtime: "claude", model: targetModel, ...parseClaudeResult(r, (Date.now() - started) / 1000) };
   };
 
   return {
     name: "claude",
-    runSlice: ({ dir, prompt, maxUsd, signal }) => invoke(dir, prompt, model, maxUsd, permissionMode, null, signal),
-    runReviewer: async ({ dir, slice, baseCommit, maxUsd, signal }) => {
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
-      if (res.aborted) return { runtime: "claude", ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "claude", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
+    runSlice: ({ dir, prompt, maxUsd, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel || model, maxUsd, permissionMode, null, signal),
+    runReviewer: async ({ dir, slice, baseCommit, maxUsd, model: overrideModel, contextMap, signal }) => {
+      const targetModel = overrideModel || reviewerModel;
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
+      if (res.aborted) return { runtime: "claude", model: targetModel, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
+      if (res.error) return { runtime: "claude", model: targetModel, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
       const verdict = parseReviewVerdict(res.structuredOutput, res.text);
-      return { runtime: "claude", ...verdict, usd: res.usd, seconds: res.seconds, error: null };
+      return { runtime: "claude", model: targetModel, ...verdict, usd: res.usd, seconds: res.seconds, error: null };
     },
   };
 }
@@ -340,9 +413,9 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
         cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, signal,
         env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
       });
-      if (r.aborted) return { runtime: "codex", usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
+      if (r.aborted) return { runtime: "codex", model: targetModel || null, usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
       const lastMsg = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
-      return { runtime: "codex", ...parseCodexJsonl(r.stdout, lastMsg, r, (Date.now() - started) / 1000) };
+      return { runtime: "codex", model: targetModel || null, ...parseCodexJsonl(r.stdout, lastMsg, r, (Date.now() - started) / 1000) };
     } finally {
       try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
     }
@@ -350,60 +423,125 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
 
   return {
     name: "codex",
-    runSlice: ({ dir, prompt, signal }) => invoke(dir, prompt, model, sandbox, null, signal),
-    runReviewer: async ({ dir, slice, baseCommit, signal }) => {
-      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel || model, "read-only", REVIEW_SCHEMA, signal);
-      if (res.aborted) return { runtime: "codex", ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
-      if (res.error) return { runtime: "codex", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
+    runSlice: ({ dir, prompt, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel ?? model, sandbox, null, signal),
+    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, signal }) => {
+      const targetModel = overrideModel ?? reviewerModel ?? model;
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap }), targetModel, "read-only", REVIEW_SCHEMA, signal);
+      if (res.aborted) return { runtime: "codex", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
+      if (res.error) return { runtime: "codex", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
       let structured = null;
-      try { if (res.text.trim().startsWith("{")) structured = JSON.parse(res.text); } catch { /* fallback to parser */ }
-      const verdict = parseReviewVerdict(structured, res.text);
-      return { runtime: "codex", ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
+      const cleanText = stripJsonFence(res.text);
+      try { if (cleanText.startsWith("{")) structured = JSON.parse(cleanText); } catch { /* fallback to parser */ }
+      const verdict = parseReviewVerdict(structured, cleanText);
+      return { runtime: "codex", model: targetModel || null, ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
     },
   };
 }
 
-/** Wraps primary + optional fallback adapter (plus cross-model reviewer) with automatic quota failover. */
-export function createFailoverAdapter({ primary, fallback = null, reviewerPrimary = null, reviewerFallback = undefined }) {
+/** Google Gemini CLI RunnerAdapter (`gemini -p "" --output-format json --approval-mode ...`). */
+export function createGeminiAdapter({ model = null, reviewerModel = null, approvalMode = "yolo", reviewerApprovalMode = "plan", timeoutMs = 1800000 } = {}) {
+  const invoke = async (cwd, prompt, targetModel, modeFlag, signal = null) => {
+    const started = Date.now();
+    const resolved = resolveBin("GEMINI_BIN", "gemini");
+    const args = ["-p", "", "--output-format", "json", "--approval-mode", modeFlag];
+    if (targetModel) args.push("-m", targetModel);
+    const r = await spawnBinAsync(resolved, args, {
+      cwd,
+      input: prompt,
+      timeout: timeoutMs,
+      maxBuffer: 1 << 27,
+      signal,
+      env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+    });
+    if (r.aborted) return { runtime: "gemini", model: targetModel || null, usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
+    return { runtime: "gemini", model: targetModel || null, ...parseGeminiJson(r.stdout, r, (Date.now() - started) / 1000) };
+  };
+
+  return {
+    name: "gemini",
+    runSlice: ({ dir, prompt, model: overrideModel, signal }) => invoke(dir, prompt, overrideModel ?? model, approvalMode, signal),
+    runReviewer: async ({ dir, slice, baseCommit, model: overrideModel, contextMap, signal }) => {
+      const targetModel = overrideModel ?? reviewerModel ?? model;
+      const embeddedDiff = boundedGitDiff(dir, baseCommit);
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit, contextMap, embeddedDiff }), targetModel, reviewerApprovalMode, signal);
+      if (res.aborted) return { runtime: "gemini", model: targetModel || null, ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
+      if (res.error) return { runtime: "gemini", model: targetModel || null, ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
+      let structured = null;
+      const cleanText = stripJsonFence(res.text);
+      try { if (cleanText.startsWith("{")) structured = JSON.parse(cleanText); } catch { /* fallback to parser */ }
+      const verdict = parseReviewVerdict(structured, cleanText);
+      return { runtime: "gemini", model: targetModel || null, ...verdict, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: null };
+    },
+  };
+}
+
+/** Wraps primary + ordered fallback adapter chain (plus cross-model reviewer) with automatic quota failover and cross-runtime model stripping. */
+export function createFailoverAdapter({ primary, fallback = null, fallbacks = null, reviewerPrimary = null, reviewerFallback = undefined, reviewerFallbacks = undefined }) {
+  const dedupe = (list) => {
+    const seen = new Set();
+    const out = [];
+    for (const a of list) {
+      if (!a || seen.has(a)) continue;
+      seen.add(a);
+      out.push(a);
+    }
+    return out;
+  };
+  const sliceFallbacks = Array.isArray(fallbacks) ? fallbacks.filter(Boolean) : (fallback ? [fallback] : []);
+  const sliceChain = dedupe([primary, ...sliceFallbacks]);
+
   const revPrimary = reviewerPrimary || primary;
   const sameAsPrimary = revPrimary === primary || (Boolean(revPrimary?.name) && revPrimary.name === primary?.name);
-  const revFallback = reviewerFallback !== undefined
-    ? reviewerFallback
-    : (fallback ? (sameAsPrimary ? fallback : primary) : null);
+  let revFallbackList;
+  if (Array.isArray(reviewerFallbacks)) revFallbackList = reviewerFallbacks.filter(Boolean);
+  else if (reviewerFallback !== undefined) revFallbackList = reviewerFallback ? [reviewerFallback] : [];
+  else if (sliceFallbacks.length) revFallbackList = sameAsPrimary ? sliceFallbacks : [primary, ...sliceFallbacks];
+  else revFallbackList = [];
+  const revChain = dedupe([revPrimary, ...revFallbackList]);
+
+  const runChain = async (chain, method, ctx) => {
+    const firstAdapter = chain[0];
+    const firstName = firstAdapter?.name || "primary";
+    let totalUsd = 0;
+    let totalSeconds = 0;
+    const attempted = [];
+    let primaryError = null;
+
+    for (let i = 0; i < chain.length; i++) {
+      const adapter = chain[i];
+      const runtimeName = adapter.name || `runtime-${i}`;
+      // Strip primary-runtime model override when crossing into a different runtime adapter.
+      const callCtx = i > 0 && adapter.name !== firstAdapter.name && ctx && "model" in ctx
+        ? { ...ctx, model: undefined }
+        : ctx;
+      const res = await adapter[method](callCtx);
+      const effectiveRuntime = res?.runtime || runtimeName;
+      attempted.push(effectiveRuntime);
+      totalUsd += res?.usd ?? 0;
+      totalSeconds += res?.seconds ?? 0;
+
+      const stop = i === chain.length - 1 || res?.aborted || ctx?.signal?.aborted || !res?.error || !isQuotaError(res.error);
+      if (stop) {
+        if (i === 0) return { runtime: effectiveRuntime, ...res };
+        return {
+          ...res,
+          usd: totalUsd,
+          seconds: totalSeconds,
+          runtime: effectiveRuntime,
+          failoverFrom: firstName,
+          failoverTo: effectiveRuntime,
+          failoverChain: attempted,
+          primaryError,
+        };
+      }
+      if (i === 0) primaryError = res.error;
+    }
+    return { runtime: firstName, error: "no adapter available", usd: 0, seconds: 0 };
+  };
 
   return {
     name: primary.name || "primary",
-    async runSlice(ctx) {
-      const first = await primary.runSlice(ctx);
-      if (first?.aborted || ctx?.signal?.aborted || !first?.error || !fallback || !isQuotaError(first.error)) {
-        return { runtime: first?.runtime || primary.name || "primary", ...first };
-      }
-      const second = await fallback.runSlice(ctx);
-      return {
-        ...second,
-        usd: (first.usd ?? 0) + (second?.usd ?? 0),
-        seconds: (first.seconds ?? 0) + (second?.seconds ?? 0),
-        runtime: second?.runtime || fallback.name || "fallback",
-        failoverFrom: first.runtime || primary.name || "primary",
-        failoverTo: second?.runtime || fallback.name || "fallback",
-        primaryError: first.error,
-      };
-    },
-    async runReviewer(ctx) {
-      const first = await revPrimary.runReviewer(ctx);
-      if (first?.aborted || ctx?.signal?.aborted || !first?.error || !revFallback || !isQuotaError(first.error)) {
-        return { runtime: first?.runtime || revPrimary.name || "primary", ...first };
-      }
-      const second = await revFallback.runReviewer(ctx);
-      return {
-        ...second,
-        usd: (first.usd ?? 0) + (second?.usd ?? 0),
-        seconds: (first.seconds ?? 0) + (second?.seconds ?? 0),
-        runtime: second?.runtime || revFallback.name || "fallback",
-        failoverFrom: first.runtime || revPrimary.name || "primary",
-        failoverTo: second?.runtime || revFallback.name || "fallback",
-        primaryError: first.error,
-      };
-    },
+    runSlice: (ctx) => runChain(sliceChain, "runSlice", ctx),
+    runReviewer: (ctx) => runChain(revChain, "runReviewer", ctx),
   };
 }
