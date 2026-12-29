@@ -1,9 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Bieber Kieu
 
-// Deterministic parser for docs/roadmap.md (or .claude/roadmap.md). Zero dependencies.
+// Deterministic parser and updater for docs/roadmap.md (or .claude/roadmap.md). Zero dependencies.
+import fs from "node:fs";
+
 const stripMd = (cell) => cell.trim().replace(/^[`*\s]+|[`*\s]+$/g, "");
 const normStatus = (raw) => stripMd(raw).toLowerCase().replace(/[\s-]+/g, "_");
+const EMPTY_TOKEN = /^(?:|-|—|–|none|n\/a|null)$/i;
+
+function parseListCell(raw) {
+  const clean = stripMd(raw);
+  if (EMPTY_TOKEN.test(clean)) return [];
+  return clean
+    .split(",")
+    .map((x) => stripMd(x))
+    .filter((x) => x && !EMPTY_TOKEN.test(x));
+}
+
+function splitTopLevelCommas(raw) {
+  const parts = [];
+  let cur = "";
+  let depth = 0;
+  for (const ch of raw) {
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+    if (ch === "," && depth === 0) { parts.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
+function parsePathsCell(raw) {
+  const stripTick = (s) => s.trim().replace(/^`+|`+$/g, "").trim();
+  const clean = stripTick(raw);
+  if (EMPTY_TOKEN.test(clean)) return [];
+  return splitTopLevelCommas(clean)
+    .map((x) => stripTick(x).replace(/\\/g, "/"))
+    .filter((x) => x && !EMPTY_TOKEN.test(x));
+}
 
 /** Parses a Bieber Forge roadmap Markdown document into structured Milestones and Slices. */
 export function parseRoadmap(markdown) {
@@ -57,10 +92,14 @@ export function parseRoadmap(markdown) {
     const id = stripMd(colExact(["slice", "slice id"]));
     if (!id) continue;
     const reqs = [...new Set(colIncludes("requirement").match(/\bREQ-\d+\b/g) ?? [])];
+    const depends = parseListCell(colExact(["depends", "depends on", "dependencies"]));
+    const paths = parsePathsCell(colExact(["paths", "path leases", "files", "scope"]));
     current.slices.push({
       id,
       goal: colIncludes("goal"),
       reqs,
+      depends,
+      paths,
       risk: stripMd(colIncludes("risk")).toLowerCase() || "medium",
       status: normStatus(colExact(["status"])) || "todo",
       demoCriteria: colIncludes("demo"),
@@ -69,16 +108,79 @@ export function parseRoadmap(markdown) {
   return { status, milestones };
 }
 
-/** Picks the next unfinished slice (in_progress before todo) in the target milestone (or first unfinished milestone). */
+/** Checks whether all declared dependencies of a slice are marked `done` across the roadmap. */
+export function depsSatisfied(slice, doneIds) {
+  return (slice.depends ?? []).every((dep) => doneIds.has(dep.toLowerCase()));
+}
+
+/** Picks the next runnable slice (in_progress before todo, respecting Depends) in the target milestone (or first unfinished milestone). */
 export function nextSlice(roadmap, milestoneId = null) {
+  const doneIds = new Set(
+    roadmap.milestones.flatMap((m) => m.slices.filter((s) => s.status === "done").map((s) => s.id.toLowerCase())),
+  );
   const list = milestoneId
     ? roadmap.milestones.filter((m) => m.id.toLowerCase() === milestoneId.toLowerCase())
     : roadmap.milestones;
-  for (const milestone of list) {
-    const inProgress = milestone.slices.find((s) => s.status === "in_progress");
-    if (inProgress) return { milestone, slice: inProgress };
-    const todo = milestone.slices.find((s) => s.status === "todo");
-    if (todo) return { milestone, slice: todo };
-  }
+  const target = milestoneId
+    ? list[0]
+    : list.find((m) => m.slices.some((s) => s.status !== "done"));
+  if (!target) return null;
+  const inProgress = target.slices.find((s) => s.status === "in_progress" && depsSatisfied(s, doneIds));
+  if (inProgress) return { milestone: target, slice: inProgress };
+  const todo = target.slices.find((s) => s.status === "todo" && depsSatisfied(s, doneIds));
+  if (todo) return { milestone: target, slice: todo };
   return null;
+}
+
+/** Deterministically updates the Status column of a single slice row in roadmap.md while preserving comments and EOLs. */
+export function markSliceStatus(roadmapPath, sliceId, newStatus) {
+  if (!fs.existsSync(roadmapPath)) return false;
+  const text = fs.readFileSync(roadmapPath, "utf8");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  let inComment = false;
+  let statusIdx = -1;
+  let sliceIdx = -1;
+  let ignoreTable = false;
+  let changed = false;
+
+  const lines = text.split(/\r?\n/).map((line) => {
+    if (inComment) {
+      if (line.includes("-->")) inComment = false;
+      return line;
+    }
+    if (/^\s*<!--/.test(line)) {
+      if (!line.includes("-->")) inComment = true;
+      return line;
+    }
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|")) {
+      statusIdx = -1;
+      sliceIdx = -1;
+      ignoreTable = false;
+      return line;
+    }
+    const hasTrailing = trimmed.endsWith("|");
+    const rawCells = trimmed.slice(1, hasTrailing ? -1 : undefined).split("|");
+    if (rawCells.every((c) => /^\s*:?-+:?\s*$/.test(c))) return line;
+    if (statusIdx === -1 && !ignoreTable) {
+      const headers = rawCells.map((c) => stripMd(c).toLowerCase());
+      sliceIdx = headers.findIndex((h) => h === "slice" || h === "slice id");
+      statusIdx = headers.findIndex((h) => h === "status");
+      if (sliceIdx === -1 || statusIdx === -1) ignoreTable = true;
+      return line;
+    }
+    if (ignoreTable) return line;
+    if (sliceIdx >= 0 && statusIdx >= 0 && rawCells.length > Math.max(sliceIdx, statusIdx)) {
+      if (stripMd(rawCells[sliceIdx]).toLowerCase() === sliceId.toLowerCase()) {
+        if (normStatus(rawCells[statusIdx]) !== normStatus(newStatus)) {
+          rawCells[statusIdx] = ` ${newStatus} `;
+          changed = true;
+          return `|${rawCells.join("|")}${hasTrailing ? "|" : ""}`;
+        }
+      }
+    }
+    return line;
+  });
+  if (changed) fs.writeFileSync(roadmapPath, lines.join(eol));
+  return changed;
 }

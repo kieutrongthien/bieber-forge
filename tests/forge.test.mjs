@@ -661,3 +661,46 @@ test("the hooks need nothing from this plugin", () => {
   }
 });
 
+test("audit v0.7: validates guard, testIntegrity, and ui configs and flags roadmap DAG cycles and unknown dependencies", () => {
+  const dir = project({
+    "AGENTS.md": "Read docs/roadmap.md when needed.\n",
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Depends | Status |\n| --- | --- | --- | --- |\n| S1.1 | A | S1.2 | todo |\n| S1.2 | B | S1.1 | todo |\n| S1.3 | C | S9.9 | todo |\n`,
+  });
+  apply(dir, "--mode", "shared", "--check", "true");
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "true" },
+      guard: { allowPaths: [123] },
+      testIntegrity: { maxMutants: 99 },
+      ui: { timeoutSeconds: 2 },
+    }),
+  });
+  const bad = audit(dir);
+  const codes = bad.findings.map((f) => f.code);
+  assert.ok(codes.includes("guard-config-invalid"), JSON.stringify(codes));
+  assert.ok(codes.includes("test-integrity-config-invalid"), JSON.stringify(codes));
+  assert.ok(codes.includes("ui-config-invalid"), JSON.stringify(codes));
+  assert.ok(codes.includes("roadmap-dag-cycle"), JSON.stringify(codes));
+  assert.ok(codes.includes("roadmap-dep-unknown"), JSON.stringify(codes));
+
+  // Valid configs + valid DAG clear all 5 errors.
+  put(dir, {
+    ".claude/forge.json": JSON.stringify({
+      version: 1,
+      mode: "shared",
+      check: { command: "true" },
+      guard: { secrets: true, exfiltration: true, allowPaths: ["tests/fixtures/**"] },
+      testIntegrity: { forbidWeakening: true, mutate: false, maxMutants: 6, minKillRate: 0.5 },
+      ui: { tokenFiles: ["src/tokens.css"], forbidRawColors: true, timeoutSeconds: 120 },
+    }),
+    "docs/roadmap.md": `# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Depends | Paths | Status |\n| --- | --- | --- | --- | --- |\n| S1.1 | A | - | src/a/** | todo |\n| S1.2 | B | S1.1 | src/b/** | todo |\n`,
+  });
+  const good = audit(dir);
+  const goodCodes = good.findings.map((f) => f.code);
+  for (const code of ["guard-config-invalid", "test-integrity-config-invalid", "ui-config-invalid", "roadmap-dag-cycle", "roadmap-dep-unknown"]) {
+    assert.ok(!goodCodes.includes(code), `unexpected ${code}: ${JSON.stringify(good.findings)}`);
+  }
+});
+

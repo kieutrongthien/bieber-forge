@@ -138,21 +138,26 @@ export function createLoopWorktree(repoDir, { milestone = "loop", branch = null 
   }
 
   const workDir = prefix ? path.join(wtRoot, prefix) : wtRoot;
-  const topRes = copyWorktreeIncludes(repoTop, wtRoot);
-  const subRes = prefix ? copyWorktreeIncludes(root, workDir) : { copiedFiles: [], skippedUnsafe: [] };
-  const topRelToWorkDir = topRes.copiedFiles.map((f) => path.relative(workDir, path.join(wtRoot, f)).split(path.sep).join("/"));
-  return {
-    worktreeDir: workDir,
-    worktreeRoot: wtRoot,
-    branch: targetBranch,
-    copiedFiles: [...new Set([...topRelToWorkDir, ...subRes.copiedFiles])],
-    skippedUnsafe: [...new Set([...topRes.skippedUnsafe, ...subRes.skippedUnsafe])],
-  };
+  try {
+    const topRes = copyWorktreeIncludes(repoTop, wtRoot);
+    const subRes = prefix ? copyWorktreeIncludes(root, workDir) : { copiedFiles: [], skippedUnsafe: [] };
+    const topRelToWorkDir = topRes.copiedFiles.map((f) => path.relative(workDir, path.join(wtRoot, f)).split(path.sep).join("/"));
+    return {
+      worktreeDir: workDir,
+      worktreeRoot: wtRoot,
+      branch: targetBranch,
+      copiedFiles: [...new Set([...topRelToWorkDir, ...subRes.copiedFiles])],
+      skippedUnsafe: [...new Set([...topRes.skippedUnsafe, ...subRes.skippedUnsafe])],
+    };
+  } catch (e) {
+    removeLoopWorktree(root, wtRoot, targetBranch);
+    throw e;
+  }
 }
 
-/** Commits a verified slice cleanly using Conventional Commits (never stages .claude/HANDOFF.md or copied include files, zero Co-Authored-By). */
+/** Commits a verified slice cleanly using Conventional Commits (scoped to current project dir, never staging .claude/HANDOFF.md or copied include files, zero Co-Authored-By). */
 export function commitSlice(worktreeDir, { sliceId, goal, excludePaths = [] }) {
-  spawnSync("git", ["add", "-A"], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
+  spawnSync("git", ["add", "-A", "--", "."], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
   const unstage = [".claude/HANDOFF.md", ...excludePaths];
   spawnSync("git", ["reset", "--", ...unstage], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
   const diff = spawnSync("git", ["diff", "--cached", "--quiet"], { cwd: worktreeDir, windowsHide: true });
@@ -169,11 +174,12 @@ export function commitSlice(worktreeDir, { sliceId, goal, excludePaths = [] }) {
   return { committed: true, hash: git(worktreeDir, "rev-parse", "HEAD") };
 }
 
-/** Rolls back uncommitted tracked + untracked files inside a worktree to `commitHash` while preserving .claude/HANDOFF.md. */
+/** Rolls back uncommitted tracked + untracked files inside a worktree to `commitHash` while preserving .claude/HANDOFF.md (including in monorepo subdirectories). */
 export function rollbackToCommit(worktreeDir, commitHash) {
   if (!commitHash) return;
+  const prefix = (git(worktreeDir, "rev-parse", "--show-prefix") ?? "").replace(/\\/g, "/");
   spawnSync("git", ["reset", "--hard", commitHash], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
-  spawnSync("git", ["clean", "-fd", "-e", ".claude/HANDOFF.md"], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
+  spawnSync("git", ["clean", "-fd", "-e", `/${prefix}.claude/HANDOFF.md`], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
 }
 
 /** Removes a worktree created by createLoopWorktree and optionally deletes its newly created branch. */
@@ -183,4 +189,86 @@ export function removeLoopWorktree(repoDir, worktreeDir, branch = null) {
   if (branch && !PROTECTED_BRANCHES.has(branch.toLowerCase())) {
     spawnSync("git", ["branch", "-D", branch], { cwd: repoDir, encoding: "utf8", windowsHide: true });
   }
+}
+
+/** Creates a short-lived worker worktree branched from `baseRef` (for parallel slice execution). */
+export function createWorkerWorktree(integrationDir, { sliceId, baseRef = "HEAD" } = {}) {
+  const root = path.resolve(integrationDir);
+  const commonRaw = git(root, "rev-parse", "--git-common-dir");
+  if (!commonRaw) throw new Error("--parallel requires a git repository.");
+  const commonDir = path.resolve(root, commonRaw);
+  const topRaw = git(root, "rev-parse", "--show-toplevel");
+  const repoTop = topRaw ? path.resolve(topRaw) : root;
+  const prefix = (git(root, "rev-parse", "--show-prefix") ?? "").replace(/\/$/, "");
+
+  const stamp = `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${crypto.randomBytes(3).toString("hex")}`;
+  const safeSlice = String(sliceId || "slice").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "slice";
+  const branch = `forge-worker/${safeSlice}-${stamp}`;
+  const wtRoot = path.join(commonDir, "forge", "worktrees", `worker-${safeSlice}-${stamp}`);
+  fs.mkdirSync(path.dirname(wtRoot), { recursive: true });
+  const r = spawnSync("git", ["worktree", "add", "-b", branch, wtRoot, baseRef], {
+    cwd: root,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (r.status !== 0) {
+    throw new Error(`Failed to create worker worktree for ${sliceId}: ${(r.stderr || r.stdout || r.error?.message || "git worktree add failed").trim()}`);
+  }
+  const workDir = prefix ? path.join(wtRoot, prefix) : wtRoot;
+  try {
+    const topRes = copyWorktreeIncludes(repoTop, wtRoot);
+    const subRes = prefix ? copyWorktreeIncludes(root, workDir) : { copiedFiles: [], skippedUnsafe: [] };
+    const topRelToWorkDir = topRes.copiedFiles.map((f) => path.relative(workDir, path.join(wtRoot, f)).split(path.sep).join("/"));
+    return {
+      worktreeDir: workDir,
+      worktreeRoot: wtRoot,
+      branch,
+      copiedFiles: [...new Set([...topRelToWorkDir, ...subRes.copiedFiles])],
+      skippedUnsafe: [...new Set([...topRes.skippedUnsafe, ...subRes.skippedUnsafe])],
+    };
+  } catch (e) {
+    removeLoopWorktree(root, wtRoot, branch);
+    throw e;
+  }
+}
+
+/** Lists cwd-relative POSIX paths changed since `baseRef` (working tree + untracked when headRef is null, or committed diff when headRef is set). */
+export function changedFilesBetween(repoDir, baseRef, headRef = null) {
+  const diffArgs = headRef
+    ? ["-c", "core.quotePath=false", "diff", "--relative", "--name-only", "-z", baseRef, headRef, "--", "."]
+    : ["-c", "core.quotePath=false", "diff", "--relative", "--name-only", "-z", baseRef, "--", "."];
+  const diffOut = git(repoDir, ...diffArgs) ?? "";
+  const untrackedOut = headRef ? "" : (git(repoDir, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", ".") ?? "");
+  const set = new Set();
+  for (const raw of `${diffOut}\0${untrackedOut}`.split("\0")) {
+    if (!raw) continue;
+    set.add(raw.replace(/\\/g, "/"));
+  }
+  return [...set];
+}
+
+/** Applies a worker commit onto `integrationDir` without committing yet, excluding metadata paths only if touched by the commit and aborting cleanly on conflict. */
+export function cherryPickCommit(integrationDir, commitHash, { excludePaths = [] } = {}) {
+  const r = spawnSync("git", ["cherry-pick", "--no-commit", commitHash], {
+    cwd: integrationDir,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (r.status !== 0) {
+    spawnSync("git", ["cherry-pick", "--abort"], { cwd: integrationDir, encoding: "utf8", windowsHide: true });
+    rollbackToCommit(integrationDir, "HEAD");
+    return { ok: false, conflict: true, error: (r.stderr || r.stdout || "cherry-pick conflict").trim() };
+  }
+  const stagedRaw = git(integrationDir, "-c", "core.quotePath=false", "diff", "--cached", "--relative", "--name-only", "-z") ?? "";
+  const stagedSet = new Set(stagedRaw.split("\0").filter(Boolean).map((f) => f.replace(/\\/g, "/")));
+  for (const rawRel of excludePaths) {
+    const rel = String(rawRel ?? "").replace(/\\/g, "/").replace(/^\.\/+/, "");
+    if (!rel || !stagedSet.has(rel)) continue;
+    spawnSync("git", ["reset", "HEAD", "--", rel], { cwd: integrationDir, encoding: "utf8", windowsHide: true });
+    const restore = spawnSync("git", ["checkout", "HEAD", "--", rel], { cwd: integrationDir, encoding: "utf8", windowsHide: true });
+    if (restore.status !== 0) {
+      try { fs.rmSync(path.join(integrationDir, rel), { force: true }); } catch { /* ignore */ }
+    }
+  }
+  return { ok: true, conflict: false, error: null };
 }

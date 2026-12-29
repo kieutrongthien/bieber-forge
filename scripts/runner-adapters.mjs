@@ -3,7 +3,7 @@
 
 // Multi-runtime CLI RunnerAdapters (Claude Code + OpenAI Codex) with structured JSON review
 // verdicts and automatic quota/rate-limit failover. Zero dependencies.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -109,10 +109,82 @@ export function buildCmdShellLine(bin, args) {
   return [quotedBin, ...args.map(escapeCmdArg)].join(" ");
 }
 
-function spawnBin({ bin, useShell, prefixArgs = [] }, args, options) {
-  const fullArgs = [...prefixArgs, ...args];
-  if (!useShell) return spawnSync(bin, fullArgs, options);
-  return spawnSync(buildCmdShellLine(bin, fullArgs), { ...options, shell: true });
+function killTree(pid, sig) {
+  if (!pid) return;
+  if (WINDOWS) spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
+  else try { process.kill(-pid, sig); } catch { /* gone */ }
+}
+
+function spawnBinAsync({ bin, useShell, prefixArgs = [] }, args, { cwd, input, env, timeout = 1800000, maxBuffer = 1 << 27, signal = null } = {}) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ status: null, stdout: "", stderr: "", error: new Error("aborted"), aborted: true });
+      return;
+    }
+    const fullArgs = [...prefixArgs, ...args];
+    const spawnOpts = {
+      cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: !WINDOWS,
+      windowsHide: true,
+      env,
+    };
+    const child = useShell
+      ? spawn(buildCmdShellLine(bin, fullArgs), { ...spawnOpts, shell: true })
+      : spawn(bin, fullArgs, spawnOpts);
+
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let aborted = false;
+    let errObj = null;
+
+    const finish = (status) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve({ status, stdout, stderr, error: errObj, aborted });
+    };
+
+    const terminate = (reason, isAbort) => {
+      if (isAbort) aborted = true;
+      if (!errObj) errObj = new Error(reason);
+      killTree(child.pid, "SIGTERM");
+      setTimeout(() => {
+        if (!settled) killTree(child.pid, "SIGKILL");
+      }, 1200).unref();
+      // Hard settle guard in case a detached grandchild keeps stdio pipes open after SIGKILL.
+      setTimeout(() => {
+        if (!settled) {
+          try { child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* ignore */ }
+          finish(null);
+        }
+      }, 3200).unref();
+    };
+
+    const onAbort = () => terminate("aborted", true);
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    const timer = timeout > 0 ? setTimeout(() => terminate(`timed out after ${timeout}ms`, false), timeout) : null;
+
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < maxBuffer) stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < maxBuffer) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (e) => {
+      if (!errObj) errObj = e;
+      finish(null);
+    });
+    child.on("close", (code) => finish(code));
+
+    try {
+      child.stdin.on("error", () => { /* child exited before reading stdin */ });
+      if (input !== undefined && input !== null) child.stdin.end(input, "utf8");
+      else child.stdin.end();
+    } catch { /* ignore */ }
+  });
 }
 
 /** Parses `claude -p --output-format json` spawn output while preserving cost on error exits. */
@@ -209,7 +281,7 @@ const buildReviewerPrompt = ({ slice, baseCommit }) => [
 
 /** Claude Code CLI RunnerAdapter (supports --json-schema for structured reviews). */
 export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", permissionMode = "acceptEdits", pluginDir = PLUGIN_ROOT, timeoutMs = 1800000 } = {}) {
-  const invoke = (cwd, prompt, targetModel, maxUsd, modeFlag, jsonSchema = null) => {
+  const invoke = async (cwd, prompt, targetModel, maxUsd, modeFlag, jsonSchema = null, signal = null) => {
     const started = Date.now();
     const resolved = resolveBin("CLAUDE_BIN", "claude");
     const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
@@ -223,17 +295,19 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
       "--plugin-dir", pluginDir,
     ];
     if (jsonSchema) args.push("--json-schema", JSON.stringify(jsonSchema));
-    const r = spawnBin(resolved, args, {
-      cwd, input: prompt, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs, env,
+    const r = await spawnBinAsync(resolved, args, {
+      cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, env, signal,
     });
+    if (r.aborted) return { runtime: "claude", usd: 0, seconds: (Date.now() - started) / 1000, text: "", structuredOutput: null, error: "aborted", aborted: true };
     return { runtime: "claude", ...parseClaudeResult(r, (Date.now() - started) / 1000) };
   };
 
   return {
     name: "claude",
-    runSlice: ({ dir, prompt, maxUsd }) => invoke(dir, prompt, model, maxUsd, permissionMode),
-    runReviewer: ({ dir, slice, baseCommit, maxUsd }) => {
-      const res = invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel, maxUsd, "plan", REVIEW_SCHEMA);
+    runSlice: ({ dir, prompt, maxUsd, signal }) => invoke(dir, prompt, model, maxUsd, permissionMode, null, signal),
+    runReviewer: async ({ dir, slice, baseCommit, maxUsd, signal }) => {
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel, maxUsd, "plan", REVIEW_SCHEMA, signal);
+      if (res.aborted) return { runtime: "claude", ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "claude", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, error: res.error };
       const verdict = parseReviewVerdict(res.structuredOutput, res.text);
       return { runtime: "claude", ...verdict, usd: res.usd, seconds: res.seconds, error: null };
@@ -243,7 +317,7 @@ export function createClaudeAdapter({ model = "sonnet", reviewerModel = "opus", 
 
 /** OpenAI Codex CLI RunnerAdapter (`codex exec - --sandbox ... --json --output-schema`). */
 export function createCodexAdapter({ model = null, reviewerModel = null, sandbox = "workspace-write", timeoutMs = 1800000 } = {}) {
-  const invoke = (cwd, prompt, targetModel, sandboxMode, schema = null) => {
+  const invoke = async (cwd, prompt, targetModel, sandboxMode, schema = null, signal = null) => {
     const started = Date.now();
     const resolved = resolveBin("CODEX_BIN", "codex");
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-codex-"));
@@ -262,10 +336,11 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
       ];
       if (targetModel) args.push("-m", targetModel);
       if (schemaPath) args.push("--output-schema", schemaPath);
-      const r = spawnBin(resolved, args, {
-        cwd, input: prompt, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 27, timeout: timeoutMs,
+      const r = await spawnBinAsync(resolved, args, {
+        cwd, input: prompt, timeout: timeoutMs, maxBuffer: 1 << 27, signal,
         env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
       });
+      if (r.aborted) return { runtime: "codex", usd: 0, seconds: (Date.now() - started) / 1000, text: "", error: "aborted", aborted: true };
       const lastMsg = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
       return { runtime: "codex", ...parseCodexJsonl(r.stdout, lastMsg, r, (Date.now() - started) / 1000) };
     } finally {
@@ -275,9 +350,10 @@ export function createCodexAdapter({ model = null, reviewerModel = null, sandbox
 
   return {
     name: "codex",
-    runSlice: ({ dir, prompt }) => invoke(dir, prompt, model, sandbox),
-    runReviewer: ({ dir, slice, baseCommit }) => {
-      const res = invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel || model, "read-only", REVIEW_SCHEMA);
+    runSlice: ({ dir, prompt, signal }) => invoke(dir, prompt, model, sandbox, null, signal),
+    runReviewer: async ({ dir, slice, baseCommit, signal }) => {
+      const res = await invoke(dir, buildReviewerPrompt({ slice, baseCommit }), reviewerModel || model, "read-only", REVIEW_SCHEMA, signal);
+      if (res.aborted) return { runtime: "codex", ready: false, findings: "aborted", usd: 0, seconds: res.seconds, error: "aborted", aborted: true };
       if (res.error) return { runtime: "codex", ready: false, findings: res.error, usd: res.usd, seconds: res.seconds, tokens: res.tokens, error: res.error };
       let structured = null;
       try { if (res.text.trim().startsWith("{")) structured = JSON.parse(res.text); } catch { /* fallback to parser */ }
@@ -299,7 +375,7 @@ export function createFailoverAdapter({ primary, fallback = null, reviewerPrimar
     name: primary.name || "primary",
     async runSlice(ctx) {
       const first = await primary.runSlice(ctx);
-      if (!first?.error || !fallback || !isQuotaError(first.error)) {
+      if (first?.aborted || ctx?.signal?.aborted || !first?.error || !fallback || !isQuotaError(first.error)) {
         return { runtime: first?.runtime || primary.name || "primary", ...first };
       }
       const second = await fallback.runSlice(ctx);
@@ -315,7 +391,7 @@ export function createFailoverAdapter({ primary, fallback = null, reviewerPrimar
     },
     async runReviewer(ctx) {
       const first = await revPrimary.runReviewer(ctx);
-      if (!first?.error || !revFallback || !isQuotaError(first.error)) {
+      if (first?.aborted || ctx?.signal?.aborted || !first?.error || !revFallback || !isQuotaError(first.error)) {
         return { runtime: first?.runtime || revPrimary.name || "primary", ...first };
       }
       const second = await revFallback.runReviewer(ctx);

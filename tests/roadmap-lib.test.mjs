@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { nextSlice, parseRoadmap } from "../scripts/roadmap-lib.mjs";
-import { ROOT } from "./helpers.mjs";
+import { markSliceStatus, nextSlice, parseRoadmap } from "../scripts/roadmap-lib.mjs";
+import { put, ROOT, temp } from "./helpers.mjs";
 
 test("parseRoadmap parses templates/files/roadmap.md (draft, M0 5-col, M1 6-col)", () => {
   const raw = fs.readFileSync(path.join(ROOT, "templates/files/roadmap.md"), "utf8");
@@ -112,4 +112,37 @@ Nothing here.
   assert.equal(r.milestones.length, 1, "### under ## Notes must NOT create a fake 0-slice milestone");
   assert.equal(r.milestones[0].slices.length, 1, "blank line between non-slice table and slice table must reset headers");
   assert.equal(r.milestones[0].slices[0].id, "S1.1");
+});
+
+test("parseRoadmap parses optional Depends and Paths columns, nextSlice honors Depends, and markSliceStatus updates status cleanly", () => {
+  const md = `# Roadmap
+Status: approved 2026-12-29
+
+## Milestones
+
+### M1 — Core
+
+| Slice | Goal | Requirements | Depends | Paths | Risk | Status | PO Demo Criteria |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S1.1 | Blocked on S1.2 | REQ-01 | S1.2 | src/a/** | medium | todo | A works |
+| S1.2 | Foundation | REQ-02 | none | src/b/**, tests/b/** | small | todo | B works |
+`;
+  const r = parseRoadmap(md);
+  assert.deepEqual(r.milestones[0].slices[0].depends, ["S1.2"]);
+  assert.deepEqual(r.milestones[0].slices[0].paths, ["src/a/**"]);
+  assert.deepEqual(r.milestones[0].slices[1].depends, []);
+  assert.deepEqual(r.milestones[0].slices[1].paths, ["src/b/**", "tests/b/**"]);
+  assert.equal(nextSlice(r, "M1").slice.id, "S1.2", "nextSlice must skip S1.1 until S1.2 is done");
+
+  const dir = temp("roadmap");
+  put(dir, { "roadmap.md": md });
+  const fp = path.join(dir, "roadmap.md");
+  assert.equal(markSliceStatus(fp, "S1.2", "done"), true);
+  const after = parseRoadmap(fs.readFileSync(fp, "utf8"));
+  assert.equal(after.milestones[0].slices[1].status, "done");
+  assert.equal(nextSlice(after, "M1").slice.id, "S1.1", "S1.1 becomes runnable once S1.2 is done");
+
+  // M3: nextSlice without milestoneId must NOT jump past a blocked unfinished milestone M1 into M2.
+  const blockedM1 = parseRoadmap(`# Roadmap\nStatus: approved\n## Milestones\n### M1 — Core\n| Slice | Goal | Status |\n| --- | --- | --- |\n| S1.1 | Blocked | blocked |\n### M2 — Later\n| Slice | Goal | Status |\n| --- | --- | --- |\n| S2.1 | Next | todo |\n`);
+  assert.equal(nextSlice(blockedM1, null), null, "nextSlice must stop at unfinished blocked milestone M1 instead of skipping to M2");
 });

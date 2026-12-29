@@ -11,8 +11,8 @@ Fork or clone the repository, change these files, and install from your copy.
 | How work is sized, built, crafted, and proven | [skills/work/SKILL.md](../skills/work/SKILL.md) and its [references](../skills/work/references/) |
 | Cross-session and cross-tool handoff baton | [skills/handoff/SKILL.md](../skills/handoff/SKILL.md) and [templates/hooks/forge-handoff.mjs](../templates/hooks/forge-handoff.mjs) |
 | Hidden PO holdouts & blind verification runner | [skills/holdout/SKILL.md](../skills/holdout/SKILL.md) and [templates/hooks/forge-holdout.mjs](../templates/hooks/forge-holdout.mjs) |
-| Deterministic architecture fitness rules | `"arch"` in `.claude/forge.json` and [templates/hooks/forge-arch.mjs](../templates/hooks/forge-arch.mjs) |
-| Fresh-context Ralph Loop, Claude/Codex failover, worktrees & telemetry | [scripts/factory-loop.mjs](../scripts/factory-loop.mjs), [scripts/runner-adapters.mjs](../scripts/runner-adapters.mjs), [scripts/worktree-lib.mjs](../scripts/worktree-lib.mjs), and [scripts/loop-report.mjs](../scripts/loop-report.mjs) |
+| Deterministic architecture, security, test integrity & UI gates | `"arch"`, `"guard"`, `"testIntegrity"`, `"ui"` in `.claude/forge.json` and [templates/hooks/](../templates/hooks/) |
+| Fresh-context Ralph Loop, parallel DAG merge queue, failover & telemetry | [scripts/factory-loop.mjs](../scripts/factory-loop.mjs), [scripts/dag-lib.mjs](../scripts/dag-lib.mjs), [scripts/runner-adapters.mjs](../scripts/runner-adapters.mjs), [scripts/worktree-lib.mjs](../scripts/worktree-lib.mjs), and [scripts/loop-report.mjs](../scripts/loop-report.mjs) |
 | How a release or a rollback goes | [skills/release/SKILL.md](../skills/release/SKILL.md). For one project, a release skill in its `.claude/skills/` wins |
 | Which plugins are reported as competing | `PROCESS_PLUGINS` in [scripts/audit.mjs](../scripts/audit.mjs) |
 | The generated files | [templates/files/](../templates/files/) |
@@ -29,7 +29,10 @@ Most changes belong in the project, not in the plugin. `AGENTS.md` and the proje
 - No rules at the start of a session: `"rules": false` in `.claude/forge.json`, or in `.claude/forge.local.json` for you alone. On one machine: the environment variable `BIEBER_FORGE=off`
 - No automatic handoff digest or `PreCompact` snapshot: `"handoff": false` in `.claude/forge.json` (or `apply.mjs --handoff off`)
 - Hidden holdout storage: external `~/.bieber-forge/holdouts/<project-id>/` by default (override root with `BIEBER_FORGE_HOLDOUT_HOME`), team-shared repo mode via `apply.mjs --holdout-dir .forge-holdouts`, or disable via `"holdout": false` (`apply.mjs --holdout off`)
-- Autonomous Ralph Loop: `node scripts/factory-loop.mjs --dir <project> --milestone M1 --worktree --runner claude --fallback codex --reviewer-runner codex --max-slices 5 --max-retries 2 --max-usd 10` (`--dry-run` previews planned slices; `node scripts/loop-report.mjs --dir <project> --all` summarizes First-Pass Yield and recurring failures)
+- `PreToolUse` security guard: enabled by default; disable with `"guard": false` (`apply.mjs --guard off`) or allow synthetic fixture files via `"guard": { "allowPaths": ["tests/fixtures/**"] }`
+- Anti-reward-hacking test integrity: active in `factory-loop.mjs` by default; pass `--mutate` (or `"testIntegrity": { "mutate": true, "maxMutants": 6, "minKillRate": 0.5 }`) for diff-scoped mutation probing, or `"testIntegrity": false` to disable
+- Mechanical UI craft gate: add `"ui": { "tokenFiles": ["src/styles/tokens.css"], "command": "npx playwright test" }` to `.claude/forge.json`
+- Autonomous Ralph Loop: `node scripts/factory-loop.mjs --dir <project> --milestone M1 --parallel 2 --runner claude --fallback codex --reviewer-runner codex --max-slices 5 --max-retries 2 --max-usd 10` (`--dry-run` previews parallel waves; `node scripts/loop-report.mjs --dir <project> --all` summarizes First-Pass Yield and recurring failures)
 - Architecture fitness rules: add `"arch": { "maxFileLines": 400, "noCycles": true, "layers": [{ "from": "src/domain/**", "forbid": ["src/infra/**"] }] }` to `.claude/forge.json`
 - No automatic start of `work`: write "Use `bieber-forge:work` only when I ask for it" into `AGENTS.md`
 
