@@ -2,7 +2,7 @@
 
 Status: draft
 
-<!-- Each Slice covers 1-2 sessions of vertical, end-to-end value and maps directly to REQ-xx IDs in project-brief.md. -->
+<!-- Each Slice covers 1-2 sessions of vertical, end-to-end value and maps directly to REQ-xx IDs in project-brief.md. Optional columns for parallel loops (`factory-loop.mjs --parallel N`): `Depends` (comma-separated Slice IDs) and `Paths` (disjoint path globs such as `src/api/**`). -->
 
 ## Milestones
 

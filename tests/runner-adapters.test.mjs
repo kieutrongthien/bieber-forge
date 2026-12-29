@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   REVIEW_SCHEMA,
   buildCmdShellLine,
+  createClaudeAdapter,
   createFailoverAdapter,
   escapeCmdArg,
   isQuotaError,
@@ -222,4 +223,59 @@ test("runner-adapters double-check regressions: cmd bin quoting with spaces, %~d
   // Malformed non-empty blockingFindings with empty message must still fail closed.
   const emptyMsg = parseReviewVerdict({ verdict: "ready", summary: "ok", blockingFindings: [{ dimension: "safety", file: null, message: "" }] }, "");
   assert.equal(emptyMsg.ready, false, "non-empty blockingFindings with empty message must fail closed");
+});
+
+test("createClaudeAdapter runs asynchronously (concurrent calls overlap) and aborts cleanly via AbortSignal", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "forge-async-adapter-"));
+  const oldBin = process.env.CLAUDE_BIN;
+  try {
+    const fakeJs = path.join(tmp, "fake-claude.mjs");
+    fs.writeFileSync(
+      fakeJs,
+      `const delay = Number(process.env.FAKE_DELAY_MS || 250);
+setTimeout(() => {
+  process.stdout.write(JSON.stringify({ total_cost_usd: 0.01, result: "ok", is_error: false }));
+}, delay);\n`,
+    );
+    let binPath;
+    if (process.platform === "win32") {
+      binPath = path.join(tmp, "fake-claude.cmd");
+      fs.writeFileSync(binPath, '@node "%~dp0\\fake-claude.mjs" %*\r\n');
+    } else {
+      binPath = path.join(tmp, "fake-claude.sh");
+      fs.writeFileSync(binPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
+    }
+    process.env.CLAUDE_BIN = binPath;
+    process.env.FAKE_DELAY_MS = "300";
+
+    const adapter = createClaudeAdapter();
+    const t0 = Date.now();
+    const [a, b] = await Promise.all([
+      adapter.runSlice({ dir: tmp, prompt: "one", maxUsd: 1 }),
+      adapter.runSlice({ dir: tmp, prompt: "two", maxUsd: 1 }),
+    ]);
+    const elapsed = Date.now() - t0;
+    assert.equal(a.error, null, a.error);
+    assert.equal(b.error, null, b.error);
+    // Two 300ms calls running concurrently must finish well under 550ms (sync would take >= 600ms).
+    assert.ok(elapsed < 560, `expected concurrent execution < 560ms, took ${elapsed}ms`);
+
+    // AbortSignal must cancel a slow child immediately and return aborted: true.
+    process.env.FAKE_DELAY_MS = "10000";
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 80);
+    const tAbort = Date.now();
+    const aborted = await adapter.runSlice({ dir: tmp, prompt: "cancel me", maxUsd: 1, signal: ac.signal });
+    const abortMs = Date.now() - tAbort;
+    assert.equal(aborted.aborted, true, JSON.stringify(aborted));
+    assert.ok(abortMs < 3000, `expected fast abort, took ${abortMs}ms`);
+  } finally {
+    if (oldBin === undefined) delete process.env.CLAUDE_BIN;
+    else process.env.CLAUDE_BIN = oldBin;
+    delete process.env.FAKE_DELAY_MS;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
