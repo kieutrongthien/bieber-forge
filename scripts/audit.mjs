@@ -6,8 +6,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { validateRoadmapDag } from "./dag-lib.mjs";
 import { covered, envFiles, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
+import { parseRoadmap } from "./roadmap-lib.mjs";
 
 const CODEX_LIMIT = 32 * 1024;
 const LINE_LIMIT = 200;
@@ -96,6 +98,21 @@ export function audit(dir) {
   if (archErr) {
     const archFile = forge.local?.arch !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
     add("error", "arch-config-invalid", archFile, `Invalid arch fitness config: ${archErr}.`, `Fix the arch section in ${archFile} (maxFileLines, noCycles, ignore, layers).`);
+  }
+  const guardErr = validateGuard(forge.config.guard);
+  if (guardErr) {
+    const guardFile = forge.local?.guard !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
+    add("error", "guard-config-invalid", guardFile, `Invalid guard config: ${guardErr}.`, `Fix the guard section in ${guardFile} (secrets, exfiltration, allowPaths).`);
+  }
+  const tiErr = validateTestIntegrity(forge.config.testIntegrity);
+  if (tiErr) {
+    const tiFile = forge.local?.testIntegrity !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
+    add("error", "test-integrity-config-invalid", tiFile, `Invalid testIntegrity config: ${tiErr}.`, `Fix the testIntegrity section in ${tiFile} (forbidWeakening, forbidSuppressions, mutate, maxMutants, minKillRate, ignore).`);
+  }
+  const uiErr = validateUi(forge.config.ui);
+  if (uiErr) {
+    const uiFile = forge.local?.ui !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
+    add("error", "ui-config-invalid", uiFile, `Invalid ui craft config: ${uiErr}.`, `Fix the ui section in ${uiFile} (include, ignore, tokenFiles, forbidRawColors, forbidAiSlop, requireA11y, requireReducedMotion, command, timeoutSeconds).`);
   }
   const hasStop = all.some((s) => (s.hooks?.Stop ?? []).length);
   const code = files.some((f) => /\.(ts|tsx|js|jsx|mjs|vue|php|java|kt|rs|go|py|cs|gd)$/.test(f) && !f.startsWith(".claude/"));
@@ -206,6 +223,12 @@ export function audit(dir) {
     const missingReqs = reqs.filter((id) => !new RegExp(`\\b${id}\\b`).test(roadmapText));
     if (missingReqs.length) add("warn", "roadmap-req-orphan", roadmap, `Brief requirement(s) not mapped in ${roadmap}: ${missingReqs.join(", ")}.`, `Map each requirement to a Slice or mark it deferred in ${roadmap}.`);
   }
+  if (roadmap) {
+    const parsedRoadmap = parseRoadmap(text(roadmap) ?? "");
+    for (const err of validateRoadmapDag(parsedRoadmap).errors) {
+      add("error", err.code, roadmap, `${err.message}.`, `Fix the Depends column in ${roadmap} so every dependency exists and forms an acyclic DAG.`);
+    }
+  }
 
   const indexFile = forge.mode === "personal"
     ? (exists(dir, "CLAUDE.local.md") ? "CLAUDE.local.md" : null)
@@ -294,6 +317,58 @@ function validateArch(arch) {
       }
       if (l.allow !== undefined && (!Array.isArray(l.allow) || l.allow.some((p) => typeof p !== "string" || !p.trim()))) return `layers[${i}].allow must be non-empty string[]`;
     }
+  }
+  return null;
+}
+
+/** Validates optional forge.json -> guard configuration. */
+function validateGuard(guard) {
+  if (guard === undefined || guard === null || guard === false || guard === true) return null;
+  if (typeof guard !== "object" || Array.isArray(guard)) return "guard must be an object or boolean";
+  for (const key of ["secrets", "exfiltration"]) {
+    if (guard[key] !== undefined && typeof guard[key] !== "boolean") return `guard.${key} must be a boolean`;
+  }
+  if (guard.allowPaths !== undefined && (!Array.isArray(guard.allowPaths) || guard.allowPaths.some((p) => typeof p !== "string" || !p.trim()))) {
+    return "guard.allowPaths must be an array of non-empty glob strings";
+  }
+  return null;
+}
+
+/** Validates optional forge.json -> testIntegrity configuration. */
+function validateTestIntegrity(cfg) {
+  if (cfg === undefined || cfg === null || cfg === false) return null;
+  if (typeof cfg !== "object" || Array.isArray(cfg)) return "testIntegrity must be an object or false";
+  for (const key of ["forbidWeakening", "forbidSuppressions", "mutate"]) {
+    if (cfg[key] !== undefined && typeof cfg[key] !== "boolean") return `testIntegrity.${key} must be a boolean`;
+  }
+  if (cfg.maxMutants !== undefined && (!Number.isInteger(cfg.maxMutants) || cfg.maxMutants < 1 || cfg.maxMutants > 20)) {
+    return "testIntegrity.maxMutants must be an integer between 1 and 20";
+  }
+  if (cfg.minKillRate !== undefined && (typeof cfg.minKillRate !== "number" || !Number.isFinite(cfg.minKillRate) || cfg.minKillRate < 0 || cfg.minKillRate > 1)) {
+    return "testIntegrity.minKillRate must be a number between 0 and 1";
+  }
+  if (cfg.ignore !== undefined && (!Array.isArray(cfg.ignore) || cfg.ignore.some((p) => typeof p !== "string" || !p.trim()))) {
+    return "testIntegrity.ignore must be an array of non-empty glob strings";
+  }
+  return null;
+}
+
+/** Validates optional forge.json -> ui craft configuration. */
+function validateUi(ui) {
+  if (ui === undefined || ui === null || ui === false) return null;
+  if (typeof ui !== "object" || Array.isArray(ui)) return "ui must be an object or false";
+  for (const key of ["include", "ignore", "tokenFiles"]) {
+    if (ui[key] !== undefined && (!Array.isArray(ui[key]) || ui[key].some((p) => typeof p !== "string" || !p.trim()))) {
+      return `ui.${key} must be an array of non-empty glob strings`;
+    }
+  }
+  for (const key of ["forbidRawColors", "forbidAiSlop", "requireA11y", "requireReducedMotion"]) {
+    if (ui[key] !== undefined && typeof ui[key] !== "boolean") return `ui.${key} must be a boolean`;
+  }
+  if (ui.command !== undefined && (typeof ui.command !== "string" || !ui.command.trim())) return "ui.command must be a non-empty string";
+  if (ui.windows !== undefined && (typeof ui.windows !== "string" || !ui.windows.trim())) return "ui.windows must be a non-empty string";
+  if (ui.timeoutSeconds !== undefined && (!Number.isInteger(ui.timeoutSeconds) || ui.timeoutSeconds < 5 || ui.timeoutSeconds > 3600)) {
+    return "ui.timeoutSeconds must be an integer between 5 and 3600";
   }
   return null;
 }

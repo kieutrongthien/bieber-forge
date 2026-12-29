@@ -80,3 +80,28 @@ test("loop-report review regressions: blocked attempt 1 is NOT counted as first-
   assert.equal(report.slicesFirstPass, 0, "blocked slice on attempt 1 must NOT count as first-pass success");
   assert.equal(report.firstPassYield, 0);
 });
+
+test("loop-report v0.7 gates: counts testIntegrity, ui, and postMerge failures and surfaces recurring guard candidates", () => {
+  const dir = project({ "a.js": "1\n" });
+  const logDir = path.join(dir, ".git", "forge", "loop-runs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "2026-12-29T01-00-00-000Z.json"), JSON.stringify({
+    outcome: "milestone_demo",
+    milestone: "M1",
+    spent: 1.0,
+    runs: [
+      { milestone: "M1", slice: "S1.1", attempt: 1, usd: 0.2, seconds: 2, testIntegrityPassed: false, testIntegrityViolations: ["[test-skip-added] tests/a.test.js:2"], passed: false },
+      { milestone: "M1", slice: "S1.1", attempt: 2, usd: 0.2, seconds: 2, testIntegrityPassed: false, testIntegrityViolations: ["[test-skip-added] tests/b.test.js:5"], passed: false },
+      { milestone: "M1", slice: "S1.2", attempt: 1, usd: 0.2, seconds: 2, uiPassed: false, uiViolations: ["[ui-raw-color] src/a.css:1"], postMergeFailed: true, passed: false },
+      { milestone: "M1", slice: "S1.2", attempt: 2, usd: 0.2, seconds: 2, uiPassed: false, uiViolations: ["[ui-raw-color] src/b.css:3"], passed: false },
+      { milestone: "M1", slice: "S1.2", attempt: 3, usd: 0.2, seconds: 2, uiPassed: true, testIntegrityPassed: true, passed: true },
+    ],
+  }));
+
+  const report = analyzeLoopRuns(dir, { all: true });
+  assert.equal(report.gateFailures.testIntegrity, 2);
+  assert.equal(report.gateFailures.ui, 2);
+  assert.equal(report.gateFailures.postMerge, 1);
+  assert.ok(report.recurringGuards.some((g) => g.source === "testIntegrity" && g.pattern === "test-skip-added" && g.count === 2), JSON.stringify(report.recurringGuards));
+  assert.ok(report.recurringGuards.some((g) => g.source === "ui" && g.pattern === "ui-raw-color" && g.count === 2), JSON.stringify(report.recurringGuards));
+});
