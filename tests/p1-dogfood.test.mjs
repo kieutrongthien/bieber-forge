@@ -255,3 +255,86 @@ test("a worker is told to run the check on its own, without cd or pipes", async 
   const prompt = (await loop(app(), [build])).calls[0].prompt;
   assert.match(prompt, /exactly as `node -e 0`[\s\S]*cd[\s\S]*refused/);
 });
+
+/** One large slice whose reviews end the way `verdicts` says, in order. */
+async function reviewed(verdicts, { sliceUsd = 0.1, ...options } = {}) {
+  const budgets = [];
+  let slices = 0;
+  const res = await runFactoryLoop({
+    dir: app({ risk: "large" }), milestone: "M1", maxRetries: 1, contextMap: false, ...options,
+    runner: {
+      name: "claude",
+      runSlice({ dir: d }) { slices++; build(d); put(d, { "a.js": String(slices) }); return { runtime: "claude", usd: sliceUsd, seconds: 1, error: null }; },
+      runReviewer({ maxUsd }) {
+        budgets.push(maxUsd);
+        return { ready: true, findings: "", usd: 0.1, seconds: 1, error: null, ...verdicts[budgets.length - 1] };
+      },
+    },
+  });
+  return { res, slices, reviews: budgets.length, budgets };
+}
+const crash = { ready: false, error: "socket hang up" };
+
+for (const [mode, options] of Object.entries({ serial: {}, parallel: { parallel: 2 } })) {
+  test(`${mode}: a reviewer that crashes once is asked again, and the slice is not rebuilt`, async () => {
+    const { res, slices, reviews } = await reviewed([crash, {}], options);
+    assert.deepEqual([slices, reviews, res.outcome], [1, 2, "milestone_demo"], JSON.stringify(res));
+    assert.equal(res.runs[0].reviewError, undefined);
+    assert.ok(Math.abs(res.spent - 0.3) < 1e-9, `both reviews are paid: ${res.spent}`);
+  });
+
+  test(`${mode}: a reviewer that crashes twice blocks the run without rebuilding the slice`, async () => {
+    const { res, slices, reviews } = await reviewed([crash, crash], options);
+    assert.deepEqual([slices, reviews, res.outcome], [1, 2, "blocked"], JSON.stringify(res));
+    assert.match(res.reason, /^Slice S1\.1 passed its gates, but the reviewer failed twice: socket hang up/);
+  });
+
+  test(`${mode}: a review that runs out of money ends the run and names the limits to raise`, async () => {
+    const { res, slices, reviews } = await reviewed([{ ready: false, error: "error_max_budget_usd" }], options);
+    assert.deepEqual([slices, reviews, res.outcome], [1, 1, "budget_reached"], JSON.stringify(res));
+    assert.match(res.reason, /S1\.1.*\$3\.00.*--slice-max-usd.*--max-usd/);
+  });
+
+  test(`${mode}: the second review stays inside the budget`, async () => {
+    const { res, budgets } = await reviewed([{ ...crash, usd: 0.7 }, {}], { maxUsd: 2, sliceMaxUsd: 1, sliceUsd: 0.4, ...options });
+    assert.equal(budgets.length, 2, JSON.stringify(res));
+    assert.ok(budgets[1] <= 0.9 + 1e-9, `second review got $${budgets[1]}`);
+  });
+
+  test(`${mode}: a second review that the budget cannot pay is not started`, async () => {
+    const { res, slices, reviews } = await reviewed([{ ...crash, usd: 0.7 }], { maxUsd: 1.2, sliceMaxUsd: 1, sliceUsd: 0.4, ...options });
+    assert.deepEqual([slices, reviews, res.outcome], [1, 1, "budget_reached"], JSON.stringify(res));
+  });
+
+  test(`${mode}: a token limit reached by the first review stops before the second`, async () => {
+    const { res, slices, reviews } = await reviewed([{ ...crash, tokens: { input: 900, output: 200 } }], { maxTokens: 1000, ...options });
+    assert.deepEqual([slices, reviews, res.outcome], [1, 1, "token_budget_reached"], JSON.stringify(res));
+  });
+}
+
+test("a run stopped by a sibling during the second review does not blame the reviewer", async () => {
+  const dir = app();
+  put(dir, { "docs/roadmap.md": twoSlices });
+  commit(dir);
+  let reviews = 0;
+  let secondReview;
+  const inSecondReview = new Promise((r) => { secondReview = r; });
+  const res = await runFactoryLoop({
+    dir, milestone: "M1", parallel: 2, maxRetries: 0, contextMap: false,
+    runner: {
+      name: "claude",
+      async runSlice({ dir: d, slice, signal }) {
+        if (slice.id === "S1.1") put(d, { "a/x.js": "1" });
+        else await Promise.race([inSecondReview, new Promise((r) => signal.addEventListener("abort", r, { once: true }))]);
+        return { runtime: "claude", usd: 0.1, seconds: 1, text: slice.id === "S1.1" ? "" : "FORGE-BLOCKED: Which color?", error: null };
+      },
+      async runReviewer({ signal }) {
+        if (++reviews === 1) return { ...crash, findings: "", usd: 0.1, seconds: 1 };
+        secondReview();
+        if (!signal.aborted) await new Promise((r) => signal.addEventListener("abort", r, { once: true }));
+        return { ready: false, findings: "aborted", usd: 0, seconds: 1, error: "aborted", aborted: true };
+      },
+    },
+  });
+  assert.deepEqual([reviews, res.outcome, res.reason], [2, "blocked", "Which color?"]);
+});

@@ -418,10 +418,11 @@ test("factory-loop review regressions: reviewer error does NOT skip review on re
       },
     },
   });
-  assert.equal(revCalls, 2, "reviewer error on attempt 1 MUST NOT set reviewed=true and skip review on attempt 2");
+  assert.equal(revCalls, 2, "a reviewer error MUST NOT count as a review");
   assert.equal(res.outcome, "milestone_demo");
-  assert.equal(res.runs[1].reviewFailoverFrom, "claude");
-  assert.equal(res.runs[1].passed, true);
+  assert.equal(res.runs.length, 1, "only the review runs again");
+  assert.equal(res.runs[0].reviewFailoverFrom, "claude");
+  assert.equal(res.runs[0].passed, true);
 });
 
 test("factory-loop v0.6 hardening: rollbackOnFail requires commitSlices even with worktree, and revertSliceToInProgress only rewrites Status column", async () => {

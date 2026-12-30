@@ -31,6 +31,7 @@ import {
   createCodexAdapter,
   createFailoverAdapter,
   createGeminiAdapter,
+  isBudgetError,
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
@@ -660,6 +661,47 @@ function gateProof(record, check) {
   ].join("\n");
 }
 
+// Twice what the most expensive finished Sonnet review cost in real runs.
+const REVIEW_FLOOR_USD = 0.5;
+
+/**
+ * Reviews a slice that passed its gates. If the reviewer itself fails, only the review runs again: building the slice
+ * again would pay for work that is already good. Returns the verdict (`ready`, `findings`), or `halt`: the outcome that
+ * ends the run, with its `reason`.
+ * @param openBudget may wait for money, then returns `{ halt }` or `{ left }`
+ * @param review runs one review with at most the given USD and records its cost
+ */
+async function reviewSlice({ slice, record, sliceMaxUsd, openBudget, review, isAborted = () => false }) {
+  const floor = Math.min(sliceMaxUsd, REVIEW_FLOOR_USD);
+  for (let attempt = 1; ; attempt++) {
+    const { halt, left } = await openBudget(floor);
+    if (halt) return { halt };
+    if (left < floor - 1e-9) {
+      return { halt: "budget_reached", reason: `The review of Slice ${slice.id} needs $${floor.toFixed(2)}, and $${Math.max(0, left).toFixed(2)} is left. Raise --max-usd.` };
+    }
+    const budget = Math.min(sliceMaxUsd, left);
+    const rev = await review(budget);
+    if (rev?.aborted || isAborted()) return { halt: "aborted" };
+    record.reviewSeconds = (record.reviewSeconds ?? 0) + (rev?.seconds ?? 0);
+    if (rev?.tokens) {
+      const before = record.reviewTokens ?? {};
+      record.reviewTokens = Object.fromEntries(Object.entries(rev.tokens).map(([k, n]) => [k, (Number(before[k]) || 0) + (Number(n) || 0)]));
+    }
+    if (rev?.runtime) record.reviewRuntime = rev.runtime;
+    if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
+    if (!rev?.error) {
+      delete record.reviewError;
+      record.reviewReady = Boolean(rev?.ready);
+      return { ready: record.reviewReady, findings: rev?.findings };
+    }
+    record.reviewError = rev.error;
+    if (isBudgetError(rev.error)) {
+      return { halt: "budget_reached", reason: `The review of Slice ${slice.id} used up its $${budget.toFixed(2)}. Raise --slice-max-usd or --max-usd.` };
+    }
+    if (attempt === 2) return { halt: "blocked", reason: `Slice ${slice.id} passed its gates, but the reviewer failed twice: ${rev.error}` };
+  }
+}
+
 function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, contextMap = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
@@ -940,49 +982,48 @@ async function runParallelMilestone({
       }
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
-        if (maxTokens !== null && tokensSpent >= maxTokens) {
-          triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
+        const verdict = await reviewSlice({
+          slice,
+          record,
+          sliceMaxUsd,
+          isAborted: () => abortController.signal.aborted,
+          async openBudget(reviewFloor) {
+            if (maxTokens !== null && tokensSpent >= maxTokens) return { halt: "token_budget_reached" };
+            // Siblings may hold almost the whole budget. Wait until they give back what they do not use.
+            while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() < reviewFloor - EPS && reservations.size > 0) {
+              await waitForBudgetChange();
+            }
+            return abortController.signal.aborted ? { halt: "aborted" } : { left: maxUsd - spent - reservedUsd() };
+          },
+          async review(budget) {
+            const revToken = { amount: budget };
+            reservations.add(revToken);
+            let rev;
+            try {
+              const revMap = buildReviewerContextMap(wtDir, baseRef, contextMap);
+              rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: budget, contextMap: revMap, proof: gateProof(record, config.check), signal: abortController.signal });
+              return rev;
+            } finally {
+              reservations.delete(revToken);
+              spent += rev?.usd ?? 0;
+              recordUsage(rev, adapter.name);
+              notifyBudgetWaiters();
+            }
+          },
+        });
+        if (verdict.halt === "aborted") { markAborted(); return; }
+        if (verdict.halt === "blocked") {
+          triggerHalt(
+            { outcome: "blocked", milestone: mId, slice: slice.id, reason: oneLine(verdict.reason) },
+            { state: "blocked", milestone: mId, slice: slice.id, reason: verdict.reason, branch },
+          );
           return;
         }
-        // Siblings may hold almost the whole budget. A review started on the rest dies and the slice would be built again.
-        while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() < floor - EPS && reservations.size > 0) {
-          await waitForBudgetChange();
-        }
-        if (abortController.signal.aborted) { markAborted(); return; }
-        const revAvail = maxUsd - spent - reservedUsd();
-        if (revAvail < floor - EPS) {
-          triggerHalt({ outcome: "budget_reached", milestone: mId, nextSlice: slice.id });
+        if (verdict.halt) {
+          triggerHalt({ outcome: verdict.halt, milestone: mId, nextSlice: slice.id, ...(verdict.reason ? { reason: verdict.reason } : {}) });
           return;
         }
-        const revToken = { amount: Math.min(sliceMaxUsd, revAvail) };
-        reservations.add(revToken);
-        let rev;
-        try {
-          const revMap = buildReviewerContextMap(wtDir, baseRef, contextMap);
-          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, contextMap: revMap, proof: gateProof(record, config.check), signal: abortController.signal });
-        } finally {
-          reservations.delete(revToken);
-          spent += rev?.usd ?? 0;
-          recordUsage(rev, adapter.name);
-          notifyBudgetWaiters();
-        }
-        if (rev?.aborted || abortController.signal.aborted) { markAborted(); return; }
-        record.reviewSeconds = rev?.seconds ?? 0;
-        if (rev?.tokens) record.reviewTokens = rev.tokens;
-        if (rev?.runtime) record.reviewRuntime = rev.runtime;
-        if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
-        if (rev?.error) {
-          record.reviewError = rev.error;
-          if (maxTokens !== null && tokensSpent >= maxTokens) { triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id }); return; }
-          failAttempt(`Independent reviewer errored: ${rev.error}`);
-          return;
-        }
-        record.reviewReady = Boolean(rev?.ready);
-        if (!rev?.ready) {
-          if (maxTokens !== null && tokensSpent >= maxTokens) { triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id }); return; }
-          failAttempt(`Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`);
-          return;
-        }
+        if (!verdict.ready) { failAttempt(`Independent reviewer reported not ready:\n${verdict.findings || "unresolved findings"}`); return; }
       }
 
       if (abortController.signal.aborted) { markAborted(); return; }
@@ -1503,38 +1544,31 @@ export async function runFactoryLoop({
       }
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
-        if (maxTokens !== null && tokensSpent >= maxTokens) {
+        const verdict = await reviewSlice({
+          slice,
+          record,
+          sliceMaxUsd,
+          openBudget: () => (maxTokens !== null && tokensSpent >= maxTokens ? { halt: "token_budget_reached" } : { left: maxUsd - spent }),
+          async review(budget) {
+            const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
+            const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: budget, contextMap: revMap, proof: gateProof(record, config.check) });
+            spent += rev?.usd ?? 0;
+            recordUsage(rev, adapter.name);
+            return rev;
+          },
+        });
+        if (verdict.halt === "budget_reached" || verdict.halt === "token_budget_reached") {
           if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
           else markSliceStatus(roadmapPath, slice.id, "in_progress");
-          return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+          return finalize({ outcome: verdict.halt, milestone: activeMilestoneId, nextSlice: slice.id, ...(verdict.reason ? { reason: verdict.reason } : {}), ...usageMeta(), runs });
         }
-        if (maxUsd - spent < Math.min(sliceMaxUsd, 0.25) - 1e-9) {
-          if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
-          else markSliceStatus(roadmapPath, slice.id, "in_progress");
-          return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+        if (verdict.halt) {
+          lastSymptom = verdict.reason ?? `The review of Slice ${slice.id} was aborted.`;
+          break;
         }
-        const revBudget = Math.min(sliceMaxUsd, maxUsd - spent);
-        const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
-        const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap, proof: gateProof(record, config.check) });
-        spent += rev?.usd ?? 0;
-        recordUsage(rev, adapter.name);
-        record.reviewSeconds = rev?.seconds ?? 0;
-        if (rev?.tokens) record.reviewTokens = rev.tokens;
-        if (rev?.runtime) record.reviewRuntime = rev.runtime;
-        if (rev?.failoverFrom) {
-          record.reviewFailoverFrom = rev.failoverFrom;
-          record.reviewFailoverTo = rev.failoverTo;
-        }
-        if (rev?.error) {
+        if (!verdict.ready) {
           markSliceStatus(roadmapPath, slice.id, "in_progress");
-          record.reviewError = rev.error;
-          lastSymptom = `Independent reviewer errored (will re-run review after retry): ${rev.error}`;
-          continue;
-        }
-        record.reviewReady = Boolean(rev?.ready);
-        if (!rev?.ready) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
-          lastSymptom = `Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`;
+          lastSymptom = `Independent reviewer reported not ready:\n${verdict.findings || "unresolved findings"}`;
           continue;
         }
       }
@@ -1666,6 +1700,7 @@ async function runCli() {
       process.stdout.write(`Inspect: git diff HEAD..${result.worktreeBranch}  |  Cleanup: git worktree remove --force "${result.worktreeDir}"\n`);
     }
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
+    if (/budget_reached$/.test(result.outcome) && result.reason) process.stdout.write(`Stopped: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
     if (result.demoBundle) process.stdout.write(`PO Demo Bundle: ${result.demoBundle}\n`);
   }

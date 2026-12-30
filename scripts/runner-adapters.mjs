@@ -46,6 +46,11 @@ export function isQuotaError(errorText) {
   return Boolean(errorText && QUOTA_PATTERNS.test(String(errorText)));
 }
 
+/** Returns true when a session ended because it used up the money it was given. */
+export function isBudgetError(errorText) {
+  return /max[_\s-]*budget/i.test(String(errorText ?? ""));
+}
+
 /** Picks the executable Windows binary from `where` output, skipping extensionless POSIX npm shims and .ps1. */
 export function pickWindowsBin(lines, fallback) {
   const clean = (lines ?? []).map((l) => l.trim()).filter(Boolean);

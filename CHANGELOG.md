@@ -10,7 +10,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 - `--worktree` and `--parallel` use `~/.bieber-forge/worktrees/` instead of `.git/forge/worktrees/`, which Claude Code would not edit.
 - Workers may run the project's check and read the plugin's files, and are told not to commit when the loop commits. Ignored permission rules of an untrusted folder are reported as a warning.
 - The reviewer is told which gates already passed, so it no longer rejects a slice only because it cannot run tests in plan mode.
-- A review is not started on less than $0.25. With `--parallel` it first waits for the other slices to give back their reservations. If that is still not enough, the run ends with `budget_reached` instead of building the slice again.
+- A failed review repeats the review, not the slice. A reviewer that fails twice ends the run as `blocked`. A review that used up its money, or would start on less than $0.50, ends it with `budget_reached` and names the limit to raise. With `--parallel` it first waits for the other slices to give back their reservations.
 - Workers are told to run the check as a command of its own, because `cd … && <check>` is refused.
 - A roadmap cell such as `REQ-01 to REQ-06` counts every requirement in the range, not only the two ends.
 - Slice commits cut the subject between words and drop the slice's finished work file.
