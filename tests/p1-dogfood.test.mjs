@@ -405,3 +405,33 @@ test("a run stopped by a sibling during the second review does not blame the rev
   });
   assert.deepEqual([reviews, res.outcome, res.reason], [2, "blocked", "Which color?"]);
 });
+
+test("a worker is told what stopped the last run on its slice", async () => {
+  const blocked = "# Handoff\n\nState: blocked\nSlice: S1.1\n\n## Open PO Questions / Blockers\n\n- Who may cancel\n  a `booking`?\n";
+  for (const mode of [{}, { worktree: true }, { parallel: 2 }]) {
+    const dir = app();
+    put(dir, { ".claude/HANDOFF.md": blocked });
+    // In the serial loop the first session does not mark the slice done, so a second one follows.
+    const { calls } = await loop(dir, [(d) => { put(d, { "a.js": "0" }); return ""; }, build], mode);
+    const label = JSON.stringify(mode);
+    assert.match(calls[0].prompt, /The last run stopped on this slice: "[^\n]*Who may cancel a `booking`\?"/, label);
+    if (calls[1]) assert.doesNotMatch(calls[1].prompt, /The last run stopped/, label);
+  }
+});
+
+test("a block of another slice, or no block, adds nothing to the prompt", async () => {
+  const other = "# Handoff\n\nState: blocked\nSlice: S1.10\n\n## Open PO Questions / Blockers\n\n- Which color?\n";
+  const active = other.replace("blocked", "active").replace("S1.10", "S1.1");
+  for (const before of [other, active, null]) {
+    const dir = app();
+    if (before) put(dir, { ".claude/HANDOFF.md": before });
+    assert.doesNotMatch((await loop(dir, [build])).calls[0].prompt, /The last run stopped/);
+  }
+});
+
+test("a question asked in a worktree run reaches the next run", async () => {
+  const dir = app();
+  await loop(dir, [() => "FORGE-BLOCKED: Which VAT rate applies?"], { worktree: true });
+  const { calls } = await loop(dir, [build], { worktree: true });
+  assert.match(calls[0].prompt, /The last run stopped on this slice: "[^\n]*Which VAT rate applies\?"/);
+});

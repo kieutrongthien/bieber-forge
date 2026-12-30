@@ -577,7 +577,8 @@ function readHandoffState(dir) {
     const section = nextHeading === -1 ? rest : rest.slice(0, nextHeading);
     blockers = oneLine(section, 280);
   }
-  return { state, body, blockers };
+  const slice = body.match(/^Slice:\s*[`*]*([A-Za-z0-9._-]+)/mi)?.[1] ?? "";
+  return { state, body, slice, blockers };
 }
 
 const oneLine = (text, cap = 280) =>
@@ -661,6 +662,12 @@ function clearStaleBlock(dir) {
   if (body && /^State:\s*blocked/mi.test(body)) fs.writeFileSync(file, body.replace(/^State:\s*blocked.*$/mi, "State: in_progress"));
 }
 
+/** What stopped the last run on each slice. Read before the run changes the handoff. */
+function lastBlockOf(dir) {
+  const { state, slice, blockers } = readHandoffState(dir);
+  return (sliceId, attempt) => (state === "blocked" && attempt === 1 && slice.toLowerCase() === sliceId.toLowerCase() ? blockers.replace(/^- /, "") : "");
+}
+
 /** The blocker a session states in its last message, for when it may not write .claude/HANDOFF.md. */
 const blockedReply = (text) => String(text ?? "").match(/^[\s>*`]*FORGE-BLOCKED:\s*(.+?)[\s*`]*$/m)?.[1] ?? null;
 
@@ -729,7 +736,7 @@ async function reviewSlice({ slice, record, sliceMaxUsd, openBudget, review, isA
   }
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, contextMap = "" }) {
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, contextMap = "", lastBlock = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
@@ -747,6 +754,7 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
   ];
   if (checkCommand(check)) parts.push(`Run the project check as \`${checkCommand(check)}\`. You are already in the project folder, so do not start a command with cd: a command that changes folder before git is refused as a whole.`);
   if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
+  if (lastBlock) parts.push(`The last run stopped on this slice: "${lastBlock}". If this is a question that the project documents still do not answer, stop again with the FORGE-BLOCKED line and do not guess. If it is a failure, fix its cause.`);
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
   return parts.join("\n\n");
@@ -784,6 +792,7 @@ async function runParallelMilestone({
   env,
   adapter,
   finalize,
+  lastBlock,
 }) {
   const runs = [];
   let spent = 0;
@@ -898,6 +907,7 @@ async function runParallelMilestone({
         loopCommits: true,
         check: config.check,
         contextMap: workerMap,
+        lastBlock: lastBlock(slice.id, attempt),
       });
       const harnessSnapshot = snapshotHarnessState(wtDir, config.check);
       const res = await adapter.runSlice({
@@ -1383,6 +1393,7 @@ export async function runFactoryLoop({
   };
 
   const adapter = runner || createClaudeAdapter();
+  const lastBlock = lastBlockOf(callerRoot);
 
   if (parallel > 1) {
     return runParallelMilestone({
@@ -1411,6 +1422,7 @@ export async function runFactoryLoop({
       env,
       adapter,
       finalize,
+      lastBlock,
     });
   }
 
@@ -1500,7 +1512,7 @@ export async function runFactoryLoop({
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), check: config.check, contextMap: workerMap });
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), check: config.check, contextMap: workerMap, lastBlock: lastBlock(slice.id, attempt) });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
       clearStaleBlock(root);
       const treeBefore = isRepo && baseCommit ? treeFingerprint(root, baseCommit, roadmapRel) : null;
