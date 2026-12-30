@@ -12,6 +12,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 - The reviewer is told which gates already passed, so it no longer rejects a slice only because it cannot run tests in plan mode.
 - A failed review repeats the review, not the slice. A reviewer that fails twice ends the run as `blocked`. A review that used up its money, or would start on less than $0.50, ends it with `budget_reached` and names the limit to raise. With `--parallel` it first waits for the other slices to give back their reservations.
 - Workers are told not to start a command with `cd`, because Claude Code refuses a folder change before git, and not to write `.claude/HANDOFF.md`, because the loop does.
+- `factory-loop.mjs --allow-tool <rule>` (repeatable) lets Claude Code workers run more than the project's check, for example to try the app they built. The reviewer does not get these rules.
 - The first worker on a slice is told what stopped the last run on it, so it asks an unanswered question again instead of guessing.
 - A run that ends on `--max-usd`, `--max-tokens` or `--max-slices` writes `.claude/HANDOFF.md` with the next slice. A `--worktree` or `--parallel` run also leaves its handoff in the main checkout, unless a person wrote the one that is there.
 - A roadmap cell such as `REQ-01 to REQ-06` counts every requirement in the range, not only the two ends.

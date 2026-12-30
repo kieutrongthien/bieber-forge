@@ -435,3 +435,28 @@ test("a question asked in a worktree run reaches the next run", async () => {
   const { calls } = await loop(dir, [build], { worktree: true });
   assert.match(calls[0].prompt, /The last run stopped on this slice: "[^\n]*Which VAT rate applies\?"/);
 });
+
+test("--allow-tool rules reach the workers after the check rules, and never the reviewer", async () => {
+  const allowTools = ["Bash(node a.js *)", "Bash(npm start)"];
+  for (const mode of [{}, { parallel: 2 }]) {
+    const { res, calls, reviews } = await loop(app({ risk: "large" }), [build], { allowTools, review: true, ...mode });
+    assert.deepEqual(calls[0].allowedTools.slice(-2), allowTools, JSON.stringify(mode));
+    assert.ok(calls[0].allowedTools.includes("Bash(node -e 0)"));
+    assert.equal(reviews.length, 1);
+    assert.equal(JSON.stringify(reviews[0]).includes("npm start"), false);
+    assert.equal(res.warnings, undefined);
+  }
+});
+
+test("an empty --allow-tool is refused, and one for another runtime is reported", async () => {
+  const dir = app();
+  await assert.rejects(runFactoryLoop({ dir, allowTools: ["Bash(npm start)", " "], runner: {} }), /--allow-tool/);
+  const cli = run(dir, script("factory-loop.mjs"), ["--dir", dir, "--allow-tool", "Bash(npm start)", "--allow-tool", ""]);
+  assert.equal(cli.code, 1);
+  assert.match(cli.err, /--allow-tool/);
+  const res = await runFactoryLoop({
+    dir, milestone: "M1", maxSlices: 1, contextMap: false, allowTools: ["Bash(npm start)"],
+    runner: { name: "codex", runSlice({ dir: d }) { build(d); return { runtime: "codex", usd: 0.1, seconds: 1, error: null }; } },
+  });
+  assert.ok(res.warnings.some((w) => /--allow-tool.*codex/.test(w)), JSON.stringify(res.warnings));
+});

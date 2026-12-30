@@ -13,6 +13,7 @@
 //        [--model sonnet] [--model-small haiku] [--model-large opus] [--escalate-model opus]
 //        [--reviewer-model opus] [--codex-model <name>] [--gemini-model <name>]
 //        [--no-context-map] [--allow-no-check] [--allow-meta-edits] [--permission-mode acceptEdits]
+//        [--allow-tool "Bash(node src/cli.js *)"] (repeatable; Claude Code workers only)
 //        [--worktree] [--worktree-branch <name>] [--commit-slices] [--rollback-on-fail]
 //        [--allow-dirty] [--dry-run] [--json]
 import { spawn, spawnSync } from "node:child_process";
@@ -793,6 +794,7 @@ async function runParallelMilestone({
   adapter,
   finalize,
   lastBlock,
+  workerTools,
 }) {
   const runs = [];
   let spent = 0;
@@ -916,7 +918,7 @@ async function runParallelMilestone({
         slice,
         prompt,
         maxUsd: reserveToken.amount,
-        allowedTools: checkRules(config.check),
+        allowedTools: workerTools,
         ...(tier.model ? { model: tier.model } : {}),
         attempt,
         signal: abortController.signal,
@@ -1279,6 +1281,7 @@ export async function runFactoryLoop({
   allowNoCheck = false,
   allowMetaEdits = false,
   allowDirty = false,
+  allowTools = [],
   dryRun = false,
   worktree = false,
   worktreeBranch = null,
@@ -1288,6 +1291,7 @@ export async function runFactoryLoop({
   runner,
 } = {}) {
   validateNumber("maxSlices", maxSlices, 1);
+  if (allowTools.some((t) => !String(t).trim())) throw new Error('--allow-tool needs a permission rule, for example "Bash(npm start)"');
   validateNumber("maxRetries", maxRetries, 0);
   validateNumber("maxUsd", maxUsd, 0.01);
   validateNumber("sliceMaxUsd", sliceMaxUsd, 0.01);
@@ -1387,13 +1391,16 @@ export async function runFactoryLoop({
       });
     }
     const kept = wtInfo ? publishHandoff(callerRoot, root, wtInfo.worktreeDir) : null;
-    if (kept) full.warnings = [...(full.warnings ?? []), kept];
+    const ignoredTools = allowTools.length && /^(codex|gemini)$/.test(adapter.name) ? `--allow-tool has no effect with ${adapter.name}: only Claude Code workers use it.` : null;
+    const notes = [kept, ignoredTools].filter(Boolean);
+    if (notes.length) full.warnings = [...(full.warnings ?? []), ...notes];
     full.logFile = writeRunLog(callerRoot, full);
     return full;
   };
 
   const adapter = runner || createClaudeAdapter();
   const lastBlock = lastBlockOf(callerRoot);
+  const workerTools = [...checkRules(config.check), ...allowTools];
 
   if (parallel > 1) {
     return runParallelMilestone({
@@ -1423,6 +1430,7 @@ export async function runFactoryLoop({
       adapter,
       finalize,
       lastBlock,
+      workerTools,
     });
   }
 
@@ -1522,7 +1530,7 @@ export async function runFactoryLoop({
         slice,
         prompt,
         maxUsd: attemptBudget,
-        allowedTools: checkRules(config.check),
+        allowedTools: workerTools,
         ...(tier.model ? { model: tier.model } : {}),
         attempt,
       });
@@ -1670,6 +1678,7 @@ async function runCli() {
     "no-context-map": flag, "allow-no-check": flag, "allow-meta-edits": flag,
     "permission-mode": { ...text, default: "acceptEdits" },
     worktree: flag, "worktree-branch": text, "commit-slices": flag, "rollback-on-fail": flag,
+    "allow-tool": { type: "string", multiple: true, default: [] },
     "allow-dirty": flag, "dry-run": flag, json: flag,
   } });
 
@@ -1732,6 +1741,7 @@ async function runCli() {
     allowNoCheck: Boolean(v["allow-no-check"]),
     allowMetaEdits: Boolean(v["allow-meta-edits"]),
     allowDirty: Boolean(v["allow-dirty"]),
+    allowTools: v["allow-tool"],
     dryRun: Boolean(v["dry-run"]),
     worktree: Boolean(v.worktree),
     worktreeBranch: v["worktree-branch"] ?? null,
