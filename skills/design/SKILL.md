@@ -41,7 +41,7 @@ If the project has a user interface:
 1. Read [references/ui-craft.md](references/ui-craft.md) and write `design-system.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/design-system.md`.
 2. Build **one standalone interactive HTML/CSS visual prototype** (`docs/prototypes/key-screen.html`, or `.claude/prototypes/key-screen.html` in personal mode) of the most representative screen using real domain content (zero Lorem Ipsum, zero build-system lock-in).
 3. Open it in a browser or inspect a rendered screenshot at desktop and mobile widths if browser tools are available; fix visual flaws first.
-4. Present the aesthetic direction and prototype to the PO for visual approval. Iterate until the PO approves the look before proceeding to coding. (Mark `Status: approved <date>` in `design-system.md` once accepted, and optionally encode token/a11y rules under `"ui"` in `.claude/forge.json` for `.claude/hooks/forge-ui.mjs`.)
+4. Present the aesthetic direction and prototype to the PO for visual approval. Iterate until the PO approves the look before proceeding to coding. (Mark `Status: approved <date>` in `design-system.md` once accepted, then switch on `.claude/hooks/forge-ui.mjs`: write `ui.json` with `tokenFiles` and `"pages": "<command>"`, run `node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --ui ui.json`, and delete `ui.json`. The command starts the app with sample data on a free port, prints one address per line, each optionally followed by a space and the cookie of a signed-in user, and keeps running. The gate opens these pages and the pages they link to on a phone and on a computer screen. `S1.1` creates the script, so name it in that slice.)
 
 ## 4. Delivery roadmap
 

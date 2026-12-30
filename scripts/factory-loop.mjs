@@ -33,6 +33,7 @@ import {
   createFailoverAdapter,
   createGeminiAdapter,
   isBudgetError,
+  isUsageLimitError,
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
@@ -443,10 +444,10 @@ async function runArchCheck(dir, archConfig, projectDir, env = {}, signal = null
   return { ok: false, violations: [data?.error || "Architecture fitness check returned invalid or empty output"] };
 }
 
-async function runUiCheck(dir, uiConfig, { staticOnly = false, projectDir, env = {}, signal = null } = {}) {
+async function runUiCheck(dir, uiConfig, { skipCommand = false, projectDir, env = {}, signal = null } = {}) {
   if (!uiConfig || uiConfig === false) return { ok: true, violations: [] };
   const { script } = resolveHookScript(dir, "forge-ui.mjs");
-  const args = ["--json", "--dir", dir, ...(staticOnly ? ["--static-only"] : [])];
+  const args = ["--json", "--dir", dir, ...(skipCommand ? ["--skip-command"] : [])];
   const r = await runNodeScriptAsync(script, args, {
     cwd: dir,
     env: { CLAUDE_PROJECT_DIR: projectDir || dir, ...env },
@@ -455,9 +456,10 @@ async function runUiCheck(dir, uiConfig, { staticOnly = false, projectDir, env =
   if (r.aborted) return { ok: false, aborted: true, violations: ["aborted"] };
   let data = null;
   try { data = JSON.parse(r.stdout); } catch { /* handled below */ }
-  if (r.status === 0 && (data?.status === "pass" || data?.status === "empty")) return { ok: true, violations: [] };
+  const seen = { pages: data?.pages ?? null, warnings: data?.warnings ?? [] };
+  if (r.status === 0 && (data?.status === "pass" || data?.status === "empty")) return { ok: true, violations: [], ...seen };
   if (data?.status === "fail") {
-    return { ok: false, violations: (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`) };
+    return { ok: false, violations: (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`), ...seen };
   }
   return { ok: false, violations: [data?.error || "UI craft check returned invalid or empty output"] };
 }
@@ -484,6 +486,12 @@ async function runBlindHoldout(dir, flag, value, projectDir, env = {}, signal = 
   }
 }
 
+/** Which pages the gate opened, for the reviewer and the demo bundle, and why it opened none. */
+function recordPages(record, ui) {
+  if (ui.pages?.opened) { record.pagesOpened = ui.pages.opened; record.pageShots = ui.pages.shots; }
+  if (ui.warnings?.length) record.uiWarnings = ui.warnings;
+}
+
 /** Shared deterministic gate pipeline used by both serial and parallel slice loops. */
 async function runSliceGates({
   dir,
@@ -493,7 +501,7 @@ async function runSliceGates({
   config,
   callerRoot,
   mutate = false,
-  uiStaticOnly = false,
+  uiSkipCommand = false,
   allowMetaEdits = false,
   env = {},
   signal = null,
@@ -543,8 +551,9 @@ async function runSliceGates({
   }
 
   if (config.ui && config.ui !== false) {
-    const ui = await runUiCheck(dir, config.ui, { staticOnly: uiStaticOnly, projectDir: callerRoot, env, signal });
+    const ui = await runUiCheck(dir, config.ui, { skipCommand: uiSkipCommand, projectDir: callerRoot, env, signal });
     if (ui.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+    recordPages(record, ui);
     if (!ui.ok) {
       record.uiPassed = false;
       record.uiViolations = ui.violations.slice(0, 15);
@@ -582,8 +591,10 @@ function readHandoffState(dir) {
   return { state, body, slice, blockers };
 }
 
-const oneLine = (text, cap = 280) =>
-  String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, cap);
+/** Cuts a text that people read, and says so. A cut without a mark once hid the end of a review. */
+const clip = (text, cap, mark = " ...") => (text.length > cap ? `${text.slice(0, cap - mark.length).trimEnd()}${mark}` : text);
+
+const oneLine = (text, cap = 280) => clip(String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim(), cap);
 
 function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null, nextStep = null, others = [] }) {
   const file = path.join(dir, ".claude", "HANDOFF.md");
@@ -618,6 +629,7 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demo
 const LIMIT_REASONS = {
   budget_reached: "The run used up its --max-usd.",
   token_budget_reached: "The run used up its --max-tokens.",
+  usage_limit: "The account has no usage left.",
   max_slices_reached: "The run built as many slices as --max-slices allows.",
 };
 
@@ -712,6 +724,8 @@ function lastBlocksOf(dir) {
 /** The blocker a session states in its last message, for when it may not write .claude/HANDOFF.md. */
 const blockedReply = (text) => String(text ?? "").match(/^[\s>*`]*FORGE-BLOCKED:\s*(.+?)[\s*`]*$/m)?.[1] ?? null;
 
+const CUT = " ... (cut here)";
+
 /**
  * What the owner must hear from a session: its FORGE-NOTE lines, or the start of its last message when it wrote none.
  * "FORGE-NOTE: none" means that it has nothing to say, and gives an empty list.
@@ -720,7 +734,7 @@ function reportOf(text) {
   const body = String(text ?? "").trim();
   const notes = [...body.matchAll(/^[\s>*`-]*FORGE-NOTE:[\s*]*(.+?)[\s*`]*$/gm)].map((m) => oneLine(m[1], 400));
   if (notes.length) return { notes: notes.filter((n) => !/^(none|nothing)\.?$/i.test(n)) };
-  return body ? { lastMessage: body.length > 1500 ? `${body.slice(0, 1500).trimEnd()} ...` : body } : {};
+  return body ? { lastMessage: clip(body, 1500, CUT) } : {};
 }
 
 /** What is in the tree. The roadmap is listed by name because personal mode hides it from git. */
@@ -747,8 +761,11 @@ function gateProof(record, check) {
     ...(record.holdoutPassed === true ? ["- Holdout scenarios of this slice: passed."] : []),
     ...(record.testIntegrityPassed ? ["- Test integrity: passed."] : []),
     ...(record.archPassed ? ["- Architecture rules: passed."] : []),
+    ...(record.pageShots?.length ? [`- Pages opened in a browser without broken layout: ${record.pagesOpened}. Nobody judged how they look. Open the screenshots of the pages that this slice changes: ${record.pageShots.join(", ")}`] : []),
   ].join("\n");
 }
+
+const usageReason = (error) => `The account has no usage left: ${oneLine(error, 200)}`;
 
 // Twice what the most expensive finished Sonnet review cost in real runs.
 const REVIEW_FLOOR_USD = 0.5;
@@ -780,12 +797,13 @@ async function reviewSlice({ slice, record, sliceMaxUsd, openBudget, review, isA
     if (rev?.runtime) record.reviewRuntime = rev.runtime;
     if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
     if (!rev?.error) {
-      if (rev?.summary) record.reviewSummary = String(rev.summary).trim().slice(0, 1500);
+      if (rev?.summary) record.reviewSummary = clip(String(rev.summary).trim(), 6000, CUT);
       delete record.reviewError;
       record.reviewReady = Boolean(rev?.ready);
       return { ready: record.reviewReady, findings: rev?.findings };
     }
     record.reviewError = rev.error;
+    if (isUsageLimitError(rev.error)) return { halt: "usage_limit", reason: usageReason(rev.error) };
     if (isBudgetError(rev.error)) {
       return { halt: "budget_reached", reason: `The review of Slice ${slice.id} used up its $${budget.toFixed(2)}. Raise --slice-max-usd or --max-usd.` };
     }
@@ -793,7 +811,7 @@ async function reviewSlice({ slice, record, sliceMaxUsd, openBudget, review, isA
   }
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, contextMap = "", lastBlock = "" }) {
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, ui = null, contextMap = "", lastBlock = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
@@ -809,8 +827,9 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
       : leaseLine,
     "Do not write .claude/HANDOFF.md: the loop maintains it. If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, end your reply with one line that starts with `FORGE-BLOCKED: ` and states the exact PO question, and stop immediately.",
   ];
-  parts.push("End your reply with what the product owner must know before signing off, in the language you use with them. Write one line for each point and start it with `FORGE-NOTE: `: what you could not run or see, a fault you know of and left, a choice you made for them. The demo report shows only these lines. If there is nothing, write `FORGE-NOTE: none`.");
+  parts.push("End your reply with what the product owner must know before signing off, in the language you use with them. Write one line for each point and start it with `FORGE-NOTE: `: what you could not run or see, a fault you know of and left, a choice you made for them. Write at most five lines, the most important first. Leave out what the project documents already say, and work that another slice of the roadmap will do. The demo report shows only these lines. If there is nothing, write `FORGE-NOTE: none`.");
   if (checkCommand(check)) parts.push(`Run the project check as \`${checkCommand(check)}\`. You are already in the project folder, so do not start a command with cd: a command that changes folder before git is refused as a whole.`);
+  if (ui?.pages) parts.push("After you change what a page shows, run `node .claude/hooks/forge-ui.mjs`. It opens the pages on a phone and on a computer screen. Then open the screenshots that it lists in .forge-look/ and look at them: the gate finds broken layout, not a bad one.");
   if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
   if (lastBlock) parts.push(`The last run stopped on this slice: "${lastBlock}". If this is a question that the project documents still do not answer, stop again with the FORGE-BLOCKED line and do not guess. If it is a failure, fix its cause.`);
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
@@ -976,6 +995,7 @@ async function runParallelMilestone({
         parallelWorker: true,
         loopCommits: true,
         check: config.check,
+        ui: config.ui,
         contextMap: workerMap,
         lastBlock: lastBlocks.get(slice.id),
       });
@@ -1032,6 +1052,10 @@ async function runParallelMilestone({
         }
       };
 
+      if (isUsageLimitError(res?.error)) {
+        triggerHalt({ outcome: "usage_limit", milestone: mId, nextSlice: slice.id, reason: usageReason(res.error) });
+        return;
+      }
       if (res?.error) { failAttempt(`Session error: ${res.error}`); return; }
       lastBlocks.heard(slice.id);
       Object.assign(record, reportOf(res?.text));
@@ -1074,13 +1098,14 @@ async function runParallelMilestone({
         config,
         callerRoot,
         mutate,
-        uiStaticOnly: true,
+        uiSkipCommand: true, // it may need a port that another worker holds; it runs after the merge
         allowMetaEdits,
         env,
         signal: abortController.signal,
         record,
       });
       if (gates.aborted || abortController.signal.aborted) { markAborted(); return; }
+      record.uiWarnings?.forEach(addWarning);
       if (!gates.ok) {
         if (maxTokens !== null && tokensSpent >= maxTokens) {
           triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
@@ -1205,8 +1230,9 @@ async function runParallelMilestone({
           }
         }
         if (config.ui && config.ui !== false) {
-          const postUi = await runUiCheck(root, config.ui, { staticOnly: false, projectDir: callerRoot, env, signal: abortController.signal });
+          const postUi = await runUiCheck(root, config.ui, { projectDir: callerRoot, env, signal: abortController.signal });
           if (postUi.aborted || abortController.signal.aborted) { rollbackToCommit(root, preMergeHead); markAborted(); return; }
+          recordPages(record, postUi);
           if (!postUi.ok) {
             rollbackToCommit(root, preMergeHead);
             record.postMergeFailed = true;
@@ -1481,7 +1507,7 @@ export async function runFactoryLoop({
           reason: payload.reason ?? LIMIT_REASONS[payload.outcome],
           branch,
           others: payload.alsoBlocked,
-          nextStep: `Raise the limit or run factory-loop again to ${next ? `go on with ${next}` : `finish ${payload.milestone}`}.`,
+          nextStep: `${payload.outcome === "usage_limit" ? "When the account has usage again," : "Raise the limit or"} run factory-loop again to ${next ? `go on with ${next}` : `finish ${payload.milestone}`}.`,
         });
       }
       if (wtInfo) {
@@ -1621,7 +1647,7 @@ export async function runFactoryLoop({
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), check: config.check, contextMap: workerMap, lastBlock: lastBlocks.get(slice.id) });
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), check: config.check, ui: config.ui, contextMap: workerMap, lastBlock: lastBlocks.get(slice.id) });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
       clearStaleBlock(root);
       const treeBefore = isRepo && baseCommit ? treeFingerprint(root, baseCommit, roadmapRel) : null;
@@ -1658,6 +1684,10 @@ export async function runFactoryLoop({
 
       if (res?.error) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
+        if (isUsageLimitError(res.error)) {
+          if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+          return finalize({ outcome: "usage_limit", milestone: activeMilestoneId, nextSlice: slice.id, reason: usageReason(res.error), ...usageMeta(), runs });
+        }
         lastSymptom = `Session error: ${res.error}`;
         continue;
       }
@@ -1687,11 +1717,11 @@ export async function runFactoryLoop({
         config,
         callerRoot,
         mutate,
-        uiStaticOnly: false,
         allowMetaEdits,
         env,
         record,
       });
+      record.uiWarnings?.forEach(addWarning);
       if (!gates.ok) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
         lastSymptom = gates.symptom;
@@ -1719,7 +1749,7 @@ export async function runFactoryLoop({
             return rev;
           },
         });
-        if (verdict.halt === "budget_reached" || verdict.halt === "token_budget_reached") {
+        if (LIMIT_REASONS[verdict.halt]) {
           if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
           else markSliceStatus(roadmapPath, slice.id, "in_progress");
           return finalize({ outcome: verdict.halt, milestone: activeMilestoneId, nextSlice: slice.id, ...(verdict.reason ? { reason: verdict.reason } : {}), ...usageMeta(), runs });
@@ -1865,11 +1895,11 @@ async function runCli() {
     }
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
     for (const b of result.alsoBlocked ?? []) process.stdout.write(`Also blocked: ${b.slice}: ${b.reason}\n`);
-    if (/budget_reached$/.test(result.outcome) && result.reason) process.stdout.write(`Stopped: ${result.reason}\n`);
+    if (LIMIT_REASONS[result.outcome] && result.reason) process.stdout.write(`Stopped: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
     if (result.demoBundle) process.stdout.write(`PO Demo Bundle: ${result.demoBundle}\n`);
   }
-  if (result.outcome === "blocked" || result.outcome === "budget_reached" || result.outcome === "token_budget_reached") process.exitCode = 3;
+  if (["blocked", "budget_reached", "token_budget_reached", "usage_limit"].includes(result.outcome)) process.exitCode = 3;
 }
 
 if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {

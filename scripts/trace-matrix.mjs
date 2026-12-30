@@ -102,6 +102,8 @@ function readLoopLogs(dir, extraRuns = []) {
   return [...logs, ...(Array.isArray(extraRuns) ? extraRuns : [])];
 }
 
+const NOTES_SHOWN = 5; // of each slice; the rest is folded, never dropped
+
 /** Collects latest per-slice pass & holdout status, and what the worker and the reviewer reported. */
 export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
   const result = new Map(); // lowerSliceId -> { passed, checkPassed, holdoutPassed, notes?, lastMessage?, reviewSummary? }
@@ -117,6 +119,7 @@ export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
         ...(Array.isArray(r.notes) ? { notes: r.notes.map(String) } : {}),
         ...(typeof r.lastMessage === "string" ? { lastMessage: r.lastMessage } : {}),
         ...(typeof r.reviewSummary === "string" ? { reviewSummary: r.reviewSummary } : {}),
+        ...(r.pagesOpened > 0 ? { pagesOpened: r.pagesOpened } : {}),
       });
     }
   };
@@ -258,7 +261,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
         holdouts: [...new Set(matchingHoldouts)],
         loopPassed,
         hasEvidence: evidence,
-        report: loopSlice?.passed && { notes: loopSlice.notes ?? null, lastMessage: loopSlice.lastMessage ?? null, reviewSummary: loopSlice.reviewSummary ?? null },
+        report: loopSlice?.passed && { notes: loopSlice.notes ?? null, lastMessage: loopSlice.lastMessage ?? null, reviewSummary: loopSlice.reviewSummary ?? null, pagesOpened: loopSlice.pagesOpened ?? 0 },
       };
       if (scoped.has(m)) slices.push(entry);
       const target = scoped.has(m) ? reqToSlices : elsewhere;
@@ -330,12 +333,23 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
   const reports = slices.filter((s) => s.status === "done").flatMap(({ id, report }) => {
     if (!report) return [`- ${id}: built outside the loop, so there is no report. Ask the session that built it.`];
     const lines = [];
-    if (report.notes) lines.push(...report.notes.map((n) => `- ${id}: ${n}`));
+    if (report.notes) {
+      const all = report.notes.map((n) => `- ${id}: ${n}`);
+      const rest = all.slice(NOTES_SHOWN);
+      lines.push(...all.slice(0, NOTES_SHOWN), ...(rest.length ? [`<details><summary>${id}: ${rest.length} more</summary>`, "", ...rest, "", "</details>", ""] : []));
+    }
     else if (report.lastMessage) lines.push(`- ${id}, last message of the worker:`, ...quote(report.lastMessage));
     if (report.reviewSummary) lines.push(`- ${id}, summary of the reviewer:`, ...quote(report.reviewSummary));
     points += (report.notes?.length ?? (report.lastMessage ? 1 : 0)) + (report.reviewSummary ? 1 : 0);
     return lines.length ? lines : [`- ${id}: nothing reported`];
   });
+
+  // Only a project with an interface hears about pages.
+  const opened = slices.filter((s) => s.report?.pagesOpened).map((s) => `${s.id} (${s.report.pagesOpened})`);
+  const hasUi = Boolean(config.ui) || ["docs", ".claude"].some((d) => fs.existsSync(path.join(root, d, "design-system.md")));
+  const pagesLine = opened.length
+    ? `Pages opened in a browser by the gate: ${opened.join(", ")}. It finds broken layout. How the pages look is for you to judge.`
+    : "**No gate opened a page in a browser.** Look at every screen on a phone and on a computer before you sign off.";
 
   const generatedAt = new Date().toISOString();
   const titleM = milestone || (scopedMilestones.length === 1 ? scopedMilestones[0].id : "All Milestones");
@@ -352,8 +366,9 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     "",
     "## What the Builders Report",
     "",
-    `Points reported by workers and reviewers: **${points}**. \`verified\` below means that automated checks passed. It does not mean that a person tried it.`,
+    `Points reported by workers and reviewers: **${points}**. \`verified\` below means that automated checks passed. It does not mean that a person tried it. Each point was written when its slice was finished, so a later slice may have settled it.`,
     "",
+    ...(hasUi && slices.some((s) => s.status === "done") ? [pagesLine, ""] : []),
     ...reports,
     "",
     "## Requirements Traceability",

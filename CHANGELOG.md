@@ -4,6 +4,14 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed after the same project was built a second time
+
+- New `ui.pages` in `.claude/forge.json`: `forge-ui.mjs` opens the real pages in the installed Chrome or Edge, on a phone and on a computer screen. It fails on error pages, script errors, pages wider than the screen, words broken into single letters and oversized checkboxes, and saves screenshots in `.forge-look/` for the worker and the reviewer. `design` sets it up with the new `apply.mjs --ui <file.json>`. The demo bundle says when no gate opened a page. Run `/bieber-forge:doctor` or `apply.mjs` to get the new hook file.
+- `factory-loop.mjs` ends with `usage_limit` as soon as the account has no usage left. Before, it tried the slice three times and called it `blocked`, with a question for the product owner.
+- `work` and `holdout` can update `.claude/HANDOFF.md` in headless sessions. `apply.mjs` installs the command, `node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md`, and allows exactly this one in the settings of the project. The start of a session names it.
+- The demo bundle shows the first five points of each slice and folds the rest. Workers are asked for at most five, without work of other slices.
+- Long texts of the reviewer, the workers and blocked slices are no longer cut without a mark.
+
 ### Fixed after a medium project was built from init to release with headless Claude Code
 
 - The PO demo bundle has a section "What the Builders Report". It shows what each worker could not check, the faults it left and the choices it made (`FORGE-NOTE:` lines), and the summary of the reviewer. Before, the loop dropped all of this and showed only `verified`.

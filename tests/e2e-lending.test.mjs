@@ -236,3 +236,102 @@ test("every skill that writes the handoff may run handoff.mjs", () => {
     assert.match(text.split("---").slice(2).join("---"), /scripts\/handoff\.mjs" --from/, name);
   }
 });
+
+// Found when the same project was built a second time.
+
+test("an account that reached its usage limit ends the run at once and asks the owner nothing", async () => {
+  const LIMIT = "You've hit your monthly spend limit · your 5-hour limit resets 3pm";
+  for (const mode of [{}, { parallel: 2 }]) {
+    let calls = 0;
+    const dir = app(roadmap([row("S1.1")]));
+    const res = await loop(dir, () => { calls++; return { ...done(0), error: LIMIT }; }, { ...mode, maxRetries: 2 });
+    assert.equal(calls, 1, "another try cannot work");
+    assert.equal(res.outcome, "usage_limit", JSON.stringify(res));
+    assert.match(res.reason, /resets 3pm/);
+    assert.match(handoff(dir), /^State: active$/m);
+    assert.match(handoff(dir), /resets 3pm/);
+    assert.match(handoff(dir), /S1\.1/);
+  }
+  let reviews = 0;
+  const res = await loop(app(roadmap([row("S1.1", { risk: "large" })])), ({ dir, slice }) => { build(dir, slice); return done(); }, { parallel: 2, runReviewer: () => { reviews++; return { ready: false, usd: 0, seconds: 1, error: LIMIT }; } });
+  assert.equal(res.outcome, "usage_limit");
+  assert.equal(reviews, 1);
+  assert.match(res.reason, /forge-worker\//, "the finished work is kept and named");
+});
+
+test("a short rate limit is still tried again", async () => {
+  let calls = 0;
+  const res = await loop(app(roadmap([row("S1.1")])), ({ dir, slice }) => { if (++calls === 1) return { ...done(0), error: "429 too many requests" }; build(dir, slice); return done(); }, { parallel: 2, maxRetries: 1 });
+  assert.equal(res.outcome, "milestone_demo", JSON.stringify(res));
+});
+
+test("a long summary of the reviewer is kept, and a cut is marked", async () => {
+  const review = async (summary) => {
+    const res = await loop(app(roadmap([row("S1.1", { risk: "large" })])), ({ dir, slice }) => { build(dir, slice); return done(); }, { parallel: 2, runReviewer: () => ({ ready: true, findings: "", summary, usd: 0.1, seconds: 1, error: null }) });
+    return fs.readFileSync(res.demoBundle, "utf8");
+  };
+  assert.match(await review(`${"a ".repeat(900)}LAST POINT`), /LAST POINT/);
+  const cut = await review(`${"a ".repeat(5000)}LAST POINT`);
+  assert.doesNotMatch(cut, /LAST POINT/);
+  assert.match(cut, /\(cut here/);
+});
+
+test("the demo bundle shows the first points and folds the rest, and says that a point can be out of date", async () => {
+  const prompts = [];
+  const many = Array.from({ length: 9 }, (_, i) => `FORGE-NOTE: point ${i + 1}.`).join("\n");
+  const work = ({ dir, slice, prompt }) => { prompts.push(prompt); build(dir, slice); return done(0.1, many); };
+  const plain = await loop(app(roadmap([row("S1.1")])), work, { parallel: 2 });
+  assert.doesNotMatch(fs.readFileSync(plain.demoBundle, "utf8"), /browser/, "a project without an interface has no pages");
+  const ui = app(roadmap([row("S1.1")]));
+  put(ui, { "docs/design-system.md": "# Design\n" });
+  commit(ui);
+  const res = await loop(ui, work, { parallel: 2 });
+  assert.match(prompts[0], /most important first/);
+  assert.match(prompts[0], /another slice/);
+  const bundle = fs.readFileSync(res.demoBundle, "utf8");
+  const fold = bundle.indexOf("<details><summary>S1.1: 4 more");
+  assert.ok(fold > bundle.indexOf("point 5.") && fold < bundle.indexOf("point 6.") && bundle.indexOf("point 9.") < bundle.indexOf("</details>"), bundle);
+  assert.match(bundle, /later slice may have settled/);
+  assert.match(bundle, /No gate opened a page in a browser/);
+});
+
+const WRITE = "node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md";
+
+test("a session with an active handoff is told the command that can write it", () => {
+  const dir = app(roadmap([row("S1.1")]));
+  const digest = () => {
+    put(dir, { ".claude/HANDOFF.md": `# Handoff\n\nState: active\nMilestone: M1\nSlice: S1.1\n\n## Exact Next Step\n\n- ${"đ".repeat(400)}\n\n## Open PO Questions / Blockers\n\n- LAST QUESTION\n` });
+    return JSON.parse(run(dir, path.join(ROOT, "hooks/start.mjs"), [], { input: JSON.stringify({ cwd: dir, source: "startup" }) }).out).hookSpecificOutput.additionalContext;
+  };
+  assert.ok(digest().includes(WRITE));
+  assert.match(digest(), /LAST QUESTION/, "the command does not push the questions out");
+  assert.ok(fs.readFileSync(path.join(ROOT, "skills/work/references/contract.md"), "utf8").includes(WRITE));
+  put(dir, { ".claude/hooks/forge-handoff.mjs": "// an older copy, which cannot write\n" });
+  assert.ok(!digest().includes("--from"), "a project with older hooks is not told a command that does nothing");
+});
+
+test("a project allows that one command, and it works from the installed hook", () => {
+  const dir = app(roadmap([row("S1.1")]));
+  const { allow } = JSON.parse(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8")).permissions;
+  assert.deepEqual(allow, [`Bash(${WRITE})`, `PowerShell(${WRITE})`]);
+  put(dir, { "HANDOFF.draft.md": "# Handoff\n\nState: active\nSlice: S1.2\n" });
+  const r = run(dir, path.join(dir, ".claude/hooks/forge-handoff.mjs"), ["--from", "HANDOFF.draft.md"]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(handoff(dir), /S1\.2/);
+  assert.ok(!fs.existsSync(path.join(dir, "HANDOFF.draft.md")));
+  put(dir, { "HANDOFF.draft.md": "no state\n" });
+  const bad = run(dir, path.join(dir, ".claude/hooks/forge-handoff.mjs"), ["--from", "HANDOFF.draft.md"]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /needs a line State/);
+  const off = project({});
+  apply(off, "--mode", "shared", "--check", "node -e 0", "--handoff", "off");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(off, ".claude/settings.json"), "utf8")).permissions.allow, undefined);
+});
+
+// A loop worker was refused the skill `work` as soon as the skill had allowed-tools. A chat session would be asked each time.
+test("a skill that may start by itself asks for no tools", () => {
+  for (const name of fs.readdirSync(path.join(ROOT, "skills"))) {
+    const head = fs.readFileSync(path.join(ROOT, "skills", name, "SKILL.md"), "utf8").split(/^---\r?$/m)[1];
+    if (!/^disable-model-invocation: true/m.test(head)) assert.doesNotMatch(head, /^allowed-tools:/m, name);
+  }
+});

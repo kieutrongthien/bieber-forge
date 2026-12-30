@@ -422,7 +422,7 @@ function validateUi(ui) {
   for (const key of ["forbidRawColors", "forbidAiSlop", "requireA11y", "requireReducedMotion"]) {
     if (ui[key] !== undefined && typeof ui[key] !== "boolean") return `ui.${key} must be a boolean`;
   }
-  if (ui.command !== undefined && (typeof ui.command !== "string" || !ui.command.trim())) return "ui.command must be a non-empty string";
+  for (const key of ["pages", "command"]) if (ui[key] !== undefined && (typeof ui[key] !== "string" || !ui[key].trim())) return `ui.${key} must be a non-empty string`;
   if (ui.windows !== undefined && (typeof ui.windows !== "string" || !ui.windows.trim())) return "ui.windows must be a non-empty string";
   if (ui.timeoutSeconds !== undefined && (!Number.isInteger(ui.timeoutSeconds) || ui.timeoutSeconds < 5 || ui.timeoutSeconds > 3600)) {
     return "ui.timeoutSeconds must be an integer between 5 and 3600";

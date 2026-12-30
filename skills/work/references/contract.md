@@ -39,6 +39,7 @@ Keep it under 1–2 pages, no boilerplate code.
 
 ## While you build & handoff discipline
 
+- To update `.claude/HANDOFF.md`, write `HANDOFF.draft.md`, then run `node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md`, alone and exactly like this. Inside `factory-loop.mjs`, leave it to the loop.
 - On starting a Slice: mark it `in_progress` in `roadmap.md` and update `.claude/HANDOFF.md`.
 - One vertical sub-slice at a time; never start the next while the check is red.
 - Tick an acceptance check only after seeing it work, noting what you saw. Never soften approved check text without asking the PO.

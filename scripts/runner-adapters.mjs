@@ -46,6 +46,14 @@ export function isQuotaError(errorText) {
   return Boolean(errorText && QUOTA_PATTERNS.test(String(errorText)));
 }
 
+/**
+ * Returns true when the account has no usage left. Unlike a short rate limit, another try at once cannot work.
+ * A real message: "You've hit your monthly spend limit · raise it at ... · your 5-hour limit resets 3pm".
+ */
+export function isUsageLimitError(errorText) {
+  return /hit your (?!rate)[^\n]{0,40}\blimit|(?:usage|spend|spending)[_\s-]*limit|insufficient[_\s-]*quota|credit balance/i.test(String(errorText ?? ""));
+}
+
 /** Returns true when a session ended because it used up the money it was given. */
 export function isBudgetError(errorText) {
   return /max[_\s-]*budget/i.test(String(errorText ?? ""));
