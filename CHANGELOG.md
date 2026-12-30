@@ -11,7 +11,8 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 - Workers may run the project's check and read the plugin's files, and are told not to commit when the loop commits. Ignored permission rules of an untrusted folder are reported as a warning.
 - The reviewer is told which gates already passed, so it no longer rejects a slice only because it cannot run tests in plan mode.
 - A failed review repeats the review, not the slice. A reviewer that fails twice ends the run as `blocked`. A review that used up its money, or would start on less than $0.50, ends it with `budget_reached` and names the limit to raise. With `--parallel` it first waits for the other slices to give back their reservations.
-- Workers are told to run the check as a command of its own, because `cd … && <check>` is refused.
+- Workers are told not to start a command with `cd`, because Claude Code refuses a folder change before git, and not to write `.claude/HANDOFF.md`, because the loop does.
+- A run that ends on `--max-usd`, `--max-tokens` or `--max-slices` writes `.claude/HANDOFF.md` with the next slice. A `--worktree` or `--parallel` run also leaves its handoff in the main checkout, unless a person wrote the one that is there.
 - A roadmap cell such as `REQ-01 to REQ-06` counts every requirement in the range, not only the two ends.
 - Slice commits cut the subject between words and drop the slice's finished work file.
 - The demo bundle says what each requirement asks and how to try it.

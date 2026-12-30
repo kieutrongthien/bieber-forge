@@ -251,9 +251,76 @@ test("a review that the budget cannot pay stops the run instead of failing the s
   }
 });
 
-test("a worker is told to run the check on its own, without cd or pipes", async () => {
+test("the worker prompt warns about cd before git and says nothing false about pipes", async () => {
   const prompt = (await loop(app(), [build])).calls[0].prompt;
-  assert.match(prompt, /exactly as `node -e 0`[\s\S]*cd[\s\S]*refused/);
+  assert.match(prompt, /Run the project check as `node -e 0`/);
+  assert.match(prompt, /do not start a command with cd/);
+  assert.doesNotMatch(prompt, /pipes/);
+});
+
+test("the worker is told that the loop maintains the handoff", async () => {
+  for (const options of [{}, { parallel: 2 }]) {
+    const prompt = (await loop(app(), [build], options)).calls[0].prompt;
+    assert.match(prompt, /Do not write \.claude\/HANDOFF\.md/, JSON.stringify(options));
+    assert.doesNotMatch(prompt, /update \.claude\/HANDOFF\.md/, JSON.stringify(options));
+  }
+});
+
+/** Two slices, the second after the first, each in its own folder. One session costs $0.10 and 100 tokens. */
+async function twoSliceRun(options, before = null) {
+  const dir = app();
+  put(dir, { "docs/roadmap.md": twoSlices.replace("| - | b/** |", "| S1.1 | b/** |") });
+  commit(dir);
+  if (before) put(dir, { ".claude/HANDOFF.md": before });
+  const res = await runFactoryLoop({
+    dir, milestone: "M1", contextMap: false, ...options,
+    runner: {
+      name: "claude",
+      runSlice({ dir: d, slice }) {
+        put(d, { [slice.id === "S1.1" ? "a/x.js" : "b/x.js"]: "1" });
+        markDone(d);
+        return { runtime: "claude", usd: 0.1, seconds: 1, tokens: { input: 100, output: 0 }, error: null };
+      },
+    },
+  });
+  return { dir, res };
+}
+
+test("a run that ends on a limit leaves a handoff that says so", async () => {
+  const limits = { budget_reached: { maxUsd: 0.3 }, token_budget_reached: { maxTokens: 50 }, max_slices_reached: { maxSlices: 1 } };
+  for (const [outcome, limit] of Object.entries(limits)) {
+    for (const mode of [{}, { worktree: true }, { parallel: 2 }]) {
+      const label = `${outcome} ${JSON.stringify(mode)}`;
+      const { dir, res } = await twoSliceRun({ ...limit, ...mode });
+      assert.equal(res.outcome, outcome, `${label} ${JSON.stringify(res)}`);
+      assert.match(handoff(dir), /^State: active$/m, label);
+      assert.match(handoff(dir), /^Slice: S1\.2$/m, label);
+      assert.match(handoff(dir), /run factory-loop again to go on with S1\.2/, label);
+      assert.doesNotMatch(handoff(dir), /Resolve the blocker/, label);
+    }
+  }
+});
+
+test("a worktree run leaves its handoff in the main checkout too", async () => {
+  const stale = "# Handoff\n\nUpdated: 2026-12-29 08:00 UTC (factory-loop)\nState: blocked\n";
+  const idle = "# Handoff\n\nUpdated: 2026-12-29\nState: idle\n";
+  for (const [mode, before] of [[{ worktree: true }, null], [{ worktree: true }, stale], [{ parallel: 2 }, idle]]) {
+    const { dir, res } = await twoSliceRun(mode, before);
+    assert.equal(res.outcome, "milestone_demo", JSON.stringify(res));
+    assert.match(handoff(dir), /^State: milestone_demo$/m);
+    assert.ok(handoff(dir).includes(`Branch: ${res.worktreeBranch}`));
+    assert.ok(handoff(dir).includes(`Worktree: ${res.worktreeDir}`));
+    assert.equal(git(dir, "status", "--porcelain"), "", "the main checkout stays clean");
+  }
+});
+
+test("a worktree run keeps a handoff that a person wrote", async () => {
+  const before = "# Handoff\n\nUpdated: 2026-12-30\nState: active\n";
+  for (const mode of [{ worktree: true }, { parallel: 2 }]) {
+    const { dir, res } = await twoSliceRun(mode, before);
+    assert.equal(handoff(dir), before);
+    assert.ok(res.warnings?.some((w) => w.includes(path.join(res.worktreeDir, ".claude", "HANDOFF.md"))), JSON.stringify(res.warnings));
+  }
 });
 
 /** One large slice whose reviews end the way `verdicts` says, in order. */

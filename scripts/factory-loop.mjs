@@ -583,7 +583,7 @@ function readHandoffState(dir) {
 const oneLine = (text, cap = 280) =>
   String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, cap);
 
-function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null }) {
+function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null, nextStep = null }) {
   const file = path.join(dir, ".claude", "HANDOFF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const now = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -602,7 +602,7 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demo
     "",
     state === "milestone_demo"
       ? `- Review PO Milestone Demo for ${milestone}${demoBundle ? ` (${demoBundle})` : ""} and approve moving to the next milestone.`
-      : `- Resolve the blocker, commit or stash uncommitted files (or pass --allow-dirty), and re-run factory-loop (details in .git/forge/loop-runs/).`,
+      : nextStep ? `- ${nextStep}` : `- Resolve the blocker, commit or stash uncommitted files (or pass --allow-dirty), and re-run factory-loop (details in .git/forge/loop-runs/).`,
     "",
     "## Open PO Questions / Blockers",
     "",
@@ -610,6 +610,33 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demo
     "",
   ];
   fs.writeFileSync(file, lines.join("\n"));
+}
+
+const LIMIT_REASONS = {
+  budget_reached: "The run used up its --max-usd.",
+  token_budget_reached: "The run used up its --max-tokens.",
+  max_slices_reached: "The run built as many slices as --max-slices allows.",
+};
+
+/**
+ * Copies the handoff of a loop worktree to the checkout where the user works. A handoff that a person or a session
+ * wrote there stays. Returns a warning in that case.
+ */
+function publishHandoff(callerRoot, root, worktreeDir) {
+  const from = path.join(root, ".claude", "HANDOFF.md");
+  const to = path.join(callerRoot, ".claude", "HANDOFF.md");
+  const body = readText(from);
+  const mine = readText(to);
+  if (!body || body === mine) return null;
+  if (mine?.trim() && !/^State:\s*idle\b/mi.test(mine) && !/^Updated:.*\(factory-loop\)\s*$/mi.test(mine)) {
+    return `.claude/HANDOFF.md was not written by the loop, so it was kept. The handoff of this run is ${from}`;
+  }
+  // The mark lets the next run replace this file, also when a session wrote it.
+  const marked = /^Updated:.*\(factory-loop\)\s*$/mi.test(body) ? body : `Updated: ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC (factory-loop)\n${body.replace(/^Updated:.*\r?\n/mi, "")}`;
+  const text = /^Branch:.*$/mi.test(marked) ? marked.replace(/^Branch:.*$/mi, (l) => `${l}\nWorktree: ${worktreeDir}`) : `Worktree: ${worktreeDir}\n${marked}`;
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, text);
+  return null;
 }
 
 function writeRunLog(dir, payload) {
@@ -708,7 +735,7 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
     : parallelWorker
       ? `Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
-      : `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (fresh-context Ralph Loop iteration: complete ONLY this one slice, keep checks green, update roadmap status to done, update .claude/HANDOFF.md, and stop).`;
+      : `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (fresh-context Ralph Loop iteration: complete ONLY this one slice, keep checks green, update roadmap status to done, and stop).`;
   const parts = [
     `Execute Slice ${slice.id} (${slice.goal}) in Milestone ${milestone.id} from ${roadmapRel}.`,
     `Requirements: ${slice.reqs.length ? slice.reqs.join(", ") : "see roadmap"}.`,
@@ -716,10 +743,9 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
     parallelWorker
       ? `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (parallel worker iteration: complete ONLY this one slice, keep checks green, and stop). ${leaseLine}`
       : leaseLine,
-    "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question, end your reply with one line that starts with `FORGE-BLOCKED: ` and states that question, and stop immediately.",
-    "If writing .claude/HANDOFF.md is refused, do not retry: the loop maintains that file, and the FORGE-BLOCKED line is how you report a blocker.",
+    "Do not write .claude/HANDOFF.md: the loop maintains it. If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, end your reply with one line that starts with `FORGE-BLOCKED: ` and states the exact PO question, and stop immediately.",
   ];
-  if (checkCommand(check)) parts.push(`Run the project check exactly as \`${checkCommand(check)}\`, as a command of its own, in the folder you are already in. Combined with cd, pipes or && it is refused.`);
+  if (checkCommand(check)) parts.push(`Run the project check as \`${checkCommand(check)}\`. You are already in the project folder, so do not start a command with cd: a command that changes folder before git is refused as a whole.`);
   if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
@@ -1339,6 +1365,19 @@ export async function runFactoryLoop({
 
   const finalize = (payload) => {
     const full = { ...payload, ...wtMeta };
+    if (LIMIT_REASONS[payload.outcome]) {
+      const next = payload.nextSlice ?? nextSlice(parseRoadmap(readText(roadmapPath)), payload.milestone)?.slice.id;
+      writeHandoffStatus(root, {
+        state: "active",
+        milestone: payload.milestone,
+        slice: next,
+        reason: payload.reason ?? LIMIT_REASONS[payload.outcome],
+        branch,
+        nextStep: `Raise the limit or run factory-loop again to ${next ? `go on with ${next}` : `finish ${payload.milestone}`}.`,
+      });
+    }
+    const kept = wtInfo ? publishHandoff(callerRoot, root, wtInfo.worktreeDir) : null;
+    if (kept) full.warnings = [...(full.warnings ?? []), kept];
     full.logFile = writeRunLog(callerRoot, full);
     return full;
   };
