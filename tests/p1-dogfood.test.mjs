@@ -460,3 +460,145 @@ test("an empty --allow-tool is refused, and one for another runtime is reported"
   });
   assert.ok(res.warnings.some((w) => /--allow-tool.*codex/.test(w)), JSON.stringify(res.warnings));
 });
+
+test("two reviews that wait for the same money do not both get it", async () => {
+  const dir = app();
+  put(dir, { "docs/roadmap.md": `${twoSlices.replace("| REQ-01 | small | todo | - | b/** |", "| REQ-01 | large | todo | - | b/** |")}| S1.3 | Third | REQ-01 | small | todo | - | c/** | ok |\n` });
+  commit(dir);
+  const budgets = [];
+  const res = await runFactoryLoop({
+    dir, milestone: "M1", parallel: 3, maxUsd: 3, sliceMaxUsd: 1, maxRetries: 0, contextMap: false,
+    runner: {
+      name: "claude",
+      async runSlice({ dir: d, slice }) {
+        const small = slice.id === "S1.3";
+        // Both large slices reach their review while this one still holds its reservation.
+        if (small) await new Promise((r) => setTimeout(r, 7000));
+        put(d, { [`${{ "S1.1": "a", "S1.2": "b", "S1.3": "c" }[slice.id]}/x.js`]: "1" });
+        return { runtime: "claude", usd: small ? 0.2 : 1, seconds: 1, error: null };
+      },
+      async runReviewer({ maxUsd }) {
+        budgets.push(maxUsd);
+        await new Promise((r) => setTimeout(r, 200));
+        return { ready: true, findings: "", usd: maxUsd, seconds: 1, error: null };
+      },
+    },
+  });
+  assert.ok(res.spent <= 3 + 1e-9, `spent $${res.spent} of $3, reviews got ${JSON.stringify(budgets)}`);
+  assert.equal(budgets.length, 1);
+});
+
+/** Runs the loop with one answer for each slice: a text ends the session with it, null builds the slice. */
+async function answered(dir, answers, options = {}) {
+  const prompts = {};
+  const res = await runFactoryLoop({
+    dir, milestone: "M1", maxRetries: 0, contextMap: false, ...options,
+    runner: {
+      name: "claude",
+      runSlice({ dir: d, slice, prompt }) {
+        const n = (prompts[slice.id] ??= []).push(prompt);
+        const answer = [answers[slice.id]].flat()[n - 1];
+        if (answer?.error) return { runtime: "claude", usd: 0.1, seconds: 1, text: "", error: answer.error };
+        if (!answer) { put(d, { [slice.id === "S1.1" ? "a/x.js" : "b/x.js"]: String(Math.random()) }); if (!options.parallel) markDone(d); }
+        return { runtime: "claude", usd: 0.1, seconds: 1, text: answer ?? "", error: null };
+      },
+    },
+  });
+  return { res, prompts };
+}
+const twoSliceApp = (handoffText = null) => {
+  const dir = app();
+  put(dir, { "docs/roadmap.md": twoSlices });
+  commit(dir);
+  if (handoffText) put(dir, { ".claude/HANDOFF.md": handoffText });
+  return dir;
+};
+const vat = "FORGE-BLOCKED: Which VAT rate?";
+const toldVat = /The last run stopped on this slice: "[^\n]*Which VAT rate\?"/;
+
+test("the handoff of a worktree run says to merge before the next run", async () => {
+  for (const mode of [{ worktree: true }, { parallel: 2 }]) {
+    const { dir, res } = await twoSliceRun({ maxSlices: 1, ...mode });
+    const step = handoff(dir).split("## Exact Next Step")[1];
+    assert.ok(step.indexOf(`merge branch \`${res.worktreeBranch}\``) > 0, handoff(dir));
+    assert.ok(step.indexOf("merge branch") < step.indexOf("run factory-loop again"));
+  }
+});
+
+test("the handoff that design wrote for this milestone is replaced, with a backup", async () => {
+  const before = "# Handoff\n\nUpdated: 2026-12-30 (Claude Code)\nState: active\nMilestone: M1 - Core\nSlice: S1.1 - First\n\n## Dead Ends Tried\n\n- sqlite\n";
+  for (const mode of [{}, { worktree: true }]) {
+    const { dir, res } = await twoSliceRun(mode, before);
+    assert.match(handoff(dir), /^State: milestone_demo$/m, JSON.stringify(mode));
+    const backup = res.warnings?.map((w) => w.match(/saved to (.+\.md)/)?.[1]).find(Boolean);
+    assert.ok(backup, JSON.stringify(res.warnings));
+    assert.equal(fs.readFileSync(backup, "utf8"), before);
+  }
+});
+
+test("a question reaches the next run also when the handoff belongs to somebody else", async () => {
+  const mine = "# Handoff\n\nUpdated: 2026-12-30\nState: active\nMilestone: M9\n";
+  const dir = twoSliceApp(mine);
+  await answered(dir, { "S1.1": vat }, { worktree: true });
+  assert.equal(handoff(dir), mine);
+  const { prompts } = await answered(dir, {}, { worktree: true, maxSlices: 1 });
+  assert.match(prompts["S1.1"][0], toldVat);
+});
+
+test("a question stays until its slice is built, not only for one run", async () => {
+  const dir = twoSliceApp();
+  await answered(dir, { "S1.1": null, "S1.2": vat }, { commitSlices: true });
+  // The first run built S1.1 and stopped on S1.2. Now another slice comes first.
+  put(dir, { "docs/roadmap.md": twoSlices });
+  commit(dir);
+  const other = await answered(dir, {}, { maxSlices: 1, commitSlices: true });
+  assert.deepEqual(Object.keys(other.prompts), ["S1.1"]);
+  assert.doesNotMatch(other.prompts["S1.1"][0], /The last run stopped/);
+  const next = await answered(dir, {}, { maxSlices: 1, commitSlices: true });
+  assert.match(next.prompts["S1.2"][0], toldVat);
+  put(dir, { "docs/roadmap.md": twoSlices.replace("large | todo", "large | done") });
+  commit(dir);
+  const later = await answered(dir, {}, { maxSlices: 1, commitSlices: true });
+  assert.doesNotMatch(later.prompts["S1.2"][0], /The last run stopped/, "it was built, so the question is settled");
+});
+
+test("a question is repeated when the first session died before it could read it", async () => {
+  for (const mode of [{}, { parallel: 2 }]) {
+    const dir = twoSliceApp();
+    await answered(dir, { "S1.1": vat });
+    commit(dir);
+    const { prompts } = await answered(dir, { "S1.1": [{ error: "API overloaded" }, vat] }, { maxRetries: 1, maxSlices: 1, ...mode });
+    assert.match(prompts["S1.1"][1], toldVat, JSON.stringify(mode));
+  }
+});
+
+test("a parallel slice whose review failed keeps its work on a branch", async () => {
+  for (const [verdicts, outcome] of [[[crash, crash], "blocked"], [[{ error: "error_max_budget_usd" }], "budget_reached"]]) {
+    const { res } = await reviewed(verdicts, { parallel: 2 });
+    assert.equal(res.outcome, outcome);
+    const branch = res.reason.match(/on branch (forge-worker\/S1\.1-[\w-]+)/)?.[1];
+    assert.ok(branch, res.reason);
+    assert.equal(git(res.worktreeDir, "show", `${branch}:a.js`), "1");
+    assert.ok(handoff(res.worktreeDir).includes(branch));
+  }
+});
+
+test("a handoff that cannot be written does not lose the result of the run", async (t) => {
+  const dir = twoSliceApp("# Handoff\n\nState: idle\n");
+  const file = path.join(dir, ".claude/HANDOFF.md");
+  fs.chmodSync(file, 0o444);
+  t.after(() => fs.chmodSync(file, 0o644));
+  const { res } = await answered(dir, {}, { worktree: true });
+  assert.equal(res.outcome, "milestone_demo");
+  assert.ok(fs.existsSync(res.logFile));
+  assert.ok(res.warnings.some((w) => /HANDOFF\.md could not be written/.test(w)), JSON.stringify(res.warnings));
+});
+
+test("a published handoff does not make a fresh clone too dirty for the next run", async () => {
+  const dir = twoSliceApp();
+  fs.writeFileSync(path.join(dir, ".git/info/exclude"), "");
+  await answered(dir, {}, { worktree: true });
+  assert.match(git(dir, "status", "--porcelain", "-uall"), /HANDOFF\.md/);
+  const { res } = await answered(dir, {}, { maxSlices: 1 });
+  assert.equal(res.outcome, "max_slices_reached");
+});
