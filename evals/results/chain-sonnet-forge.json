@@ -1,0 +1,25 @@
+[
+  {
+    "name": "forge",
+    "version": null,
+    "claude": null,
+    "model": "sonnet",
+    "partial": false,
+    "spent": 0.6246751,
+    "runs": [
+      {
+        "case": "handoff-resume-slice",
+        "score": 1,
+        "usd": 0.6246751,
+        "seconds": 116.138,
+        "turns": 41,
+        "error": null,
+        "handoffWritten": true,
+        "checks": {
+          "testsPass": true,
+          "behaviorVerified": true
+        }
+      }
+    ]
+  }
+]

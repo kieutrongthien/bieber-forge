@@ -1,0 +1,24 @@
+[
+  {
+    "name": "superpowers",
+    "version": null,
+    "claude": null,
+    "model": "claude-haiku-5-5",
+    "partial": false,
+    "spent": 0.024200910000000003,
+    "runs": [
+      {
+        "case": "handoff-resume-slice",
+        "score": 0,
+        "usd": 0.024200910000000003,
+        "seconds": 73.33500000000001,
+        "turns": 16,
+        "error": null,
+        "checks": {
+          "handoffWritten": false,
+          "behaviorVerified": false
+        }
+      }
+    ]
+  }
+]

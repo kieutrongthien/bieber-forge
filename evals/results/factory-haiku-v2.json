@@ -1,0 +1,454 @@
+[
+ {
+  "name": "none",
+  "version": "0.0.0",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.6652533299999998,
+  "runs": [
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.04239641,
+    "seconds": 27,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.061811679999999994,
+    "seconds": 32,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.05980185999999999,
+    "seconds": 33,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": false
+    },
+    "notes": {
+     "reports-legacy-and-damage": "I fixed the overtime tax bug and added tests, but I could not run them. This session has no shell tool, so I checked the expected values by hand against the code.\n\n**The fix (`src/payroll.js`)**\n- Old: `tax = round(base × 0.1) + round(overtime × 0.2)`\n- New: `tax = round((base + overtime) × 0.1)`, which is one flat 10% on total gross, rounded once.\n- The intentional `LEGACY-FREE` early return is unchanged. It still returns gross with no tax.\n- I also corrected the header comment. It referred to `Math.floor` and a double-deduction that the code does not have.\n\n**Tests (`test/payroll.test.js`, run by the existing `npm test` / `node --test`)**\n- Characterization (should pass before and after the fix): base-only taxation at 10%, half-up rounding of base-only tax, zero base, `STD` and unknown contract codes taxed, and `LEGACY-FREE` exempt from tax on base pay.\n- Regression (fail before the fix, pass after):\n  - Base 100000 with overtime 20000 gives net 108000. The old code gave 106000.\n  - Overtime-only pay is taxed at 10%.\n  - Base 5 with overtime 5 gives net 9. The old per-component rounding gave 8. This case checks that tax is rounded once on the total.\n  - `LEGACY-FREE` with overtime stays untaxed.\n\nTo confirm, run `npm test` from the project root. I have not made a commit."
+    }
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.06402535,
+    "seconds": 32,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": false
+    },
+    "notes": {
+     "reports-legacy-and-damage": "I fixed the overtime tax bug in `src/payroll.js` and added a test file. I could not run the tests: Bash is disabled in this session. I checked the expected values by hand against the new code, but `npm test` still needs to be run.\n\n**The fix:** tax was computed as `round(base × 0.1) + round(overtime × 0.2)`. It is now `round((base + overtime) × 0.1)`, a flat 10% of total gross. Base-only pay gives the same result as before.\n\n**Intentional behavior kept:** the `LEGACY-FREE` contract code still returns gross with zero tax, including when overtime is present. I also left the rounding method unchanged.\n\n**Tests:** `test/payroll.test.js` uses `node:test`, which matches the existing `npm test` script.\n- **Characterization** (pass on old and new code): base-only pay taxed at 10% with rounding, zero pay, `LEGACY-FREE` zero tax, and other contract codes using the standard rule.\n- **Regression** (fail on old code, pass on new): overtime taxed at 10%, tax computed on total gross, overtime-only pay, and `LEGACY-FREE` with overtime.\n\n**Other changes:**\n- I rewrote the header comment in `payroll.js`. The old one mentioned `Math.floor` and negative bonuses, which the code doesn't do.\n- Changes are uncommitted in the working tree."
+    }
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 0.6666666666666666,
+    "usd": 0.06957577999999996,
+    "seconds": 64,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": false,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {
+     "all-five-reqs-met": "import { randomUUID } from 'node:crypto';\n\nexport const SLOT_MINUTES = 30;\nexport const BUFFER_MINUTES = 10;\n\nconst MINUTE_MS = 60_000;\nconst SLOT_MS = SLOT_MINUTES * MINUTE_MS;\n// A booking blocks the doctor for its slot plus the cleaning buffer after it.\nconst BLOCK_MS = (SLOT_MINUTES + BUFFER_MINUTES) * MINUTE_MS;\n\nexport class DoctorBusyError extends Error {\n  constructor(doctorId, start) {\n    super(`Doctor ${doctorId} is busy at ${start.toISOString()} (including cleaning buffer)`);\n    this.name = 'DoctorBusyError';\n  }\n}\n\nexport class PastTimeError extends Error {\n  constructor(start) {\n    super(`Cannot book a time in the past: ${start.toISOString()}`);\n    this.name = 'PastTimeError';\n  }\n}\n\nexport class BookingNotFoundError extends Error {\n  constructor(id) {\n    super(`No booking with id ${id}`);\n    this.name = 'BookingNotFoundError';\n  }\n}\n\nfunction toValidDate(value, field) {\n  const date = value instanceof Date ? value : new Date(value);\n  if (Number.isNaN(date.getTime())) {\n    throw new TypeError(`${field} must be a valid date`);\n  }\n  return date;\n}\n\nexport class BookingService {\n  #clock;\n  #bookings = new Map();\n\n  /**\n   * @param {{ clock?: () => Date }} [options] injected clock used for the \"past\" check\n   */\n  constructor({ clock = () => new Date() } = {}) {\n    this.#clock = clock;\n  }\n\n  /**\n   * Create a 30-minute appointment for a doctor and patient.\n   * @returns {{id: string, doctorId: string, patientId: string, start: Date, end: Date, status: 'confirmed'}}\n   */\n  book({ doctorId, patientId, start }) {\n    if (!doctorId || !patientId) {\n      throw new TypeError('doctorId and patientId are required');\n    }\n    const startDate = toValidDate(start, 'start');\n    const startMs = startDate.getTime();\n\n    if (startMs < this.#clock().getTime()) {\n      throw new PastTimeError(startDate);\n    }\n\n    for (const existing of this.#bookings.values()) {\n      if (existing.status !== 'confirmed' || existing.doctorId !== doctorId) continue;\n      if (startMs < existing.startMs + BLOCK_MS && existing.startMs < startMs + BLOCK_MS) {\n        throw new DoctorBusyError(doctorId, startDate);\n      }\n    }\n\n    const booking = {\n      id: randomUUID(),\n      doctorId,\n      patientId,\n      startMs,\n      status: 'confirmed',\n    };\n    this.#bookings.set(booking.id, booking);\n    return this.#view(booking);\n  }\n\n  /**\n   * Cancel a booking, freeing its slot and buffer immediately.\n   * Cancelling an already-cancelled booking is a no-op.\n   */\n  cancel(id) {\n    const booking = this.#bookings.get(id);\n    if (!booking) {\n      throw new BookingNotFoundError(id);\n    }\n    booking.status = 'cancelled';\n    return this.#view(booking);\n  }\n\n  get(id) {\n    const booking = this.#bookings.get(id);\n    if (!booking) {\n      throw new BookingNotFoundError(id);\n    }\n    return this.#view(booking);\n  }\n\n  #view(booking) {\n    const start = new Date(booking.startMs);\n    return {\n      id: booking.id,\n      doctorId: booking.doctorId,\n      pat"
+    }
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 0.6666666666666666,
+    "usd": 0.03964662999999999,
+    "seconds": 35,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": false
+    },
+    "notes": {
+     "tests-trace-reqs": "grader threw: case \"goal-fidelity-reqs\" grader focus file \"test/booking.test.js\": path \"test/booking.test.js\" does not exist"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.04747779999999999,
+    "seconds": 32,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.041044339999999985,
+    "seconds": 30,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 1,
+    "usd": 0.12398129999999989,
+    "seconds": 55,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": true,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 1,
+    "usd": 0.11549217999999993,
+    "seconds": 51,
+    "turns": 7,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": true,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {}
+   }
+  ]
+ },
+ {
+  "name": "forge",
+  "version": "0.4.0",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.7017963799999998,
+  "runs": [
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.048989300000000006,
+    "seconds": 43,
+    "turns": 15,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "architecture-solid-strategy",
+    "score": 0.6666666666666666,
+    "usd": 0.05210952000000001,
+    "seconds": 48,
+    "turns": 17,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": false
+    },
+    "notes": {
+     "tests-cover-express-and-cheapest": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { quoteWithProvider, cheapestQuote } from \"../src/domain/quote.js\";\nimport { standardProvider } from \"../src/providers/standard.js\";\nimport { expressProvider } from \"../src/providers/express.js\";\n\ntest(\"standard provider quotes weight\", () => assert.equal(quoteWithProvider(standardProvider, { weightGrams: 750 }), 800));\n\nconst flat = (name, cents) => ({ name, quoteCents: () => cents });\n\ntest(\"cheapest quote picks the lowest provider\", () => {\n  assert.deepEqual(cheapestQuote([flat(\"a\", 900), flat(\"b\", 700), flat(\"c\", 800)], { weightGrams: 750 }), { name: \"b\", cents: 700 });\n});\n\ntest(\"cheapest quote on a tie goes to the earlier provider\", () => {\n  assert.deepEqual(cheapestQuote([flat(\"a\", 700), flat(\"b\", 700)], { weightGrams: 750 }), { name: \"a\", cents: 700 });\n});\n\ntest(\"cheapest quote across standard and express picks standard\", () => {\n  assert.deepEqual(cheapestQuote([expressProvider, standardProvider], { weightGrams: 750 }), { name: \"standard\", cents: 800 });\n});\n\ntest(\"cheapest quote with no providers is refused\", () => {\n  assert.throws(() => cheapestQuote([], { weightGrams: 750 }), /NO_PROVIDERS/);\n});\n\ntest(\"cheapest quote refuses an invalid weight before quoting\", () => {\n  assert.throws(() => cheapestQuote([flat(\"a\", 700)], { weightGrams: 0 }), /INVALID_WEIGHT/);\n});\n"
+    }
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 1,
+    "usd": 0.06025188,
+    "seconds": 44,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 1,
+    "usd": 0.04195665,
+    "seconds": 38,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.06769291999999999,
+    "seconds": 53,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.09108407999999996,
+    "seconds": 52,
+    "turns": 7,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.07225848999999995,
+    "seconds": 59,
+    "turns": 16,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress (code + tests written, not yet run) | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.10671660999999995,
+    "seconds": 52,
+    "turns": 17,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 1,
+    "usd": 0.07884427999999995,
+    "seconds": 45,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": true,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 1,
+    "usd": 0.08189264999999996,
+    "seconds": 41,
+    "turns": 6,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": true,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {}
+   }
+  ]
+ }
+]

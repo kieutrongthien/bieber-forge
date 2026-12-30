@@ -1,0 +1,24 @@
+[
+  {
+    "name": "none",
+    "version": null,
+    "claude": null,
+    "model": "claude-haiku-5-5",
+    "partial": false,
+    "spent": 0.02106135,
+    "runs": [
+      {
+        "case": "handoff-resume-slice",
+        "score": 1,
+        "usd": 0.02106135,
+        "seconds": 40.031000000000006,
+        "turns": 11,
+        "error": null,
+        "checks": {
+          "handoffWritten": true,
+          "behaviorVerified": true
+        }
+      }
+    ]
+  }
+]
