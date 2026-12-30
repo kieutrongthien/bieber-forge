@@ -152,7 +152,7 @@ Status: approved 2026-12-29
   }
 });
 
-test("parallel=2 enforces hard maxUsd reservation and aborts sibling via AbortSignal on blocker while keeping merged commits", async () => {
+test("parallel=2 enforces hard maxUsd reservation, and a blocker lets the sibling finish and merge", async () => {
   const dir = project({
     "a.js": "1\n",
     "docs/roadmap.md": `# Roadmap
@@ -190,12 +190,10 @@ Status: approved 2026-12-29
         }
         if (slice.id === "S1.3") {
           assert.ok(maxUsd <= 0.35, `second concurrent worker must be clamped by hard maxUsd reservation, got ${maxUsd}`);
-          await new Promise((resolve) => {
-            if (signal?.aborted) { siblingAborted = true; resolve(); return; }
-            signal?.addEventListener("abort", () => { siblingAborted = true; resolve(); }, { once: true });
-            setTimeout(resolve, 2000);
-          });
-          return { usd: 0, seconds: 0.1, error: "aborted", aborted: true };
+          await sleep(1500);
+          siblingAborted = signal.aborted;
+          put(wtDir, { "src/c/ok.js": "export const c = 1;\n" });
+          return { usd: 0.1, seconds: 0.1, error: null };
         }
         return { usd: 0, seconds: 0, error: null };
       },
@@ -204,10 +202,11 @@ Status: approved 2026-12-29
 
   try {
     assert.equal(res.outcome, "blocked");
-    assert.equal(siblingAborted, true, "in-flight sibling must receive AbortSignal immediately on fatal block");
+    assert.equal(siblingAborted, false, "a sibling that is paid for must not be stopped by a question of another slice");
+    assert.ok(fs.existsSync(path.join(res.worktreeDir, "src/c/ok.js")), "the finished sibling must be merged");
     assert.ok(fs.existsSync(path.join(res.worktreeDir, "src/a/ok.js")), "already-merged S1.1 commit must be preserved on integration branch");
     const wtList = git(dir, "worktree", "list", "--porcelain");
-    assert.ok(!/worker-/.test(wtList), "all worker worktrees must be cleaned up after abort");
+    assert.ok(!/worker-/.test(wtList), "all worker worktrees must be cleaned up after a block");
   } finally {
     if (res.worktreeDir) removeLoopWorktree(dir, res.worktreeDir, res.worktreeBranch);
   }

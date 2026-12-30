@@ -4,6 +4,15 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed after a medium project was built from init to release with headless Claude Code
+
+- The PO demo bundle has a section "What the Builders Report". It shows what each worker could not check, the faults it left and the choices it made (`FORGE-NOTE:` lines), and the summary of the reviewer. Before, the loop dropped all of this and showed only `verified`.
+- The demo bundle calls a requirement `partial` while one of its slices in another milestone is open, and says which holdout scenarios passed and which were not run. A scenario that names a slice is no longer proof for another slice.
+- With `--parallel`, a blocked slice no longer stops the slices beside it. They finish and are merged, no new slice starts, and the handoff lists the questions of all blocked slices. The cost of a session that had to be stopped is reported as unknown instead of $0.
+- Workers may run `forge-arch.mjs` and `forge-ui.mjs` when the project has switched them on.
+- The default of `--slice-max-usd` leaves money for every parallel slice. Limits that cannot are reported.
+- New `scripts/handoff.mjs`: `design`, `handoff` and `release` can update `.claude/HANDOFF.md` in headless sessions too.
+
 ### Fixed after a real run from init to release with headless Claude Code
 
 - `factory-loop.mjs`: a `State: blocked` left in `.claude/HANDOFF.md` no longer ends the next run before any gate. A worker that may not write that file reports its blocker as `FORGE-BLOCKED: <question>`. A session that changes no file is not retried.

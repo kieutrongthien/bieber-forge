@@ -3,7 +3,7 @@ name: design
 description: Turn a confirmed project brief into a clean system architecture (SOLID, DRY, patterns), an anti-AI-slop UI design system with a PO-approved visual prototype, and a milestone/slice roadmap traced to REQ-xx IDs.
 disable-model-invocation: true
 argument-hint: "[optional focus, e.g. milestone or redesign area]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/forge-map.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/forge-map.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" *)
 ---
 
 # Architect, design system, and roadmap
@@ -66,7 +66,7 @@ Ask one question: **Is this design and roadmap approved to begin autonomous slic
 
 Only **after** a clear yes:
 1. Set `Status: approved <date>` on `architecture.md`, `design-system.md` (if present), and `roadmap.md`.
-2. Initialize `.claude/HANDOFF.md` from `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`).
+2. Initialize `.claude/HANDOFF.md`: fill `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md` into `HANDOFF.draft.md` with `State: active` pointing to the first Slice (`M0.1` or `S1.1`), then run `node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" --from HANDOFF.draft.md`.
 3. For high-accuracy or risky milestones, offer `/bieber-forge:holdout` so the PO can author hidden holdout scenarios before autonomous slice execution (or `scripts/factory-loop.mjs`) begins. In a new project, build and commit `S1.1` with `/bieber-forge:work` before starting `factory-loop.mjs`.
 
 Do not initialize an active handoff or start writing production application code before PO approval.

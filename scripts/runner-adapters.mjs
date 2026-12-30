@@ -503,9 +503,10 @@ export function parseReviewVerdict(structuredOutput, rawText) {
     const items = rawFindings
       .filter((f) => f && typeof f === "object")
       .map((f) => `- [${f.dimension || "review"}]${f.file ? ` ${f.file}:` : ""} ${String(f.message || "unspecified blocking finding").trim()}`);
-    if (structuredOutput.verdict === "ready" && !rawFindings.length) return { ready: true, findings: "" };
+    const summary = typeof structuredOutput.summary === "string" && structuredOutput.summary.trim() ? { summary: structuredOutput.summary.trim() } : {};
+    if (structuredOutput.verdict === "ready" && !rawFindings.length) return { ready: true, findings: "", ...summary };
     const header = structuredOutput.summary ? `${structuredOutput.summary}\n` : "";
-    return { ready: false, findings: `${header}${items.join("\n")}`.trim() || "Reviewer reported not_ready" };
+    return { ready: false, ...summary, findings: `${header}${items.join("\n")}`.trim() || "Reviewer reported not_ready" };
   }
   const text = String(rawText ?? "").trim();
   if (!text) return { ready: false, findings: "Reviewer returned empty output" };

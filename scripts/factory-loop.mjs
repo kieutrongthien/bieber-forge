@@ -8,7 +8,7 @@
 // enforces hard cost/retry/Red-Zone safety rails, and halts cleanly at the PO Milestone Demo Gate.
 //
 //   node scripts/factory-loop.mjs --dir <project> [--milestone M1] [--max-slices 5]
-//        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--max-tokens <N>] [--parallel 1] [--mutate]
+//        [--max-retries 2] [--max-usd 10] [--slice-max-usd <3, or max-usd / parallel>] [--max-tokens <N>] [--parallel 1] [--mutate]
 //        [--runner claude|codex|gemini] [--fallback none|codex,gemini] [--reviewer-runner same|claude|codex|gemini]
 //        [--model sonnet] [--model-small haiku] [--model-large opus] [--escalate-model opus]
 //        [--reviewer-model opus] [--codex-model <name>] [--gemini-model <name>]
@@ -585,7 +585,7 @@ function readHandoffState(dir) {
 const oneLine = (text, cap = 280) =>
   String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, cap);
 
-function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null, nextStep = null }) {
+function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null, nextStep = null, others = [] }) {
   const file = path.join(dir, ".claude", "HANDOFF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const now = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -610,6 +610,7 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demo
     "",
     `- ${state === "milestone_demo" ? "PO sign-off for Milestone Demo" : summary}`,
     "",
+    ...(others.length ? ["## Other Blocked Slices", "", ...others.map((o) => `- ${o.slice}: ${o.reason}`), ""] : []),
   ];
   fs.writeFileSync(file, lines.join("\n"));
 }
@@ -700,14 +701,27 @@ function lastBlocksOf(dir) {
     try { log = JSON.parse(readText(path.join(logDir, name))); } catch { continue; }
     if (!log?.dir || path.relative(log.dir, dir) !== "") continue;
     for (const r of log.runs ?? []) if (r.passed && r.slice) settled.add(r.slice.toLowerCase());
-    const id = log.outcome === "blocked" && log.reason ? log.slice?.toLowerCase() : null;
-    if (id && !settled.has(id) && !blocks.has(id)) blocks.set(id, oneLine(log.reason));
+    for (const b of [...(log.outcome === "blocked" ? [log] : []), ...(log.alsoBlocked ?? [])]) {
+      const id = b.reason ? b.slice?.toLowerCase() : null;
+      if (id && !settled.has(id) && !blocks.has(id)) blocks.set(id, oneLine(b.reason));
+    }
   }
   return { get: (sliceId) => blocks.get(sliceId.toLowerCase()) ?? "", heard: (sliceId) => blocks.delete(sliceId.toLowerCase()) };
 }
 
 /** The blocker a session states in its last message, for when it may not write .claude/HANDOFF.md. */
 const blockedReply = (text) => String(text ?? "").match(/^[\s>*`]*FORGE-BLOCKED:\s*(.+?)[\s*`]*$/m)?.[1] ?? null;
+
+/**
+ * What the owner must hear from a session: its FORGE-NOTE lines, or the start of its last message when it wrote none.
+ * "FORGE-NOTE: none" means that it has nothing to say, and gives an empty list.
+ */
+function reportOf(text) {
+  const body = String(text ?? "").trim();
+  const notes = [...body.matchAll(/^[\s>*`-]*FORGE-NOTE:[\s*]*(.+?)[\s*`]*$/gm)].map((m) => oneLine(m[1], 400));
+  if (notes.length) return { notes: notes.filter((n) => !/^(none|nothing)\.?$/i.test(n)) };
+  return body ? { lastMessage: body.length > 1500 ? `${body.slice(0, 1500).trimEnd()} ...` : body } : {};
+}
 
 /** What is in the tree. The roadmap is listed by name because personal mode hides it from git. */
 const treeFingerprint = (dir, baseRef, roadmapRel) => [...new Set([...changedFilesBetween(dir, baseRef), roadmapRel])]
@@ -720,6 +734,9 @@ const NO_CHANGE = "The session changed no file, so another attempt would cost mo
 
 /** A headless worker has to be allowed to run the check that the loop will judge it by. */
 const checkRules = (check) => [...new Set([check?.command, check?.windows].filter(Boolean))].flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]);
+
+/** AGENTS.md tells every agent to run these gates. The loop runs them again from the plugin's own copy. */
+const gateRules = (config) => ["arch", "ui"].filter((g) => config[g]).flatMap((g) => [`Bash(node .claude/hooks/forge-${g}.mjs)`, `PowerShell(node .claude/hooks/forge-${g}.mjs)`]);
 
 const checkCommand = (check) => (process.platform === "win32" && check?.windows) || check?.command;
 
@@ -763,6 +780,7 @@ async function reviewSlice({ slice, record, sliceMaxUsd, openBudget, review, isA
     if (rev?.runtime) record.reviewRuntime = rev.runtime;
     if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
     if (!rev?.error) {
+      if (rev?.summary) record.reviewSummary = String(rev.summary).trim().slice(0, 1500);
       delete record.reviewError;
       record.reviewReady = Boolean(rev?.ready);
       return { ready: record.reviewReady, findings: rev?.findings };
@@ -791,6 +809,7 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
       : leaseLine,
     "Do not write .claude/HANDOFF.md: the loop maintains it. If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, end your reply with one line that starts with `FORGE-BLOCKED: ` and states the exact PO question, and stop immediately.",
   ];
+  parts.push("End your reply with what the product owner must know before signing off, in the language you use with them. Write one line for each point and start it with `FORGE-NOTE: `: what you could not run or see, a fault you know of and left, a choice you made for them. The demo report shows only these lines. If there is nothing, write `FORGE-NOTE: none`.");
   if (checkCommand(check)) parts.push(`Run the project check as \`${checkCommand(check)}\`. You are already in the project folder, so do not start a command with cd: a command that changes folder before git is refused as a whole.`);
   if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
   if (lastBlock) parts.push(`The last run stopped on this slice: "${lastBlock}". If this is a question that the project documents still do not answer, stop again with the FORGE-BLOCKED line and do not guess. If it is a failure, fix its cause.`);
@@ -866,12 +885,16 @@ async function runParallelMilestone({
   const retryNotes = new Map();
   const abortController = new AbortController();
   let haltState = null;
+  let haltHandoff = null;
   let mergeChain = Promise.resolve();
   const activePromises = new Set();
   const budgetWaiters = new Set();
 
   const floor = Math.min(sliceMaxUsd, 0.25);
   const EPS = 1e-9;
+  const whole = Math.floor((maxUsd + EPS) / sliceMaxUsd);
+  const affordable = whole + (maxUsd - whole * sliceMaxUsd + EPS >= floor ? 1 : 0);
+  if (affordable < parallel) addWarning(`Only ${affordable} of ${parallel} slices can run at the same time: each one reserves up to $${sliceMaxUsd} (--slice-max-usd) of the $${maxUsd} (--max-usd).`);
 
   const notifyBudgetWaiters = () => {
     for (const wake of [...budgetWaiters]) {
@@ -886,20 +909,26 @@ async function runParallelMilestone({
     abortController.signal.addEventListener("abort", wake, { once: true });
   });
 
-  const triggerHalt = (stateObj, handoffInfo = null) => {
+  /**
+   * Starts no new slice. Slices that run now finish and are merged, because their sessions are paid for anyway.
+   * `stopOthers` stops them too: for an interrupt, a token limit that is used up, or a fault of the loop itself.
+   */
+  const triggerHalt = (stateObj, handoffInfo = null, { stopOthers = false } = {}) => {
     if (!haltState) {
       haltState = stateObj;
-      if (handoffInfo) writeHandoffStatus(root, handoffInfo);
-      abortController.abort();
-      notifyBudgetWaiters();
+      haltHandoff = handoffInfo;
+    } else if (stateObj.outcome === "blocked" && stateObj.slice) {
+      (haltState.alsoBlocked ??= []).push({ slice: stateObj.slice, reason: oneLine(stateObj.reason) });
     }
+    if (stopOthers || stateObj.outcome === "token_budget_reached") abortController.abort();
+    notifyBudgetWaiters();
   };
 
   let sigCleanupStarted = false;
   const onSignal = (sig) => {
     if (sigCleanupStarted) return;
     sigCleanupStarted = true;
-    triggerHalt({ outcome: "blocked", milestone: activeMilestoneId, reason: `Interrupted by ${sig}` });
+    triggerHalt({ outcome: "blocked", milestone: activeMilestoneId, reason: `Interrupted by ${sig}` }, null, { stopOthers: true });
     Promise.allSettled([...activePromises])
       .then(() => mergeChain)
       .finally(() => { process.exit(sig === "SIGINT" ? 130 : 143); });
@@ -986,6 +1015,7 @@ async function runParallelMilestone({
       runs.push(record);
 
       const markAborted = () => { record.aborted = true; };
+      if (res?.aborted && !(res.usd > 0)) addWarning(`The session of Slice ${slice.id} was stopped while it ran. Its cost is not known and not counted.`);
       if (res?.aborted || abortController.signal.aborted) { markAborted(); return; }
 
       const failAttempt = (symptom) => {
@@ -1004,6 +1034,7 @@ async function runParallelMilestone({
 
       if (res?.error) { failAttempt(`Session error: ${res.error}`); return; }
       lastBlocks.heard(slice.id);
+      Object.assign(record, reportOf(res?.text));
 
       const handoff = readHandoffState(wtDir);
       const asked = blockedReply(res?.text);
@@ -1221,6 +1252,7 @@ async function runParallelMilestone({
         triggerHalt(
           { outcome: "blocked", milestone: mId, slice: slice.id, reason: oneLine(`Worker error: ${msg}`) },
           { state: "blocked", milestone: mId, slice: slice.id, reason: msg, branch },
+          { stopOthers: true },
         );
       }
     } finally {
@@ -1303,6 +1335,7 @@ async function runParallelMilestone({
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
       return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, ...usageMeta(), runs });
     }
+    await Promise.allSettled([...activePromises]);
   } finally {
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
@@ -1313,7 +1346,7 @@ async function runParallelMilestone({
     }
     await mergeChain;
   }
-  return finalize({ ...haltState, ...usageMeta(), runs });
+  return finalize({ ...haltState, ...usageMeta(), runs }, haltHandoff);
 }
 
 export async function runFactoryLoop({
@@ -1322,7 +1355,7 @@ export async function runFactoryLoop({
   maxSlices = 5,
   maxRetries = 2,
   maxUsd = 10,
-  sliceMaxUsd = 3,
+  sliceMaxUsd: sliceLimit = null,
   maxTokens = null,
   parallel = 1,
   mutate = false,
@@ -1347,13 +1380,15 @@ export async function runFactoryLoop({
   if (allowTools.some((t) => !String(t).trim())) throw new Error('--allow-tool needs a permission rule, for example "Bash(npm start)"');
   validateNumber("maxRetries", maxRetries, 0);
   validateNumber("maxUsd", maxUsd, 0.01);
-  validateNumber("sliceMaxUsd", sliceMaxUsd, 0.01);
+  if (sliceLimit !== null) validateNumber("sliceMaxUsd", sliceLimit, 0.01);
   if (maxTokens !== null && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
     throw new Error(`maxTokens must be a positive integer, got ${maxTokens}`);
   }
   if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) {
     throw new Error(`parallel must be an integer between 1 and 8, got ${parallel}`);
   }
+  // Each running slice reserves its whole limit, so the default has to fit as often as slices run.
+  const sliceMaxUsd = sliceLimit ?? Math.max(REVIEW_FLOOR_USD, Math.min(3, maxUsd / parallel));
 
   const callerRoot = path.resolve(dir || ".");
   const { mode, config } = forgeConfig(callerRoot);
@@ -1431,11 +1466,12 @@ export async function runFactoryLoop({
   const wtMeta = wtInfo ? { worktreeDir: wtInfo.worktreeDir, worktreeBranch: wtInfo.branch, copiedInclude: wtInfo.copiedFiles, skippedUnsafeInclude: wtInfo.skippedUnsafe } : {};
 
   const handoffBefore = readText(path.join(callerRoot, ".claude", "HANDOFF.md"));
-  const finalize = (payload) => {
+  const finalize = (payload, handoffInfo = null) => {
     const full = { ...payload, ...wtMeta };
     const notes = [];
     // The result and the log of a run that cost money must survive a handoff that cannot be written.
     try {
+      if (handoffInfo) writeHandoffStatus(root, { ...handoffInfo, others: payload.alsoBlocked });
       if (LIMIT_REASONS[payload.outcome]) {
         const next = payload.nextSlice ?? nextSlice(parseRoadmap(readText(roadmapPath)), payload.milestone)?.slice.id;
         writeHandoffStatus(root, {
@@ -1444,6 +1480,7 @@ export async function runFactoryLoop({
           slice: next,
           reason: payload.reason ?? LIMIT_REASONS[payload.outcome],
           branch,
+          others: payload.alsoBlocked,
           nextStep: `Raise the limit or run factory-loop again to ${next ? `go on with ${next}` : `finish ${payload.milestone}`}.`,
         });
       }
@@ -1464,7 +1501,7 @@ export async function runFactoryLoop({
 
   const adapter = runner || createClaudeAdapter();
   const lastBlocks = lastBlocksOf(callerRoot);
-  const workerTools = [...checkRules(config.check), ...allowTools];
+  const workerTools = [...checkRules(config.check), ...gateRules(config), ...allowTools];
 
   if (parallel > 1) {
     return runParallelMilestone({
@@ -1625,6 +1662,7 @@ export async function runFactoryLoop({
         continue;
       }
       lastBlocks.heard(slice.id);
+      Object.assign(record, reportOf(res?.text));
 
       const handoff = readHandoffState(root);
       const asked = blockedReply(res?.text);
@@ -1732,7 +1770,7 @@ async function runCli() {
   const { values: v } = parseArgs({ options: {
     dir: { ...text, default: "." }, milestone: text,
     "max-slices": { ...text, default: "5" }, "max-retries": { ...text, default: "2" },
-    "max-usd": { ...text, default: "10" }, "slice-max-usd": { ...text, default: "3" },
+    "max-usd": { ...text, default: "10" }, "slice-max-usd": text,
     "max-tokens": text,
     parallel: { ...text, default: "1" }, mutate: flag,
     runner: { ...text, default: "claude" }, fallback: { type: "string", multiple: true, default: [] },
@@ -1794,7 +1832,7 @@ async function runCli() {
     maxSlices: Number(v["max-slices"]),
     maxRetries: Number(v["max-retries"]),
     maxUsd: Number(v["max-usd"]),
-    sliceMaxUsd: Number(v["slice-max-usd"]),
+    sliceMaxUsd: v["slice-max-usd"] !== undefined ? Number(v["slice-max-usd"]) : null,
     maxTokens: v["max-tokens"] !== undefined ? Number(v["max-tokens"]) : null,
     parallel: Number(v.parallel),
     mutate: Boolean(v.mutate),
@@ -1826,6 +1864,7 @@ async function runCli() {
       process.stdout.write(`Inspect: git diff HEAD..${result.worktreeBranch}  |  Cleanup: git worktree remove --force "${result.worktreeDir}"\n`);
     }
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
+    for (const b of result.alsoBlocked ?? []) process.stdout.write(`Also blocked: ${b.slice}: ${b.reason}\n`);
     if (/budget_reached$/.test(result.outcome) && result.reason) process.stdout.write(`Stopped: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
     if (result.demoBundle) process.stdout.write(`PO Demo Bundle: ${result.demoBundle}\n`);

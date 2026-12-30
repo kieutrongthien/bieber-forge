@@ -393,7 +393,9 @@ test("a run stopped by a sibling during the second review does not blame the rev
       async runSlice({ dir: d, slice, signal }) {
         if (slice.id === "S1.1") put(d, { "a/x.js": "1" });
         else await Promise.race([inSecondReview, new Promise((r) => signal.addEventListener("abort", r, { once: true }))]);
-        return { runtime: "claude", usd: 0.1, seconds: 1, text: slice.id === "S1.1" ? "" : "FORGE-BLOCKED: Which color?", error: null };
+        // Only a fault of the loop itself still stops the slices beside it.
+        if (slice.id !== "S1.1") throw new Error("git is gone");
+        return { runtime: "claude", usd: 0.1, seconds: 1, text: "", error: null };
       },
       async runReviewer({ signal }) {
         if (++reviews === 1) return { ...crash, findings: "", usd: 0.1, seconds: 1 };
@@ -403,7 +405,7 @@ test("a run stopped by a sibling during the second review does not blame the rev
       },
     },
   });
-  assert.deepEqual([reviews, res.outcome, res.reason], [2, "blocked", "Which color?"]);
+  assert.deepEqual([reviews, res.outcome, res.reason], [2, "blocked", "Worker error: git is gone"]);
 });
 
 test("a worker is told what stopped the last run on its slice", async () => {

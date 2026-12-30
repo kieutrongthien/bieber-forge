@@ -90,11 +90,21 @@ export function collectSliceCommits(dir) {
   return normalized;
 }
 
-/** Collects latest per-slice pass & holdout status from `.git/forge/loop-runs/*.json` plus optional in-memory runs. */
-export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
+/** The loop runs of this project, oldest first: `.git/forge/loop-runs/*.json` plus optional in-memory runs. */
+function readLoopLogs(dir, extraRuns = []) {
   const root = real(path.resolve(dir || "."));
   const common = git(root, "rev-parse", "--git-common-dir") ?? git(root, "rev-parse", "--git-dir");
-  const result = new Map(); // lowerSliceId -> { passed, checkPassed, holdoutPassed }
+  const logDir = common ? path.resolve(root, common, "forge", "loop-runs") : null;
+  const logs = [];
+  for (const name of logDir && fs.existsSync(logDir) ? fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort() : []) {
+    try { logs.push(JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8"))); } catch { /* ignore corrupted */ }
+  }
+  return [...logs, ...(Array.isArray(extraRuns) ? extraRuns : [])];
+}
+
+/** Collects latest per-slice pass & holdout status, and what the worker and the reviewer reported. */
+export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
+  const result = new Map(); // lowerSliceId -> { passed, checkPassed, holdoutPassed, notes?, lastMessage?, reviewSummary? }
 
   const ingest = (data) => {
     for (const r of Array.isArray(data?.runs) ? data.runs : []) {
@@ -104,21 +114,19 @@ export function collectLoopSliceMap(dir, { extraRuns = [] } = {}) {
         passed: r.passed === true,
         checkPassed: r.checkPassed === true,
         holdoutPassed: r.holdoutPassed !== undefined ? r.holdoutPassed : null,
+        ...(Array.isArray(r.notes) ? { notes: r.notes.map(String) } : {}),
+        ...(typeof r.lastMessage === "string" ? { lastMessage: r.lastMessage } : {}),
+        ...(typeof r.reviewSummary === "string" ? { reviewSummary: r.reviewSummary } : {}),
       });
     }
   };
 
-  if (common) {
-    const logDir = path.resolve(root, common, "forge", "loop-runs");
-    if (fs.existsSync(logDir)) {
-      for (const name of fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort()) {
-        try { ingest(JSON.parse(fs.readFileSync(path.join(logDir, name), "utf8"))); } catch { /* ignore corrupted */ }
-      }
-    }
-  }
-  for (const data of Array.isArray(extraRuns) ? extraRuns : []) ingest(data);
+  for (const data of readLoopLogs(dir, extraRuns)) ingest(data);
   return result;
 }
+
+/** A scenario that names a slice belongs to that slice only. Without one it belongs to every slice of its requirement. */
+const holdoutOf = (h, lowId, reqSet) => (h.slice ? h.slice.toLowerCase() === lowId : Boolean(h.req) && reqSet.has(h.req.toUpperCase()));
 
 /**
  * Shared verification-evidence predicate used identically by `trace-matrix.mjs` and `audit.mjs` (`req-done-untested`).
@@ -128,9 +136,7 @@ export function hasSliceEvidence({ sliceId, reqs = [], commitInfo = null, holdou
   if (commitInfo?.testFiles?.length) return true;
   const lowId = String(sliceId ?? "").toLowerCase();
   const reqSet = new Set((reqs ?? []).map((r) => r.toUpperCase()));
-  const matchingHoldouts = (holdouts ?? []).filter(
-    (h) => (h.slice && h.slice.toLowerCase() === lowId) || (h.req && reqSet.has(h.req.toUpperCase())),
-  );
+  const matchingHoldouts = (holdouts ?? []).filter((h) => holdoutOf(h, lowId, reqSet));
   if (matchingHoldouts.length && loopSlice?.holdoutPassed === true) return true;
   if (loopSlice?.passed === true && loopSlice?.checkPassed === true && loopSlice?.holdoutPassed !== false) return true;
   return false;
@@ -216,17 +222,26 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     for (const s of m.slices) for (const req of s.reqs) allRoadmapReqs.add(req.toUpperCase());
   }
 
-  const slices = [];
-  const reqToSlices = new Map();
+  // A milestone reaches its demo only after all of its scenarios passed.
+  const demoed = new Set(readLoopLogs(root, extraRuns).filter((l) => l?.outcome === "milestone_demo").map((l) => String(l.milestone).toLowerCase()));
+  const holdoutRan = (h) => {
+    const own = h.slice ? loopSlices.get(h.slice.toLowerCase())?.holdoutPassed : null;
+    return typeof own === "boolean" ? own : h.milestone ? demoed.has(h.milestone.toLowerCase()) : !h.slice && demoed.size > 0;
+  };
 
-  for (const m of scopedMilestones) {
+  const scoped = new Set(scopedMilestones);
+  const slices = [];
+  const reqToSlices = new Map(); // only the slices in scope
+  const elsewhere = new Map(); // the slices of the same requirement in other milestones
+
+  for (const m of roadmap.milestones) {
     for (const s of m.slices) {
       const lowId = s.id.toLowerCase();
       const commitInfo = sliceCommits.get(lowId) ?? { commits: [], files: [], testFiles: [] };
       const loopSlice = loopSlices.get(lowId) ?? null;
       const reqSet = new Set(s.reqs.map((r) => r.toUpperCase()));
       const matchingHoldouts = holdouts
-        .filter((h) => (h.slice && h.slice.toLowerCase() === lowId) || (h.req && reqSet.has(h.req.toUpperCase())))
+        .filter((h) => holdoutOf(h, lowId, reqSet))
         .map((h) => h.id);
       const loopPassed = Boolean(loopSlice?.passed === true && loopSlice?.checkPassed === true && loopSlice?.holdoutPassed !== false);
       const evidence = hasSliceEvidence({ sliceId: s.id, reqs: s.reqs, commitInfo, holdouts, loopSlice });
@@ -243,12 +258,14 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
         holdouts: [...new Set(matchingHoldouts)],
         loopPassed,
         hasEvidence: evidence,
+        report: loopSlice?.passed && { notes: loopSlice.notes ?? null, lastMessage: loopSlice.lastMessage ?? null, reviewSummary: loopSlice.reviewSummary ?? null },
       };
-      slices.push(entry);
+      if (scoped.has(m)) slices.push(entry);
+      const target = scoped.has(m) ? reqToSlices : elsewhere;
       for (const req of s.reqs) {
         const key = req.toUpperCase();
-        if (!reqToSlices.has(key)) reqToSlices.set(key, []);
-        reqToSlices.get(key).push(entry);
+        if (!target.has(key)) target.set(key, []);
+        target.get(key).push(entry);
       }
     }
   }
@@ -257,6 +274,8 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
   const requirements = [];
   for (const id of reqIds) {
     const mapped = reqToSlices.get(id) ?? [];
+    const rest = elsewhere.get(id) ?? [];
+    const openSlices = rest.filter((s) => s.status !== "done").map((s) => s.id);
     const reqHoldouts = [...new Set([
       ...holdouts.filter((h) => h.req && h.req.toUpperCase() === id).map((h) => h.id),
       ...mapped.flatMap((s) => s.holdouts),
@@ -268,7 +287,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     if (!mapped.length) {
       status = allRoadmapReqs.has(id) ? "other_milestone" : "orphan";
     } else if (mapped.every((s) => s.status === "done")) {
-      status = mapped.every((s) => s.hasEvidence) ? "verified" : "unverified_done";
+      status = ![...mapped, ...rest.filter((s) => s.status === "done")].every((s) => s.hasEvidence) ? "unverified_done" : openSlices.length ? "partial" : "verified";
     } else if (mapped.some((s) => s.status === "blocked")) {
       status = "blocked";
     } else if (mapped.some((s) => s.status === "in_progress" || s.status === "done")) {
@@ -285,6 +304,8 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
       commits,
       testFiles,
       holdouts: reqHoldouts,
+      holdoutsPassed: reqHoldouts.filter((h) => holdouts.some((x) => x.id === h && holdoutRan(x))),
+      openSlices,
       loopPassed: mapped.some((s) => s.loopPassed),
       status,
     });
@@ -293,6 +314,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
   const summary = {
     totalRequirements: requirements.length,
     verified: requirements.filter((r) => r.status === "verified").length,
+    partial: requirements.filter((r) => r.status === "partial").length,
     unverifiedDone: requirements.filter((r) => r.status === "unverified_done").length,
     inProgress: requirements.filter((r) => r.status === "in_progress").length,
     todo: requirements.filter((r) => r.status === "todo").length,
@@ -301,6 +323,19 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     slicesTotal: slices.length,
     slicesDone: slices.filter((s) => s.status === "done").length,
   };
+
+  // What the people-facing part of each session said. Without it "verified" hides what nobody could try.
+  const quote = (text) => text.split(/\r?\n/).map((l) => `  > ${l}`.trimEnd());
+  let points = 0;
+  const reports = slices.filter((s) => s.status === "done").flatMap(({ id, report }) => {
+    if (!report) return [`- ${id}: built outside the loop, so there is no report. Ask the session that built it.`];
+    const lines = [];
+    if (report.notes) lines.push(...report.notes.map((n) => `- ${id}: ${n}`));
+    else if (report.lastMessage) lines.push(`- ${id}, last message of the worker:`, ...quote(report.lastMessage));
+    if (report.reviewSummary) lines.push(`- ${id}, summary of the reviewer:`, ...quote(report.reviewSummary));
+    points += (report.notes?.length ?? (report.lastMessage ? 1 : 0)) + (report.reviewSummary ? 1 : 0);
+    return lines.length ? lines : [`- ${id}: nothing reported`];
+  });
 
   const generatedAt = new Date().toISOString();
   const titleM = milestone || (scopedMilestones.length === 1 ? scopedMilestones[0].id : "All Milestones");
@@ -311,9 +346,15 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     "",
     "## Executive Summary",
     "",
-    `- Requirements verified: **${summary.verified}/${summary.totalRequirements}** (unverified_done: ${summary.unverifiedDone}, orphan: ${summary.orphan}, remaining: ${summary.inProgress + summary.todo + summary.blocked})`,
+    `- Requirements verified: **${summary.verified}/${summary.totalRequirements}** (partial: ${summary.partial}, unverified_done: ${summary.unverifiedDone}, orphan: ${summary.orphan}, remaining: ${summary.inProgress + summary.todo + summary.blocked})`,
     `- Slices done: **${summary.slicesDone}/${summary.slicesTotal}**`,
     `- Loop telemetry: ${telemetry.runsAnalyzed} run(s), ${telemetry.firstPassYield}% First-Pass Yield, $${telemetry.totalUsd.toFixed(2)} total, ${telemetry.totalSeconds}s`,
+    "",
+    "## What the Builders Report",
+    "",
+    `Points reported by workers and reviewers: **${points}**. \`verified\` below means that automated checks passed. It does not mean that a person tried it.`,
+    "",
+    ...reports,
     "",
     "## Requirements Traceability",
     "",
@@ -322,11 +363,12 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     ...requirements.map((r) => {
       const proofs = [
         ...(r.testFiles.length ? [`${r.testFiles.length} test file(s)`] : []),
-        ...(r.holdouts.length ? [`holdouts: ${r.holdouts.join(", ")}`] : []),
+        ...(r.holdoutsPassed.length ? [`holdouts passed: ${r.holdoutsPassed.join(", ")}`] : []),
+        ...(r.holdouts.length > r.holdoutsPassed.length ? [`holdouts not run: ${r.holdouts.filter((h) => !r.holdoutsPassed.includes(h)).join(", ")}`] : []),
         ...(r.loopPassed ? ["loop run passed"] : []),
       ].join("; ") || "none";
       const asks = r.description === r.id ? "-" : r.description.replace(/\|/g, "\\|");
-      return `| ${r.id} | ${asks} | ${r.slices.join(", ") || "-"} | ${r.commits.join(", ") || "-"} | ${proofs} | ${r.status} |`;
+      return `| ${r.id} | ${asks} | ${r.slices.join(", ") || "-"} | ${r.commits.join(", ") || "-"} | ${proofs} | ${r.status}${r.status === "partial" ? `: ${r.openSlices.join(", ")} ${r.openSlices.length > 1 ? "are" : "is"} open` : ""} |`;
     }),
     "",
     "## How to Try It",
@@ -341,6 +383,7 @@ export function buildTraceMatrix(dir, { milestone = null, write = false, current
     "## PO Sign-Off Checklist",
     "",
     "- [ ] Every `REQ-xx` above matches product intent on the running app",
+    "- [ ] Every point under \"What the Builders Report\" was tried or is accepted",
     "- [ ] All `unverified_done` / `orphan` items (if any) are resolved or explicitly deferred",
     "- [ ] Decision: **Go** (advance milestone / release) or **Changes requested**",
     "",

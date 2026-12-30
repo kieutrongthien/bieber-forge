@@ -3,6 +3,7 @@ name: handoff
 description: Save or inspect the cross-session and cross-agent handoff baton (.claude/HANDOFF.md) so a new session, Codex, or Antigravity can resume immediately.
 disable-model-invocation: true
 argument-hint: "[status | note for the next session]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" *)
 ---
 
 # Handoff or inspect factory status
@@ -22,7 +23,7 @@ Talk to the user in the language they write in. Write `.claude/HANDOFF.md` in En
 1. Inspect live repository state: `git branch --show-current`, `git log -1 --oneline`, `git status --short`, and `git diff --stat`. Do not modify application code.
 2. Read the active roadmap (`docs/roadmap.md` or `.claude/roadmap.md`) and any open work contract (`docs/work/` or `.claude/work/`).
 3. Record the real check status from this session (pass, fail with the exact failing test/command, or not run). Never invent a passing check.
-4. Overwrite `.claude/HANDOFF.md` following `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md`:
+4. Write the new handoff to `HANDOFF.draft.md` in the project folder, following `${CLAUDE_PLUGIN_ROOT}/templates/files/HANDOFF.md`, then run `node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" --from HANDOFF.draft.md`. It replaces `.claude/HANDOFF.md` and removes the draft:
    - Keep it **at most 80 lines**. Overwrite stale items instead of appending a diary.
    - Set `State:` to `active` (mid-slice), `blocked` (waiting on PO or external issue), `milestone_demo` (Milestone ready for PO Demo), or `idle` (no open slice).
    - Fill `Exact Next Step` with the exact file path, symbol/component, and immediate next action so an incoming agent does not re-audit the repo.
