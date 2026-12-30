@@ -6,7 +6,7 @@ A Claude Code plugin for the whole life of a project: an interview until the goa
 
 | Command | Does |
 | --- | --- |
-| `npm test` | All tests. A hook runs it when you stop |
+| `npm test` | All tests |
 | `npm run validate` | Checks the manifest and the skills |
 | `npm run check` | Both |
 | `claude plugin eval . --scaffold --allow-tools Write Edit Bash --max-cost-usd 20` | Measures the skills against plain Claude Code. Costs real usage: ask first |

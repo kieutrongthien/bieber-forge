@@ -15,6 +15,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 - `factory-loop.mjs --allow-tool <rule>` (repeatable) lets Claude Code workers run more than the project's check, for example to try the app they built. The reviewer does not get these rules.
 - The first worker on a slice is told what stopped the last run on it, so it asks an unanswered question again instead of guessing.
 - A run that ends on `--max-usd`, `--max-tokens` or `--max-slices` writes `.claude/HANDOFF.md` with the next slice. A `--worktree` or `--parallel` run also leaves its handoff in the main checkout, unless a person wrote the one that is there.
+- The reference of `design` describes the `Depends` and `Paths` columns, and `docs/how-it-works.md` lists the known limits of the loop.
 - A roadmap cell such as `REQ-01 to REQ-06` counts every requirement in the range, not only the two ends.
 - Slice commits cut the subject between words and drop the slice's finished work file.
 - The demo bundle says what each requirement asks and how to try it.

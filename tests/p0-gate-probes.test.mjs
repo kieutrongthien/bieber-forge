@@ -52,7 +52,7 @@ const markDone = (dir, sliceId) => {
   fs.writeFileSync(p, txt.replace(re, "$1done$2"));
 };
 
-test("P0 Probe #1: --max-tokens enforces hard token ceiling on Codex/Gemini (usd=0) and warns on unmetered cost & Claude timeouts", async () => {
+test("P0 Probe #1: --max-tokens stops between sessions on Codex/Gemini (usd=0) and warns on unmetered cost & Claude timeouts", async () => {
   const dir = project({
     "docs/project-brief.md": "# Brief\nStatus: confirmed\n- REQ-01: A\n- REQ-02: B\n- REQ-03: C\n",
     "docs/roadmap.md": ROADMAP_3,
@@ -82,6 +82,12 @@ test("P0 Probe #1: --max-tokens enforces hard token ceiling on Codex/Gemini (usd
   assert.equal(sessions, 1, "must halt after slice 1 once tokensSpent >= maxTokens instead of running all 3 slices");
   assert.equal(res.tokensSpent, 4_000_000);
   assert.ok((res.warnings ?? []).some((w) => /unmetered.*gemini/i.test(w)), JSON.stringify(res.warnings));
+
+  const unlimited = await runFactoryLoop({
+    dir, milestone: "M1", maxSlices: 1, allowDirty: true, contextMap: false,
+    runner: { name: "gemini", runSlice({ dir: d, slice }) { markDone(d, slice.id); return { runtime: "gemini", usd: 0, seconds: 1, error: null }; } },
+  });
+  assert.ok(unlimited.warnings.some((w) => /--max-tokens to stop between sessions/.test(w)), JSON.stringify(unlimited.warnings));
 
   // Timed-out Claude session sets timedOut: true and triggers unmetered-cost warning.
   const claudeTimeout = parseClaudeResult({ status: null, stdout: "", stderr: "", error: new Error("timed out after 1000ms"), timedOut: true }, 1.0);

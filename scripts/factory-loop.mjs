@@ -806,8 +806,8 @@ async function runParallelMilestone({
     const rt = res?.runtime ?? fallbackRuntime ?? "claude";
     if ((rt === "codex" || rt === "gemini") && !(res?.usd > 0)) {
       addWarning(maxTokens !== null
-        ? `USD cost is unmetered for ${rt}; enforcing --max-tokens (${maxTokens}) ceiling instead.`
-        : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
+        ? `USD cost is unmetered for ${rt}; stopping between sessions at --max-tokens (${maxTokens}) instead.`
+        : `USD cost is unmetered for ${rt}; pass --max-tokens to stop between sessions once that many tokens are used.`);
     }
     if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
     if (res?.warning) addWarning(res.warning);
@@ -1444,8 +1444,8 @@ export async function runFactoryLoop({
     const rt = res?.runtime ?? fallbackRuntime ?? "claude";
     if ((rt === "codex" || rt === "gemini") && !(res?.usd > 0)) {
       addWarning(maxTokens !== null
-        ? `USD cost is unmetered for ${rt}; enforcing --max-tokens (${maxTokens}) ceiling instead.`
-        : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
+        ? `USD cost is unmetered for ${rt}; stopping between sessions at --max-tokens (${maxTokens}) instead.`
+        : `USD cost is unmetered for ${rt}; pass --max-tokens to stop between sessions once that many tokens are used.`);
     }
     if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
     if (res?.warning) addWarning(res.warning);

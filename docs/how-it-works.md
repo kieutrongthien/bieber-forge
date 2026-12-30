@@ -88,6 +88,13 @@ For multi-slice milestones where a single long session would accumulate context 
 - **Headless workers:** A worker is allowed (`--allowedTools`) to run the project's check command and to read the plugin's files. It does not write `.claude/HANDOFF.md`: it reports a blocker as a last line `FORGE-BLOCKED: <question>`, and the loop writes the handoff at every end of a run. After a worktree run a copy with a `Worktree:` line goes to the main checkout, unless a person or a session wrote the handoff that is there. Ignored permission rules of an untrusted folder show up as a warning.
 - **Safety rails & telemetry:** Stops immediately (`exit 3`) on `State: blocked` in `.claude/HANDOFF.md` or a `FORGE-BLOCKED:` line. A block left by an earlier run is cleared before each session, and the first worker on that slice is told what it was and to ask again if the documents still do not answer it. The loop also enforces `--max-usd` and `--max-tokens` (with explicit warnings when USD is unmetered on Codex/Gemini or timed-out sessions), writes JSON run logs to `.git/forge/loop-runs/` (summarized with `scripts/loop-report.mjs` and `/bieber-forge:learn --from-loop`), and halts cleanly at `State: milestone_demo`.
 
+### Known limits
+
+- The gates do not watch configuration that the check loads by itself, such as `vitest.config.*` or `pytest.ini`. A worker that turns tests off there is not stopped. For `large` slices the reviewer may notice.
+- `--max-tokens` is checked between sessions. It cannot stop a running one.
+- Claude Code may refuse to write `.claude/HANDOFF.md` in headless `design`, `holdout` and `release` sessions. In an interactive session it asks you.
+- A worktree that the loop kept stays until you remove it with `git worktree remove --force <dir>`.
+
 ## Runtime guard, test integrity, architecture & UI gates
 
 All four deterministic gates live in `templates/hooks/`, import only `node:*` and `./forge-common.mjs`, and are installed by `apply.mjs`:
