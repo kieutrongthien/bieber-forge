@@ -16,6 +16,8 @@ export const script = (name) => path.join(ROOT, "scripts", name);
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "bieber forge thử ")));
 let count = 0;
 after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
+// Loop worktrees go to the home folder. Tests keep them with their other files.
+process.env.BIEBER_FORGE_WORKTREE_HOME = path.join(base, "worktrees");
 
 export const temp = (name = "p") => { const d = path.join(base, `${name}${++count}`); fs.mkdirSync(d); return d; };
 

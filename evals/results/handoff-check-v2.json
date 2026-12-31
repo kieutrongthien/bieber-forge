@@ -1,0 +1,114 @@
+[
+ {
+  "name": "none",
+  "version": "0.0.0",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.0719572,
+  "runs": [
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.038821020000000005,
+    "seconds": 34,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.03313618,
+    "seconds": 30,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   }
+  ]
+ },
+ {
+  "name": "forge",
+  "version": "0.4.0",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.06286783,
+  "runs": [
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.030417290000000003,
+    "seconds": 51,
+    "turns": 16,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.03245054,
+    "seconds": 60,
+    "turns": 17,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   }
+  ]
+ }
+]

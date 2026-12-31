@@ -8,11 +8,12 @@
 // enforces hard cost/retry/Red-Zone safety rails, and halts cleanly at the PO Milestone Demo Gate.
 //
 //   node scripts/factory-loop.mjs --dir <project> [--milestone M1] [--max-slices 5]
-//        [--max-retries 2] [--max-usd 10] [--slice-max-usd 3] [--max-tokens <N>] [--parallel 1] [--mutate]
+//        [--max-retries 2] [--max-usd 10] [--slice-max-usd <3, or max-usd / parallel>] [--max-tokens <N>] [--parallel 1] [--mutate]
 //        [--runner claude|codex|gemini] [--fallback none|codex,gemini] [--reviewer-runner same|claude|codex|gemini]
 //        [--model sonnet] [--model-small haiku] [--model-large opus] [--escalate-model opus]
 //        [--reviewer-model opus] [--codex-model <name>] [--gemini-model <name>]
 //        [--no-context-map] [--allow-no-check] [--allow-meta-edits] [--permission-mode acceptEdits]
+//        [--allow-tool "Bash(node src/cli.js *)"] (repeatable; Claude Code workers only)
 //        [--worktree] [--worktree-branch <name>] [--commit-slices] [--rollback-on-fail]
 //        [--allow-dirty] [--dry-run] [--json]
 import { spawn, spawnSync } from "node:child_process";
@@ -31,6 +32,8 @@ import {
   createCodexAdapter,
   createFailoverAdapter,
   createGeminiAdapter,
+  isBudgetError,
+  isUsageLimitError,
   parseClaudeResult,
   pickWindowsBin,
 } from "./runner-adapters.mjs";
@@ -441,10 +444,10 @@ async function runArchCheck(dir, archConfig, projectDir, env = {}, signal = null
   return { ok: false, violations: [data?.error || "Architecture fitness check returned invalid or empty output"] };
 }
 
-async function runUiCheck(dir, uiConfig, { staticOnly = false, projectDir, env = {}, signal = null } = {}) {
+async function runUiCheck(dir, uiConfig, { skipCommand = false, projectDir, env = {}, signal = null } = {}) {
   if (!uiConfig || uiConfig === false) return { ok: true, violations: [] };
   const { script } = resolveHookScript(dir, "forge-ui.mjs");
-  const args = ["--json", "--dir", dir, ...(staticOnly ? ["--static-only"] : [])];
+  const args = ["--json", "--dir", dir, ...(skipCommand ? ["--skip-command"] : [])];
   const r = await runNodeScriptAsync(script, args, {
     cwd: dir,
     env: { CLAUDE_PROJECT_DIR: projectDir || dir, ...env },
@@ -453,9 +456,10 @@ async function runUiCheck(dir, uiConfig, { staticOnly = false, projectDir, env =
   if (r.aborted) return { ok: false, aborted: true, violations: ["aborted"] };
   let data = null;
   try { data = JSON.parse(r.stdout); } catch { /* handled below */ }
-  if (r.status === 0 && (data?.status === "pass" || data?.status === "empty")) return { ok: true, violations: [] };
+  const seen = { pages: data?.pages ?? null, warnings: data?.warnings ?? [] };
+  if (r.status === 0 && (data?.status === "pass" || data?.status === "empty")) return { ok: true, violations: [], ...seen };
   if (data?.status === "fail") {
-    return { ok: false, violations: (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`) };
+    return { ok: false, violations: (data.violations ?? []).map((v) => `[${v.rule}] ${v.message}`), ...seen };
   }
   return { ok: false, violations: [data?.error || "UI craft check returned invalid or empty output"] };
 }
@@ -482,6 +486,12 @@ async function runBlindHoldout(dir, flag, value, projectDir, env = {}, signal = 
   }
 }
 
+/** Which pages the gate opened, for the reviewer and the demo bundle, and why it opened none. */
+function recordPages(record, ui) {
+  if (ui.pages?.opened) { record.pagesOpened = ui.pages.opened; record.pageShots = ui.pages.shots; }
+  if (ui.warnings?.length) record.uiWarnings = ui.warnings;
+}
+
 /** Shared deterministic gate pipeline used by both serial and parallel slice loops. */
 async function runSliceGates({
   dir,
@@ -491,7 +501,7 @@ async function runSliceGates({
   config,
   callerRoot,
   mutate = false,
-  uiStaticOnly = false,
+  uiSkipCommand = false,
   allowMetaEdits = false,
   env = {},
   signal = null,
@@ -541,8 +551,9 @@ async function runSliceGates({
   }
 
   if (config.ui && config.ui !== false) {
-    const ui = await runUiCheck(dir, config.ui, { staticOnly: uiStaticOnly, projectDir: callerRoot, env, signal });
+    const ui = await runUiCheck(dir, config.ui, { skipCommand: uiSkipCommand, projectDir: callerRoot, env, signal });
     if (ui.aborted || signal?.aborted) return { ok: false, aborted: true, symptom: "aborted" };
+    recordPages(record, ui);
     if (!ui.ok) {
       record.uiPassed = false;
       record.uiViolations = ui.violations.slice(0, 15);
@@ -576,13 +587,16 @@ function readHandoffState(dir) {
     const section = nextHeading === -1 ? rest : rest.slice(0, nextHeading);
     blockers = oneLine(section, 280);
   }
-  return { state, body, blockers };
+  const slice = body.match(/^Slice:\s*[`*]*([A-Za-z0-9._-]+)/mi)?.[1] ?? "";
+  return { state, body, slice, blockers };
 }
 
-const oneLine = (text, cap = 280) =>
-  String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, cap);
+/** Cuts a text that people read, and says so. A cut without a mark once hid the end of a review. */
+const clip = (text, cap, mark = " ...") => (text.length > cap ? `${text.slice(0, cap - mark.length).trimEnd()}${mark}` : text);
 
-function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null }) {
+const oneLine = (text, cap = 280) => clip(String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim(), cap);
+
+function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demoBundle = null, nextStep = null, others = [] }) {
   const file = path.join(dir, ".claude", "HANDOFF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const now = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -601,22 +615,70 @@ function writeHandoffStatus(dir, { state, milestone, slice, reason, branch, demo
     "",
     state === "milestone_demo"
       ? `- Review PO Milestone Demo for ${milestone}${demoBundle ? ` (${demoBundle})` : ""} and approve moving to the next milestone.`
-      : `- Resolve blocker and re-run factory-loop (details in .git/forge/loop-runs/).`,
+      : nextStep ? `- ${nextStep}` : `- Resolve the blocker, commit or stash uncommitted files (or pass --allow-dirty), and re-run factory-loop (details in .git/forge/loop-runs/).`,
     "",
     "## Open PO Questions / Blockers",
     "",
     `- ${state === "milestone_demo" ? "PO sign-off for Milestone Demo" : summary}`,
     "",
+    ...(others.length ? ["## Other Blocked Slices", "", ...others.map((o) => `- ${o.slice}: ${o.reason}`), ""] : []),
   ];
   fs.writeFileSync(file, lines.join("\n"));
 }
 
-function writeRunLog(dir, payload) {
+const LIMIT_REASONS = {
+  budget_reached: "The run used up its --max-usd.",
+  token_budget_reached: "The run used up its --max-tokens.",
+  usage_limit: "The account has no usage left.",
+  max_slices_reached: "The run built as many slices as --max-slices allows.",
+};
+
+const LOOP_WROTE = /^Updated:.*\(factory-loop\)\s*$/mi;
+const writtenByOthers = (body) => Boolean(body?.trim()) && !LOOP_WROTE.test(body) && !/^State:\s*idle\b/mi.test(body);
+const milestoneIn = (body) => body?.match(/^Milestone:\s*[`*]*([A-Za-z0-9._-]+)/mi)?.[1]?.toLowerCase();
+const forgeDir = (dir, name) => {
   const commonDir = git(dir, "rev-parse", "--git-common-dir") ?? git(dir, "rev-parse", "--git-dir");
-  const logDir = commonDir ? path.resolve(dir, commonDir, "forge", "loop-runs") : path.join(os.tmpdir(), "forge-loop-runs");
+  return commonDir ? path.resolve(dir, commonDir, "forge", name) : path.join(os.tmpdir(), `forge-${name}`);
+};
+const fileStamp = () => `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}-${crypto.randomBytes(2).toString("hex")}`;
+
+/** Saves a handoff that the loop replaces but did not write, and returns the message that says where. */
+function backupHandoff(dir, body) {
+  const file = path.join(forgeDir(dir, "handoffs"), `${fileStamp()}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  return `The loop replaced .claude/HANDOFF.md. The former text was saved to ${file}`;
+}
+
+/**
+ * Copies the handoff of a loop worktree to the checkout where the user works. A handoff about the milestone of this run
+ * is out of date now, so it is replaced after a backup. One about something else stays. Returns a warning or null.
+ */
+function publishHandoff(callerRoot, root, { worktreeDir, branch, milestone, built }) {
+  const from = path.join(root, ".claude", "HANDOFF.md");
+  const to = path.join(callerRoot, ".claude", "HANDOFF.md");
+  const body = readText(from);
+  const mine = readText(to);
+  if (!body || body === mine) return null;
+  if (writtenByOthers(mine) && (!milestone || milestoneIn(mine) !== String(milestone).toLowerCase())) {
+    return `.claude/HANDOFF.md is about something else, so it was kept. The handoff of this run is ${from}`;
+  }
+  // The mark lets the next run replace this file, also when a session wrote it.
+  const marked = LOOP_WROTE.test(body) ? body : `Updated: ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC (factory-loop)\n${body.replace(/^Updated:.*\r?\n/mi, "")}`;
+  const located = /^Branch:.*$/mi.test(marked) ? marked.replace(/^Branch:.*$/mi, (l) => `${l}\nWorktree: ${worktreeDir}`) : `Worktree: ${worktreeDir}\n${marked}`;
+  const text = built
+    ? located.replace(/^## Exact Next Step[ \t]*\r?\n(?:\r?\n)?/mi, (h) => `${h}- First review and merge branch \`${branch}\`. A new run starts from this checkout, so without the merge it builds finished slices again.\n`)
+    : located;
+  const saved = writtenByOthers(mine) ? backupHandoff(callerRoot, mine) : null;
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, text);
+  return saved;
+}
+
+function writeRunLog(dir, payload) {
+  const logDir = forgeDir(dir, "loop-runs");
   fs.mkdirSync(logDir, { recursive: true });
-  const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}-${crypto.randomBytes(2).toString("hex")}`;
-  const file = path.join(logDir, `${stamp}.json`);
+  const file = path.join(logDir, `${fileStamp()}.json`);
   fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`);
   return file;
 }
@@ -626,13 +688,136 @@ function findSlice(roadmap, milestoneId, sliceId) {
   return m?.slices.find((s) => s.id.toLowerCase() === sliceId.toLowerCase()) ?? null;
 }
 
-function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, contextMap = "" }) {
+/** A block that an earlier session wrote would end this one before any gate: only what this session writes counts. */
+function clearStaleBlock(dir) {
+  const file = path.join(dir, ".claude", "HANDOFF.md");
+  const body = readText(file);
+  if (body && /^State:\s*blocked/mi.test(body)) fs.writeFileSync(file, body.replace(/^State:\s*blocked.*$/mi, "State: in_progress"));
+}
+
+/**
+ * What stopped an earlier run on each slice that was not built since. The run logs know it even when the handoff belongs
+ * to a person, or when a later run built another slice. `heard` marks the slices whose worker read it.
+ */
+function lastBlocksOf(dir) {
+  const blocks = new Map();
+  const { state, slice, blockers } = readHandoffState(dir);
+  if (state === "blocked" && slice && blockers) blocks.set(slice.toLowerCase(), blockers.replace(/^- /, ""));
+  const common = git(dir, "rev-parse", "--git-common-dir");
+  const logDir = common ? path.resolve(dir, common, "forge", "loop-runs") : null;
+  const settled = new Set();
+  // The names start with the time. A question older than 50 runs is not worth a longer search.
+  const names = logDir && exists(logDir) ? fs.readdirSync(logDir).filter((f) => f.endsWith(".json")).sort().reverse().slice(0, 50) : [];
+  for (const name of names) {
+    let log;
+    try { log = JSON.parse(readText(path.join(logDir, name))); } catch { continue; }
+    if (!log?.dir || path.relative(log.dir, dir) !== "") continue;
+    for (const r of log.runs ?? []) if (r.passed && r.slice) settled.add(r.slice.toLowerCase());
+    for (const b of [...(log.outcome === "blocked" ? [log] : []), ...(log.alsoBlocked ?? [])]) {
+      const id = b.reason ? b.slice?.toLowerCase() : null;
+      if (id && !settled.has(id) && !blocks.has(id)) blocks.set(id, oneLine(b.reason));
+    }
+  }
+  return { get: (sliceId) => blocks.get(sliceId.toLowerCase()) ?? "", heard: (sliceId) => blocks.delete(sliceId.toLowerCase()) };
+}
+
+/** The blocker a session states in its last message, for when it may not write .claude/HANDOFF.md. */
+const blockedReply = (text) => String(text ?? "").match(/^[\s>*`]*FORGE-BLOCKED:\s*(.+?)[\s*`]*$/m)?.[1] ?? null;
+
+const CUT = " ... (cut here)";
+
+/**
+ * What the owner must hear from a session: its FORGE-NOTE lines, or the start of its last message when it wrote none.
+ * "FORGE-NOTE: none" means that it has nothing to say, and gives an empty list.
+ */
+function reportOf(text) {
+  const body = String(text ?? "").trim();
+  const notes = [...body.matchAll(/^[\s>*`-]*FORGE-NOTE:[\s*]*(.+?)[\s*`]*$/gm)].map((m) => oneLine(m[1], 400));
+  if (notes.length) return { notes: notes.filter((n) => !/^(none|nothing)\.?$/i.test(n)) };
+  return body ? { lastMessage: clip(body, 1500, CUT) } : {};
+}
+
+/** What is in the tree. The roadmap is listed by name because personal mode hides it from git. */
+const treeFingerprint = (dir, baseRef, roadmapRel) => [...new Set([...changedFilesBetween(dir, baseRef), roadmapRel])]
+  .filter((f) => f !== ".claude/HANDOFF.md")
+  .sort()
+  .map((f) => `${f} ${git(dir, "hash-object", "--", f) ?? "gone"}`)
+  .join("\n");
+
+const NO_CHANGE = "The session changed no file, so another attempt would cost money for nothing. Check its permissions and its last message.";
+
+/** A headless worker has to be allowed to run the check that the loop will judge it by. */
+const checkRules = (check) => [...new Set([check?.command, check?.windows].filter(Boolean))].flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]);
+
+/** AGENTS.md tells every agent to run these gates. The loop runs them again from the plugin's own copy. */
+const gateRules = (config) => ["arch", "ui"].filter((g) => config[g]).flatMap((g) => [`Bash(node .claude/hooks/forge-${g}.mjs)`, `PowerShell(node .claude/hooks/forge-${g}.mjs)`]);
+
+const checkCommand = (check) => (process.platform === "win32" && check?.windows) || check?.command;
+
+/** What the gates really ran, for the reviewer: it works read-only and must not fail a slice for proof it cannot produce. */
+function gateProof(record, check) {
+  return [
+    record.checkStatus === "passed" ? `- Project check \`${checkCommand(check)}\`: exit 0.` : "- Project check: not run.",
+    ...(record.holdoutPassed === true ? ["- Holdout scenarios of this slice: passed."] : []),
+    ...(record.testIntegrityPassed ? ["- Test integrity: passed."] : []),
+    ...(record.archPassed ? ["- Architecture rules: passed."] : []),
+    ...(record.pageShots?.length ? [`- Pages opened in a browser without broken layout: ${record.pagesOpened}. Nobody judged how they look. Open the screenshots of the pages that this slice changes: ${record.pageShots.join(", ")}`] : []),
+  ].join("\n");
+}
+
+const usageReason = (error) => `The account has no usage left: ${oneLine(error, 200)}`;
+
+// Twice what the most expensive finished Sonnet review cost in real runs.
+const REVIEW_FLOOR_USD = 0.5;
+
+/**
+ * Reviews a slice that passed its gates. If the reviewer itself fails, only the review runs again: building the slice
+ * again would pay for work that is already good. Returns the verdict (`ready`, `findings`), or `halt`: the outcome that
+ * ends the run, with its `reason`.
+ * @param openBudget may wait for money, then returns `{ halt }`, or `{ left }` with what it reserved, if anything. It must
+ *   check and reserve in one step: between its answer and the review, another slice may look at the same money.
+ * @param review runs one review with at most the given USD, records its cost and gives back what `openBudget` reserved
+ */
+async function reviewSlice({ slice, record, sliceMaxUsd, openBudget, review, isAborted = () => false }) {
+  const floor = Math.min(sliceMaxUsd, REVIEW_FLOOR_USD);
+  for (let attempt = 1; ; attempt++) {
+    const { halt, left, reserved } = await openBudget(floor);
+    if (halt) return { halt };
+    if (left < floor - 1e-9) {
+      return { halt: "budget_reached", reason: `The review of Slice ${slice.id} needs $${floor.toFixed(2)}, and $${Math.max(0, left).toFixed(2)} is left. Raise --max-usd.` };
+    }
+    const budget = Math.min(sliceMaxUsd, left);
+    const rev = await review(budget, reserved);
+    if (rev?.aborted || isAborted()) return { halt: "aborted" };
+    record.reviewSeconds = (record.reviewSeconds ?? 0) + (rev?.seconds ?? 0);
+    if (rev?.tokens) {
+      const before = record.reviewTokens ?? {};
+      record.reviewTokens = Object.fromEntries(Object.entries(rev.tokens).map(([k, n]) => [k, (Number(before[k]) || 0) + (Number(n) || 0)]));
+    }
+    if (rev?.runtime) record.reviewRuntime = rev.runtime;
+    if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
+    if (!rev?.error) {
+      if (rev?.summary) record.reviewSummary = clip(String(rev.summary).trim(), 6000, CUT);
+      delete record.reviewError;
+      record.reviewReady = Boolean(rev?.ready);
+      return { ready: record.reviewReady, findings: rev?.findings };
+    }
+    record.reviewError = rev.error;
+    if (isUsageLimitError(rev.error)) return { halt: "usage_limit", reason: usageReason(rev.error) };
+    if (isBudgetError(rev.error)) {
+      return { halt: "budget_reached", reason: `The review of Slice ${slice.id} used up its $${budget.toFixed(2)}. Raise --slice-max-usd or --max-usd.` };
+    }
+    if (attempt === 2) return { halt: "blocked", reason: `Slice ${slice.id} passed its gates, but the reviewer failed twice: ${oneLine(rev.error, 120)}` };
+  }
+}
+
+function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, parallelWorker = false, loopCommits = false, check = null, ui = null, contextMap = "", lastBlock = "" }) {
   const instrFile = mode === "personal" ? "CLAUDE.local.md" : "AGENTS.md";
   const leaseLine = parallelWorker && slice.paths?.length
     ? `Path lease (strict): modify ONLY files matching ${slice.paths.join(", ")}. Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
     : parallelWorker
       ? `Do NOT edit ${roadmapRel}; the integration merge queue marks this slice done after verification.`
-      : `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (fresh-context Ralph Loop iteration: complete ONLY this one slice, keep checks green, update roadmap status to done, update .claude/HANDOFF.md, and stop).`;
+      : `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (fresh-context Ralph Loop iteration: complete ONLY this one slice, keep checks green, update roadmap status to done, and stop).`;
   const parts = [
     `Execute Slice ${slice.id} (${slice.goal}) in Milestone ${milestone.id} from ${roadmapRel}.`,
     `Requirements: ${slice.reqs.length ? slice.reqs.join(", ") : "see roadmap"}.`,
@@ -640,8 +825,13 @@ function buildSlicePrompt({ milestone, slice, roadmapRel, retryNote, mode, paral
     parallelWorker
       ? `Follow ${instrFile}, .claude/HANDOFF.md, and bieber-forge:work (parallel worker iteration: complete ONLY this one slice, keep checks green, and stop). ${leaseLine}`
       : leaseLine,
-    "If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, set State: blocked in .claude/HANDOFF.md with the exact PO question and stop immediately.",
+    "Do not write .claude/HANDOFF.md: the loop maintains it. If you hit an [OPEN] product ambiguity or a Red Zone requiring PO approval, end your reply with one line that starts with `FORGE-BLOCKED: ` and states the exact PO question, and stop immediately.",
   ];
+  parts.push("End your reply with what the product owner must know before signing off, in the language you use with them. Write one line for each point and start it with `FORGE-NOTE: `: what you could not run or see, a fault you know of and left, a choice you made for them. Write at most five lines, the most important first. Leave out what the project documents already say, and work that another slice of the roadmap will do. The demo report shows only these lines. If there is nothing, write `FORGE-NOTE: none`.");
+  if (checkCommand(check)) parts.push(`Run the project check as \`${checkCommand(check)}\`. You are already in the project folder, so do not start a command with cd: a command that changes folder before git is refused as a whole.`);
+  if (ui?.pages) parts.push("After you change what a page shows, run `node .claude/hooks/forge-ui.mjs`. It opens the pages on a phone and on a computer screen. Then open the screenshots that it lists in .forge-look/ and look at them: the gate finds broken layout, not a bad one.");
+  if (loopCommits) parts.push("Do not run git add or git commit: the loop commits this slice after its gates pass. A missing commit is not a blocker.");
+  if (lastBlock) parts.push(`The last run stopped on this slice: "${lastBlock}". If this is a question that the project documents still do not answer, stop again with the FORGE-BLOCKED line and do not guess. If it is a failure, fix its cause.`);
   if (contextMap) parts.push(`## Codebase Blast-Radius Map\n\n${contextMap}`);
   if (retryNote) parts.push(`Previous attempt failed verification:\n${retryNote}\nFix the root cause without weakening tests.`);
   return parts.join("\n\n");
@@ -679,6 +869,8 @@ async function runParallelMilestone({
   env,
   adapter,
   finalize,
+  lastBlocks,
+  workerTools,
 }) {
   const runs = [];
   let spent = 0;
@@ -690,10 +882,11 @@ async function runParallelMilestone({
     const rt = res?.runtime ?? fallbackRuntime ?? "claude";
     if ((rt === "codex" || rt === "gemini") && !(res?.usd > 0)) {
       addWarning(maxTokens !== null
-        ? `USD cost is unmetered for ${rt}; enforcing --max-tokens (${maxTokens}) ceiling instead.`
-        : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
+        ? `USD cost is unmetered for ${rt}; stopping between sessions at --max-tokens (${maxTokens}) instead.`
+        : `USD cost is unmetered for ${rt}; pass --max-tokens to stop between sessions once that many tokens are used.`);
     }
     if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
+    if (res?.warning) addWarning(res.warning);
   };
   const usageMeta = () => ({ spent, tokensSpent, ...(maxTokens !== null ? { maxTokens } : {}), ...(warnings.length ? { warnings } : {}) });
   // Track active USD reservations as exact token objects (never += / -= float drift).
@@ -711,12 +904,16 @@ async function runParallelMilestone({
   const retryNotes = new Map();
   const abortController = new AbortController();
   let haltState = null;
+  let haltHandoff = null;
   let mergeChain = Promise.resolve();
   const activePromises = new Set();
   const budgetWaiters = new Set();
 
   const floor = Math.min(sliceMaxUsd, 0.25);
   const EPS = 1e-9;
+  const whole = Math.floor((maxUsd + EPS) / sliceMaxUsd);
+  const affordable = whole + (maxUsd - whole * sliceMaxUsd + EPS >= floor ? 1 : 0);
+  if (affordable < parallel) addWarning(`Only ${affordable} of ${parallel} slices can run at the same time: each one reserves up to $${sliceMaxUsd} (--slice-max-usd) of the $${maxUsd} (--max-usd).`);
 
   const notifyBudgetWaiters = () => {
     for (const wake of [...budgetWaiters]) {
@@ -731,20 +928,26 @@ async function runParallelMilestone({
     abortController.signal.addEventListener("abort", wake, { once: true });
   });
 
-  const triggerHalt = (stateObj, handoffInfo = null) => {
+  /**
+   * Starts no new slice. Slices that run now finish and are merged, because their sessions are paid for anyway.
+   * `stopOthers` stops them too: for an interrupt, a token limit that is used up, or a fault of the loop itself.
+   */
+  const triggerHalt = (stateObj, handoffInfo = null, { stopOthers = false } = {}) => {
     if (!haltState) {
       haltState = stateObj;
-      if (handoffInfo) writeHandoffStatus(root, handoffInfo);
-      abortController.abort();
-      notifyBudgetWaiters();
+      haltHandoff = handoffInfo;
+    } else if (stateObj.outcome === "blocked" && stateObj.slice) {
+      (haltState.alsoBlocked ??= []).push({ slice: stateObj.slice, reason: oneLine(stateObj.reason) });
     }
+    if (stopOthers || stateObj.outcome === "token_budget_reached") abortController.abort();
+    notifyBudgetWaiters();
   };
 
   let sigCleanupStarted = false;
   const onSignal = (sig) => {
     if (sigCleanupStarted) return;
     sigCleanupStarted = true;
-    triggerHalt({ outcome: "blocked", milestone: activeMilestoneId, reason: `Interrupted by ${sig}` });
+    triggerHalt({ outcome: "blocked", milestone: activeMilestoneId, reason: `Interrupted by ${sig}` }, null, { stopOthers: true });
     Promise.allSettled([...activePromises])
       .then(() => mergeChain)
       .finally(() => { process.exit(sig === "SIGINT" ? 130 : 143); });
@@ -764,6 +967,7 @@ async function runParallelMilestone({
     const slice = pick.slice;
     const mId = pick.milestone.id;
     let workerWt = null;
+    let keepBranch = false;
     let settledReserve = false;
     const releaseReserve = (actualUsd) => {
       if (settledReserve) return;
@@ -778,6 +982,7 @@ async function runParallelMilestone({
       workerWt = createWorkerWorktree(root, { sliceId: slice.id, baseRef });
       if (mode === "personal") copyPersonalSetupToWorktree(root, workerWt.worktreeDir);
       const wtDir = workerWt.worktreeDir;
+      clearStaleBlock(wtDir);
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(wtDir, slice, contextMap);
@@ -788,7 +993,11 @@ async function runParallelMilestone({
         retryNote: retryNotes.get(slice.id) || "",
         mode,
         parallelWorker: true,
+        loopCommits: true,
+        check: config.check,
+        ui: config.ui,
         contextMap: workerMap,
+        lastBlock: lastBlocks.get(slice.id),
       });
       const harnessSnapshot = snapshotHarnessState(wtDir, config.check);
       const res = await adapter.runSlice({
@@ -797,6 +1006,7 @@ async function runParallelMilestone({
         slice,
         prompt,
         maxUsd: reserveToken.amount,
+        allowedTools: workerTools,
         ...(tier.model ? { model: tier.model } : {}),
         attempt,
         signal: abortController.signal,
@@ -825,6 +1035,7 @@ async function runParallelMilestone({
       runs.push(record);
 
       const markAborted = () => { record.aborted = true; };
+      if (res?.aborted && !(res.usd > 0)) addWarning(`The session of Slice ${slice.id} was stopped while it ran. Its cost is not known and not counted.`);
       if (res?.aborted || abortController.signal.aborted) { markAborted(); return; }
 
       const failAttempt = (symptom) => {
@@ -841,19 +1052,34 @@ async function runParallelMilestone({
         }
       };
 
+      if (isUsageLimitError(res?.error)) {
+        triggerHalt({ outcome: "usage_limit", milestone: mId, nextSlice: slice.id, reason: usageReason(res.error) });
+        return;
+      }
       if (res?.error) { failAttempt(`Session error: ${res.error}`); return; }
+      lastBlocks.heard(slice.id);
+      Object.assign(record, reportOf(res?.text));
 
       const handoff = readHandoffState(wtDir);
-      if (handoff.state === "blocked") {
-        const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
+      const asked = blockedReply(res?.text);
+      if (handoff.state === "blocked" || asked) {
+        const reason = asked || handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
         triggerHalt(
-          { outcome: "blocked", milestone: mId, slice: slice.id, reason, blockerSummary: handoff.blockers },
+          { outcome: "blocked", milestone: mId, slice: slice.id, reason, blockerSummary: asked || handoff.blockers },
           { state: "blocked", milestone: mId, slice: slice.id, reason, branch },
         );
         return;
       }
 
       const changed = changedFilesBetween(wtDir, baseRef, null);
+      if (!changed.some((f) => f !== ".claude/HANDOFF.md")) {
+        record.noChanges = true;
+        triggerHalt(
+          { outcome: "blocked", milestone: mId, slice: slice.id, reason: NO_CHANGE },
+          { state: "blocked", milestone: mId, slice: slice.id, reason: NO_CHANGE, branch },
+        );
+        return;
+      }
       const lease = checkPathLeaseCompliance(changed, slice.paths, [roadmapRel, ".claude/HANDOFF.md", ...(workerWt.copiedFiles ?? [])]);
       if (!lease.ok) {
         record.leasePassed = false;
@@ -872,13 +1098,14 @@ async function runParallelMilestone({
         config,
         callerRoot,
         mutate,
-        uiStaticOnly: true,
+        uiSkipCommand: true, // it may need a port that another worker holds; it runs after the merge
         allowMetaEdits,
         env,
         signal: abortController.signal,
         record,
       });
       if (gates.aborted || abortController.signal.aborted) { markAborted(); return; }
+      record.uiWarnings?.forEach(addWarning);
       if (!gates.ok) {
         if (maxTokens !== null && tokensSpent >= maxTokens) {
           triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
@@ -889,49 +1116,61 @@ async function runParallelMilestone({
       }
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
-        if (maxTokens !== null && tokensSpent >= maxTokens) {
-          triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id });
+        const verdict = await reviewSlice({
+          slice,
+          record,
+          sliceMaxUsd,
+          isAborted: () => abortController.signal.aborted,
+          async openBudget(reviewFloor) {
+            if (maxTokens !== null && tokensSpent >= maxTokens) return { halt: "token_budget_reached" };
+            // Siblings may hold almost the whole budget. Wait until they give back what they do not use.
+            while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() < reviewFloor - EPS && reservations.size > 0) {
+              await waitForBudgetChange();
+            }
+            if (abortController.signal.aborted) return { halt: "aborted" };
+            const left = maxUsd - spent - reservedUsd();
+            if (left < reviewFloor - EPS) return { left };
+            const reserved = { amount: Math.min(sliceMaxUsd, left) };
+            reservations.add(reserved);
+            return { left, reserved };
+          },
+          async review(budget, reserved) {
+            let rev;
+            try {
+              const revMap = buildReviewerContextMap(wtDir, baseRef, contextMap);
+              rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: budget, contextMap: revMap, proof: gateProof(record, config.check), signal: abortController.signal });
+              return rev;
+            } finally {
+              reservations.delete(reserved);
+              spent += rev?.usd ?? 0;
+              recordUsage(rev, adapter.name);
+              notifyBudgetWaiters();
+            }
+          },
+        });
+        if (verdict.halt) {
+          // The gates passed, so the work is worth keeping although nobody reviewed it.
+          const kept = commitSlice(wtDir, { sliceId: slice.id, goal: slice.goal, excludePaths: [roadmapRel, ...(workerWt.copiedFiles ?? [])] });
+          if (kept.committed) {
+            keepBranch = true;
+            const where = `The work of Slice ${slice.id} is not reviewed and not merged. It is on branch ${workerWt.branch}.`;
+            if (verdict.halt === "aborted") addWarning(where);
+            else verdict.reason = `${verdict.reason ?? LIMIT_REASONS[verdict.halt]} ${where}`;
+          }
+        }
+        if (verdict.halt === "aborted") { markAborted(); return; }
+        if (verdict.halt === "blocked") {
+          triggerHalt(
+            { outcome: "blocked", milestone: mId, slice: slice.id, reason: oneLine(verdict.reason) },
+            { state: "blocked", milestone: mId, slice: slice.id, reason: verdict.reason, branch },
+          );
           return;
         }
-        // Wait while siblings hold active reservations before deciding whether maxUsd is truly exhausted.
-        while (!abortController.signal.aborted && maxUsd - spent - reservedUsd() <= EPS && reservations.size > 0) {
-          await waitForBudgetChange();
-        }
-        if (abortController.signal.aborted) { markAborted(); return; }
-        const revAvail = maxUsd - spent - reservedUsd();
-        if (revAvail <= EPS) {
-          triggerHalt({ outcome: "budget_reached", milestone: mId, nextSlice: slice.id });
+        if (verdict.halt) {
+          triggerHalt({ outcome: verdict.halt, milestone: mId, nextSlice: slice.id, ...(verdict.reason ? { reason: verdict.reason } : {}) });
           return;
         }
-        const revToken = { amount: Math.min(sliceMaxUsd, revAvail) };
-        reservations.add(revToken);
-        let rev;
-        try {
-          const revMap = buildReviewerContextMap(wtDir, baseRef, contextMap);
-          rev = await adapter.runReviewer({ dir: wtDir, milestone: pick.milestone, slice, baseCommit: baseRef, maxUsd: revToken.amount, contextMap: revMap, signal: abortController.signal });
-        } finally {
-          reservations.delete(revToken);
-          spent += rev?.usd ?? 0;
-          recordUsage(rev, adapter.name);
-          notifyBudgetWaiters();
-        }
-        if (rev?.aborted || abortController.signal.aborted) { markAborted(); return; }
-        record.reviewSeconds = rev?.seconds ?? 0;
-        if (rev?.tokens) record.reviewTokens = rev.tokens;
-        if (rev?.runtime) record.reviewRuntime = rev.runtime;
-        if (rev?.failoverFrom) { record.reviewFailoverFrom = rev.failoverFrom; record.reviewFailoverTo = rev.failoverTo; }
-        if (rev?.error) {
-          record.reviewError = rev.error;
-          if (maxTokens !== null && tokensSpent >= maxTokens) { triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id }); return; }
-          failAttempt(`Independent reviewer errored: ${rev.error}`);
-          return;
-        }
-        record.reviewReady = Boolean(rev?.ready);
-        if (!rev?.ready) {
-          if (maxTokens !== null && tokensSpent >= maxTokens) { triggerHalt({ outcome: "token_budget_reached", milestone: mId, nextSlice: slice.id }); return; }
-          failAttempt(`Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`);
-          return;
-        }
+        if (!verdict.ready) { failAttempt(`Independent reviewer reported not ready:\n${verdict.findings || "unresolved findings"}`); return; }
       }
 
       if (abortController.signal.aborted) { markAborted(); return; }
@@ -991,8 +1230,9 @@ async function runParallelMilestone({
           }
         }
         if (config.ui && config.ui !== false) {
-          const postUi = await runUiCheck(root, config.ui, { staticOnly: false, projectDir: callerRoot, env, signal: abortController.signal });
+          const postUi = await runUiCheck(root, config.ui, { projectDir: callerRoot, env, signal: abortController.signal });
           if (postUi.aborted || abortController.signal.aborted) { rollbackToCommit(root, preMergeHead); markAborted(); return; }
+          recordPages(record, postUi);
           if (!postUi.ok) {
             rollbackToCommit(root, preMergeHead);
             record.postMergeFailed = true;
@@ -1038,11 +1278,12 @@ async function runParallelMilestone({
         triggerHalt(
           { outcome: "blocked", milestone: mId, slice: slice.id, reason: oneLine(`Worker error: ${msg}`) },
           { state: "blocked", milestone: mId, slice: slice.id, reason: msg, branch },
+          { stopOthers: true },
         );
       }
     } finally {
       releaseReserve(0);
-      if (workerWt) removeLoopWorktree(callerRoot, workerWt.worktreeRoot, workerWt.branch);
+      if (workerWt) removeLoopWorktree(callerRoot, workerWt.worktreeRoot, keepBranch ? null : workerWt.branch);
       inFlight.delete(slice.id);
     }
   };
@@ -1120,6 +1361,7 @@ async function runParallelMilestone({
       writeHandoffStatus(root, { state: "milestone_demo", milestone: mId, slice: "complete", branch, demoBundle: demoMeta.demoBundle ?? null });
       return finalize({ outcome: "milestone_demo", milestone: mId, demoSummary, ...demoMeta, ...usageMeta(), runs });
     }
+    await Promise.allSettled([...activePromises]);
   } finally {
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
@@ -1130,7 +1372,7 @@ async function runParallelMilestone({
     }
     await mergeChain;
   }
-  return finalize({ ...haltState, ...usageMeta(), runs });
+  return finalize({ ...haltState, ...usageMeta(), runs }, haltHandoff);
 }
 
 export async function runFactoryLoop({
@@ -1139,7 +1381,7 @@ export async function runFactoryLoop({
   maxSlices = 5,
   maxRetries = 2,
   maxUsd = 10,
-  sliceMaxUsd = 3,
+  sliceMaxUsd: sliceLimit = null,
   maxTokens = null,
   parallel = 1,
   mutate = false,
@@ -1151,6 +1393,7 @@ export async function runFactoryLoop({
   allowNoCheck = false,
   allowMetaEdits = false,
   allowDirty = false,
+  allowTools = [],
   dryRun = false,
   worktree = false,
   worktreeBranch = null,
@@ -1160,15 +1403,18 @@ export async function runFactoryLoop({
   runner,
 } = {}) {
   validateNumber("maxSlices", maxSlices, 1);
+  if (allowTools.some((t) => !String(t).trim())) throw new Error('--allow-tool needs a permission rule, for example "Bash(npm start)"');
   validateNumber("maxRetries", maxRetries, 0);
   validateNumber("maxUsd", maxUsd, 0.01);
-  validateNumber("sliceMaxUsd", sliceMaxUsd, 0.01);
+  if (sliceLimit !== null) validateNumber("sliceMaxUsd", sliceLimit, 0.01);
   if (maxTokens !== null && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
     throw new Error(`maxTokens must be a positive integer, got ${maxTokens}`);
   }
   if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) {
     throw new Error(`parallel must be an integer between 1 and 8, got ${parallel}`);
   }
+  // Each running slice reserves its whole limit, so the default has to fit as often as slices run.
+  const sliceMaxUsd = sliceLimit ?? Math.max(REVIEW_FLOOR_USD, Math.min(3, maxUsd / parallel));
 
   const callerRoot = path.resolve(dir || ".");
   const { mode, config } = forgeConfig(callerRoot);
@@ -1207,7 +1453,7 @@ export async function runFactoryLoop({
     throw new Error("--rollback-on-fail cannot be combined with --allow-dirty outside --worktree.");
   }
   if (isRepo && !allowDirty && !dryRun && !useWorktree) {
-    const dirty = git(callerRoot, "status", "--porcelain", "-z", "-uall", "--", ".");
+    const dirty = git(callerRoot, "status", "--porcelain", "-z", "-uall", "--", ".", ":(exclude).claude/HANDOFF.md");
     if (dirty) throw new Error("Working tree has uncommitted changes. Commit or stash them, or pass --allow-dirty.");
   }
   if (isRepo && useWorktree && !dryRun && !allowDirty && mode !== "personal") {
@@ -1245,13 +1491,43 @@ export async function runFactoryLoop({
   const branch = isRepo ? (wtInfo?.branch || git(root, "branch", "--show-current") || "detached") : "no-git";
   const wtMeta = wtInfo ? { worktreeDir: wtInfo.worktreeDir, worktreeBranch: wtInfo.branch, copiedInclude: wtInfo.copiedFiles, skippedUnsafeInclude: wtInfo.skippedUnsafe } : {};
 
-  const finalize = (payload) => {
+  const handoffBefore = readText(path.join(callerRoot, ".claude", "HANDOFF.md"));
+  const finalize = (payload, handoffInfo = null) => {
     const full = { ...payload, ...wtMeta };
-    full.logFile = writeRunLog(callerRoot, full);
+    const notes = [];
+    // The result and the log of a run that cost money must survive a handoff that cannot be written.
+    try {
+      if (handoffInfo) writeHandoffStatus(root, { ...handoffInfo, others: payload.alsoBlocked });
+      if (LIMIT_REASONS[payload.outcome]) {
+        const next = payload.nextSlice ?? nextSlice(parseRoadmap(readText(roadmapPath)), payload.milestone)?.slice.id;
+        writeHandoffStatus(root, {
+          state: "active",
+          milestone: payload.milestone,
+          slice: next,
+          reason: payload.reason ?? LIMIT_REASONS[payload.outcome],
+          branch,
+          others: payload.alsoBlocked,
+          nextStep: `${payload.outcome === "usage_limit" ? "When the account has usage again," : "Raise the limit or"} run factory-loop again to ${next ? `go on with ${next}` : `finish ${payload.milestone}`}.`,
+        });
+      }
+      if (wtInfo) {
+        notes.push(publishHandoff(callerRoot, root, { worktreeDir: wtInfo.worktreeDir, branch, milestone: payload.milestone, built: (payload.runs ?? []).some((r) => r.passed) }));
+      } else if (writtenByOthers(handoffBefore) && LOOP_WROTE.test(readText(path.join(root, ".claude", "HANDOFF.md")) ?? "")) {
+        notes.push(backupHandoff(callerRoot, handoffBefore));
+      }
+    } catch (e) {
+      notes.push(`.claude/HANDOFF.md could not be written: ${e.message}`);
+    }
+    if (allowTools.length && /^(codex|gemini)$/.test(adapter.name)) notes.push(`--allow-tool has no effect with ${adapter.name}: only Claude Code workers use it.`);
+    const warnings = [...(full.warnings ?? []), ...notes.filter(Boolean)];
+    if (warnings.length) full.warnings = warnings;
+    full.logFile = writeRunLog(callerRoot, { ...full, dir: callerRoot });
     return full;
   };
 
   const adapter = runner || createClaudeAdapter();
+  const lastBlocks = lastBlocksOf(callerRoot);
+  const workerTools = [...checkRules(config.check), ...gateRules(config), ...allowTools];
 
   if (parallel > 1) {
     return runParallelMilestone({
@@ -1280,6 +1556,8 @@ export async function runFactoryLoop({
       env,
       adapter,
       finalize,
+      lastBlocks,
+      workerTools,
     });
   }
 
@@ -1293,10 +1571,11 @@ export async function runFactoryLoop({
     const rt = res?.runtime ?? fallbackRuntime ?? "claude";
     if ((rt === "codex" || rt === "gemini") && !(res?.usd > 0)) {
       addWarning(maxTokens !== null
-        ? `USD cost is unmetered for ${rt}; enforcing --max-tokens (${maxTokens}) ceiling instead.`
-        : `USD cost is unmetered for ${rt}; pass --max-tokens to enforce a hard token ceiling.`);
+        ? `USD cost is unmetered for ${rt}; stopping between sessions at --max-tokens (${maxTokens}) instead.`
+        : `USD cost is unmetered for ${rt}; pass --max-tokens to stop between sessions once that many tokens are used.`);
     }
     if (res?.timedOut) addWarning("A timed-out session may have incurred unmetered provider cost.");
+    if (res?.warning) addWarning(res.warning);
   };
   const usageMeta = () => ({ spent, tokensSpent, ...(maxTokens !== null ? { maxTokens } : {}), ...(warnings.length ? { warnings } : {}) });
   let slicesCompleted = 0;
@@ -1368,14 +1647,17 @@ export async function runFactoryLoop({
 
       const tier = selectSliceModel(slice, attempt, { modelSmall, model, modelLarge, escalateModel });
       const workerMap = buildWorkerContextMap(root, slice, contextMap);
-      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, contextMap: workerMap });
+      const prompt = buildSlicePrompt({ milestone: pick.milestone, slice, roadmapRel, retryNote: lastSymptom, mode, loopCommits: Boolean(shouldCommitSlices), check: config.check, ui: config.ui, contextMap: workerMap, lastBlock: lastBlocks.get(slice.id) });
       const attemptBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
+      clearStaleBlock(root);
+      const treeBefore = isRepo && baseCommit ? treeFingerprint(root, baseCommit, roadmapRel) : null;
       const res = await adapter.runSlice({
         dir: root,
         milestone: pick.milestone,
         slice,
         prompt,
         maxUsd: attemptBudget,
+        allowedTools: workerTools,
         ...(tier.model ? { model: tier.model } : {}),
         attempt,
       });
@@ -1402,15 +1684,29 @@ export async function runFactoryLoop({
 
       if (res?.error) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
+        if (isUsageLimitError(res.error)) {
+          if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
+          return finalize({ outcome: "usage_limit", milestone: activeMilestoneId, nextSlice: slice.id, reason: usageReason(res.error), ...usageMeta(), runs });
+        }
         lastSymptom = `Session error: ${res.error}`;
         continue;
       }
+      lastBlocks.heard(slice.id);
+      Object.assign(record, reportOf(res?.text));
 
       const handoff = readHandoffState(root);
-      if (handoff.state === "blocked") {
+      const asked = blockedReply(res?.text);
+      if (handoff.state === "blocked" || asked) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
-        const reason = handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
-        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: handoff.blockers, ...usageMeta(), runs });
+        const reason = asked || handoff.blockers || "Slice declared State: blocked in .claude/HANDOFF.md";
+        if (handoff.state !== "blocked") writeHandoffStatus(root, { state: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, branch });
+        return finalize({ outcome: "blocked", milestone: activeMilestoneId, slice: slice.id, reason, blockerSummary: asked || handoff.blockers, ...usageMeta(), runs });
+      }
+
+      if (treeBefore !== null && treeFingerprint(root, baseCommit, roadmapRel) === treeBefore) {
+        record.noChanges = true;
+        lastSymptom = lastSymptom ? `${NO_CHANGE} Before that: ${lastSymptom}` : NO_CHANGE;
+        break;
       }
 
       const gates = await runSliceGates({
@@ -1421,11 +1717,11 @@ export async function runFactoryLoop({
         config,
         callerRoot,
         mutate,
-        uiStaticOnly: false,
         allowMetaEdits,
         env,
         record,
       });
+      record.uiWarnings?.forEach(addWarning);
       if (!gates.ok) {
         markSliceStatus(roadmapPath, slice.id, "in_progress");
         lastSymptom = gates.symptom;
@@ -1440,38 +1736,31 @@ export async function runFactoryLoop({
       }
 
       if (slice.risk === "large" && typeof adapter.runReviewer === "function") {
-        if (maxTokens !== null && tokensSpent >= maxTokens) {
+        const verdict = await reviewSlice({
+          slice,
+          record,
+          sliceMaxUsd,
+          openBudget: () => (maxTokens !== null && tokensSpent >= maxTokens ? { halt: "token_budget_reached" } : { left: maxUsd - spent }),
+          async review(budget) {
+            const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
+            const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: budget, contextMap: revMap, proof: gateProof(record, config.check) });
+            spent += rev?.usd ?? 0;
+            recordUsage(rev, adapter.name);
+            return rev;
+          },
+        });
+        if (LIMIT_REASONS[verdict.halt]) {
           if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
           else markSliceStatus(roadmapPath, slice.id, "in_progress");
-          return finalize({ outcome: "token_budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+          return finalize({ outcome: verdict.halt, milestone: activeMilestoneId, nextSlice: slice.id, ...(verdict.reason ? { reason: verdict.reason } : {}), ...usageMeta(), runs });
         }
-        if (spent >= maxUsd) {
-          if (rollbackOnFail && isRepo && baseCommit) rollbackToCommit(root, baseCommit);
-          else markSliceStatus(roadmapPath, slice.id, "in_progress");
-          return finalize({ outcome: "budget_reached", milestone: activeMilestoneId, nextSlice: slice.id, ...usageMeta(), runs });
+        if (verdict.halt) {
+          lastSymptom = verdict.reason ?? `The review of Slice ${slice.id} was aborted.`;
+          break;
         }
-        const revBudget = Math.min(sliceMaxUsd, Math.max(0.01, maxUsd - spent));
-        const revMap = buildReviewerContextMap(root, baseCommit, contextMap);
-        const rev = await adapter.runReviewer({ dir: root, milestone: pick.milestone, slice, baseCommit, maxUsd: revBudget, contextMap: revMap });
-        spent += rev?.usd ?? 0;
-        recordUsage(rev, adapter.name);
-        record.reviewSeconds = rev?.seconds ?? 0;
-        if (rev?.tokens) record.reviewTokens = rev.tokens;
-        if (rev?.runtime) record.reviewRuntime = rev.runtime;
-        if (rev?.failoverFrom) {
-          record.reviewFailoverFrom = rev.failoverFrom;
-          record.reviewFailoverTo = rev.failoverTo;
-        }
-        if (rev?.error) {
+        if (!verdict.ready) {
           markSliceStatus(roadmapPath, slice.id, "in_progress");
-          record.reviewError = rev.error;
-          lastSymptom = `Independent reviewer errored (will re-run review after retry): ${rev.error}`;
-          continue;
-        }
-        record.reviewReady = Boolean(rev?.ready);
-        if (!rev?.ready) {
-          markSliceStatus(roadmapPath, slice.id, "in_progress");
-          lastSymptom = `Independent reviewer reported not ready:\n${rev?.findings || "unresolved findings"}`;
+          lastSymptom = `Independent reviewer reported not ready:\n${verdict.findings || "unresolved findings"}`;
           continue;
         }
       }
@@ -1511,7 +1800,7 @@ async function runCli() {
   const { values: v } = parseArgs({ options: {
     dir: { ...text, default: "." }, milestone: text,
     "max-slices": { ...text, default: "5" }, "max-retries": { ...text, default: "2" },
-    "max-usd": { ...text, default: "10" }, "slice-max-usd": { ...text, default: "3" },
+    "max-usd": { ...text, default: "10" }, "slice-max-usd": text,
     "max-tokens": text,
     parallel: { ...text, default: "1" }, mutate: flag,
     runner: { ...text, default: "claude" }, fallback: { type: "string", multiple: true, default: [] },
@@ -1522,6 +1811,7 @@ async function runCli() {
     "no-context-map": flag, "allow-no-check": flag, "allow-meta-edits": flag,
     "permission-mode": { ...text, default: "acceptEdits" },
     worktree: flag, "worktree-branch": text, "commit-slices": flag, "rollback-on-fail": flag,
+    "allow-tool": { type: "string", multiple: true, default: [] },
     "allow-dirty": flag, "dry-run": flag, json: flag,
   } });
 
@@ -1572,7 +1862,7 @@ async function runCli() {
     maxSlices: Number(v["max-slices"]),
     maxRetries: Number(v["max-retries"]),
     maxUsd: Number(v["max-usd"]),
-    sliceMaxUsd: Number(v["slice-max-usd"]),
+    sliceMaxUsd: v["slice-max-usd"] !== undefined ? Number(v["slice-max-usd"]) : null,
     maxTokens: v["max-tokens"] !== undefined ? Number(v["max-tokens"]) : null,
     parallel: Number(v.parallel),
     mutate: Boolean(v.mutate),
@@ -1584,6 +1874,7 @@ async function runCli() {
     allowNoCheck: Boolean(v["allow-no-check"]),
     allowMetaEdits: Boolean(v["allow-meta-edits"]),
     allowDirty: Boolean(v["allow-dirty"]),
+    allowTools: v["allow-tool"],
     dryRun: Boolean(v["dry-run"]),
     worktree: Boolean(v.worktree),
     worktreeBranch: v["worktree-branch"] ?? null,
@@ -1603,10 +1894,12 @@ async function runCli() {
       process.stdout.write(`Inspect: git diff HEAD..${result.worktreeBranch}  |  Cleanup: git worktree remove --force "${result.worktreeDir}"\n`);
     }
     if (result.outcome === "blocked" && result.reason) process.stdout.write(`Blocker: ${result.reason}\n`);
+    for (const b of result.alsoBlocked ?? []) process.stdout.write(`Also blocked: ${b.slice}: ${b.reason}\n`);
+    if (LIMIT_REASONS[result.outcome] && result.reason) process.stdout.write(`Stopped: ${result.reason}\n`);
     if (result.outcome === "milestone_demo" && result.demoSummary) process.stdout.write(`PO Demo (${result.milestone}): ${result.demoSummary}\n`);
     if (result.demoBundle) process.stdout.write(`PO Demo Bundle: ${result.demoBundle}\n`);
   }
-  if (result.outcome === "blocked" || result.outcome === "budget_reached" || result.outcome === "token_budget_reached") process.exitCode = 3;
+  if (["blocked", "budget_reached", "token_budget_reached", "usage_limit"].includes(result.outcome)) process.exitCode = 3;
 }
 
 if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {

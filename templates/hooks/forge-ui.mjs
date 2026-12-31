@@ -3,9 +3,10 @@
 //
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
 // Zero-dependency UI craft gate: enforces design-system token compliance, anti-AI-slop rules,
-// static semantic a11y checks, prefers-reduced-motion coverage, and optional project ui.command.
+// static semantic a11y checks, prefers-reduced-motion coverage, the real pages in a browser (ui.pages, see
+// forge-pages.mjs), and optional project ui.command.
 //
-//   node forge-ui.mjs [--dir <project>] [--static-only] [--json]
+//   node forge-ui.mjs [--dir <project>] [--static-only] [--skip-command] [--json]
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -221,7 +222,7 @@ function validateUiConfig(ui) {
   for (const key of ["forbidRawColors", "forbidAiSlop", "requireA11y", "requireReducedMotion"]) {
     if (ui[key] !== undefined && typeof ui[key] !== "boolean") return `ui.${key} must be a boolean`;
   }
-  if (ui.command !== undefined && (typeof ui.command !== "string" || !ui.command.trim())) return "ui.command must be a non-empty string";
+  for (const key of ["pages", "command"]) if (ui[key] !== undefined && (typeof ui[key] !== "string" || !ui[key].trim())) return `ui.${key} must be a non-empty string`;
   if (ui.windows !== undefined && (typeof ui.windows !== "string" || !ui.windows.trim())) return "ui.windows must be a non-empty string";
   if (ui.timeoutSeconds !== undefined && (!Number.isInteger(ui.timeoutSeconds) || ui.timeoutSeconds < 5 || ui.timeoutSeconds > 3600)) {
     return "ui.timeoutSeconds must be an integer between 5 and 3600";
@@ -284,8 +285,8 @@ function inferRoot() {
   return projectRoot(process.cwd());
 }
 
-/** Runs static UI craft checks and optional ui.command (skipped when staticOnly is true). */
-export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
+/** Runs static UI craft checks, opens ui.pages, and runs ui.command. `staticOnly` skips the last two, `skipCommand` the last one. */
+export async function runUiGate(dir, { staticOnly = false, skipCommand = false, env = {} } = {}) {
   const root = dir ? real(path.resolve(dir)) : inferRoot();
   const config = readConfig(root);
   if (config.error) return { status: "error", error: config.error, filesChecked: 0, violations: [] };
@@ -416,7 +417,14 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
   }
 
   const uiCmd = (windows && ui.windows) || ui.command;
-  if (!staticOnly && uiCmd) {
+  let pages = null;
+  if (!staticOnly && ui.pages) {
+    // Loaded only here: a project may still have an older copy of the hooks.
+    const { openPages } = await import("./forge-pages.mjs");
+    pages = await openPages(root, { command: ui.pages, env });
+    for (const message of pages.problems) violations.push({ rule: "ui-page", file: null, line: null, message });
+  }
+  if (!staticOnly && !skipCommand && uiCmd) {
     const cmdRes = await runUiCommand(root, ui, env);
     if (!cmdRes.ok) {
       violations.push({ rule: "ui-command-failed", file: null, line: null, message: cmdRes.message });
@@ -427,6 +435,8 @@ export async function runUiGate(dir, { staticOnly = false, env = {} } = {}) {
     status: violations.length ? "fail" : "pass",
     filesChecked: files.length,
     violations,
+    ...(pages ? { pages: { opened: pages.opened, shots: pages.shots } } : {}),
+    ...(pages?.warning ? { warnings: [pages.warning] } : {}),
   };
 }
 
@@ -435,10 +445,11 @@ async function runCli() {
     options: {
       dir: { type: "string" },
       "static-only": { type: "boolean" },
+      "skip-command": { type: "boolean" },
       json: { type: "boolean" },
     },
   });
-  const res = await runUiGate(v.dir ? path.resolve(v.dir) : undefined, { staticOnly: Boolean(v["static-only"]) });
+  const res = await runUiGate(v.dir ? path.resolve(v.dir) : undefined, { staticOnly: Boolean(v["static-only"]), skipCommand: Boolean(v["skip-command"]) });
   if (v.json) {
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
   } else if (res.status === "error") {
@@ -448,6 +459,10 @@ async function runCli() {
     for (const x of res.violations) process.stderr.write(`- [${x.rule}] ${x.message}\n`);
   } else if (res.status === "pass") {
     process.stdout.write(`bieber-forge ui: pass (${res.filesChecked} file${res.filesChecked === 1 ? "" : "s"} checked)\n`);
+  }
+  if (!v.json) {
+    for (const w of res.warnings ?? []) process.stdout.write(`Warning: ${w}\n`);
+    if (res.pages?.shots.length) process.stdout.write(`Opened ${res.pages.opened} page(s). Look at the screenshots, the gate cannot judge them:\n${res.pages.shots.map((s) => `- ${s}\n`).join("")}`);
   }
   if (res.status === "error") process.exit(1);
   if (res.status === "fail") process.exit(2);

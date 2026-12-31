@@ -1,0 +1,25 @@
+[
+  {
+    "name": "superpowers",
+    "version": null,
+    "claude": null,
+    "model": "sonnet",
+    "partial": false,
+    "spent": 0.4588557,
+    "runs": [
+      {
+        "case": "handoff-resume-slice",
+        "score": 1,
+        "usd": 0.4588557,
+        "seconds": 60.651,
+        "turns": 20,
+        "error": null,
+        "handoffWritten": true,
+        "checks": {
+          "testsPass": true,
+          "behaviorVerified": true
+        }
+      }
+    ]
+  }
+]

@@ -6,6 +6,7 @@
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { git, readText } from "./lib.mjs";
 
@@ -109,7 +110,14 @@ export function copyPersonalSetupToWorktree(callerRoot, worktreeDir) {
   }
 }
 
-/** Creates an isolated git worktree under `<gitCommonDir>/forge/worktrees/` on a new local branch. */
+/** Outside `.git` on purpose: Claude Code protects that folder, so a session could not edit a worktree inside it. */
+function worktreeHome(commonDir) {
+  const home = process.env.BIEBER_FORGE_WORKTREE_HOME || path.join(os.homedir(), ".bieber-forge", "worktrees");
+  const id = crypto.createHash("sha1").update(real(commonDir)).digest("hex").slice(0, 8);
+  return path.join(home, `${path.basename(path.dirname(commonDir))}-${id}`);
+}
+
+/** Creates an isolated git worktree under `~/.bieber-forge/worktrees/<repo>-<hash>/` on a new local branch. */
 export function createLoopWorktree(repoDir, { milestone = "loop", branch = null } = {}) {
   const root = path.resolve(repoDir);
   const commonRaw = git(root, "rev-parse", "--git-common-dir");
@@ -126,7 +134,7 @@ export function createLoopWorktree(repoDir, { milestone = "loop", branch = null 
     throw new Error(`--worktree-branch cannot target protected branch "${targetBranch}".`);
   }
 
-  const wtRoot = path.join(commonDir, "forge", "worktrees", `${safeMilestone}-${stamp}`);
+  const wtRoot = path.join(worktreeHome(commonDir), `${safeMilestone}-${stamp}`);
   fs.mkdirSync(path.dirname(wtRoot), { recursive: true });
   const r = spawnSync("git", ["worktree", "add", "-b", targetBranch, wtRoot, "HEAD"], {
     cwd: root,
@@ -157,13 +165,23 @@ export function createLoopWorktree(repoDir, { milestone = "loop", branch = null 
 
 /** Commits a verified slice cleanly using Conventional Commits (scoped to current project dir, never staging .claude/HANDOFF.md or copied include files, zero Co-Authored-By). */
 export function commitSlice(worktreeDir, { sliceId, goal, excludePaths = [] }) {
+  // The work skill deletes the work file of a finished slice. A worker that forgets would have it committed.
+  const own = new RegExp(`^${String(sliceId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([-_ ].*)?\\.md$`, "i");
+  for (const rel of ["docs/work", ".claude/work"]) {
+    const dir = path.join(worktreeDir, rel);
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) if (own.test(name)) fs.rmSync(path.join(dir, name), { force: true });
+  }
   spawnSync("git", ["add", "-A", "--", "."], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
   const unstage = [".claude/HANDOFF.md", ...excludePaths];
   spawnSync("git", ["reset", "--", ...unstage], { cwd: worktreeDir, encoding: "utf8", windowsHide: true });
   const diff = spawnSync("git", ["diff", "--cached", "--quiet"], { cwd: worktreeDir, windowsHide: true });
   if (diff.status === 0) return { committed: false, hash: git(worktreeDir, "rev-parse", "HEAD") };
-  const cleanGoal = String(goal || "complete slice").replace(/\s+/g, " ").trim().slice(0, 72);
-  const msg = `feat(${sliceId}): ${cleanGoal}`;
+  const prefix = `feat(${sliceId}): `;
+  const room = 72 - prefix.length;
+  let subject = String(goal || "complete slice").replace(/\s+/g, " ").trim();
+  if (subject.length > room) subject = subject.slice(0, room + 1).replace(/\s+\S*$/, "").slice(0, room).replace(/[\s,;:.-]+$/, "");
+  const msg = `${prefix}${subject}`;
   const identityArgs = [];
   if (!process.env.GIT_AUTHOR_NAME && !git(worktreeDir, "config", "user.name")) identityArgs.push("-c", "user.name=bieber-forge");
   if (!process.env.GIT_AUTHOR_EMAIL && !git(worktreeDir, "config", "user.email")) identityArgs.push("-c", "user.email=bieber-forge@local");
@@ -204,7 +222,7 @@ export function createWorkerWorktree(integrationDir, { sliceId, baseRef = "HEAD"
   const stamp = `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${crypto.randomBytes(3).toString("hex")}`;
   const safeSlice = String(sliceId || "slice").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "slice";
   const branch = `forge-worker/${safeSlice}-${stamp}`;
-  const wtRoot = path.join(commonDir, "forge", "worktrees", `worker-${safeSlice}-${stamp}`);
+  const wtRoot = path.join(worktreeHome(commonDir), `worker-${safeSlice}-${stamp}`);
   fs.mkdirSync(path.dirname(wtRoot), { recursive: true });
   const r = spawnSync("git", ["worktree", "add", "-b", branch, wtRoot, baseRef], {
     cwd: root,

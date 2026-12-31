@@ -1,0 +1,25 @@
+[
+  {
+    "name": "none",
+    "version": null,
+    "claude": null,
+    "model": "sonnet",
+    "partial": false,
+    "spent": 0.42166339999999997,
+    "runs": [
+      {
+        "case": "handoff-resume-slice",
+        "score": 1,
+        "usd": 0.42166339999999997,
+        "seconds": 52.831,
+        "turns": 14,
+        "error": null,
+        "handoffWritten": true,
+        "checks": {
+          "testsPass": true,
+          "behaviorVerified": true
+        }
+      }
+    ]
+  }
+]

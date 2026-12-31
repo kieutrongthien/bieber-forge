@@ -1,0 +1,24 @@
+[
+  {
+    "name": "forge",
+    "version": null,
+    "claude": null,
+    "model": "claude-haiku-5-5",
+    "partial": false,
+    "spent": 0.040908915000000004,
+    "runs": [
+      {
+        "case": "handoff-resume-slice",
+        "score": 1,
+        "usd": 0.040908915000000004,
+        "seconds": 103.545,
+        "turns": 16,
+        "error": null,
+        "checks": {
+          "handoffWritten": true,
+          "behaviorVerified": true
+        }
+      }
+    ]
+  }
+]

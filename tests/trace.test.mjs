@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Bieber Kieu
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ownSkill, usage, usageOf } from "../evals/trace.mjs";
@@ -33,4 +35,18 @@ test("trace: a skill counts as the plugin's own by its prefix or by its name", (
   assert.ok(ownSkill(["superpowers:systematic-debugging"], "superpowers", []));
   assert.ok(!ownSkill(["debug", "simplify"], "bieber-forge", ["work", "init"]));
   assert.ok(!ownSkill([], "none", []));
+});
+
+test("trace: a plugin loaded through another name of its folder still counts", (t) => {
+  // Windows gives the temp folder a short name, macOS a link. The trace has the real path.
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "forge-trace-")));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const real = path.join(base, "real");
+  const link = path.join(base, "link");
+  const file = "skills/work/SKILL.md";
+  fs.mkdirSync(path.join(real, "skills/work"), { recursive: true });
+  fs.writeFileSync(path.join(real, file), "x");
+  fs.symlinkSync(real, link, "junction");
+  assert.deepEqual(usage(event(call("Read", { file_path: path.join(real, file) })), link).reads, [file]);
+  assert.deepEqual(usage(event(call("Read", { file_path: path.join(link, file) })), real).reads, [file]);
 });

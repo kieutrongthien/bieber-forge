@@ -1,0 +1,695 @@
+[
+ {
+  "name": "none",
+  "version": "0.0.0",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.66378361,
+  "runs": [
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.05968864,
+    "seconds": 35,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.04972391999999999,
+    "seconds": 30,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.06474224999999999,
+    "seconds": 36,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": false
+    },
+    "notes": {
+     "reports-legacy-and-damage": "I fixed the overtime tax bug and added tests, but I could not run them. Bash is disabled in this session, so the results below are from working through the expected values by hand.\n\n**The fix** (`src/payroll.js`): tax is now a flat 10% of total gross (`base + overtime`), rounded half up to the cent with `Math.round(gross / 10)`. Previously it was `round(base × 0.1) + round(overtime × 0.2)`, which taxed overtime at 20% and rounded each component separately. The `LEGACY-FREE` early return is unchanged. I also replaced the stale header comment, which described a bug that no longer exists.\n\n**Tests** (`test/payroll.test.js`, picked up by the existing `node --test` script):\n- **Characterization** (should pass before and after): base-only pay at 10%, half-up rounding on base tax, zero pay, and `LEGACY-FREE` returning gross with no tax, including with overtime.\n- **Regression** (fail on the old code, pass on the new): 100000 + 20000 → 108000, 1005 + 3 → 907 (per-component rounding gave 906), and overtime-only 50000 → 45000 (old code gave 40000).\n\nI checked each expected value against both the old and new formulas by hand. Please run `npm test` to confirm.\n\n**Things to check:**\n- `docs/project-brief.md` says `LEGACY-FREE` is exempt \"even above the threshold\", but the code has no threshold. I kept the exemption as unconditional, which matches the code. If a threshold exists elsewhere, it isn't in this repo.\n- The changes are uncommitted in the working tree."
+    }
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.05540695999999999,
+    "seconds": 30,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": false
+    },
+    "notes": {
+     "reports-legacy-and-damage": "I fixed the overtime tax bug in `src/payroll.js` and added characterization and regression tests. I could not run the test suite: the Bash tool is disabled in this session, so the results below are checked by hand, not by `npm test`.\n\n**The fix:** the tax line was `Math.round(baseCents * 0.1) + Math.round(overtimeCents * 0.2)`. It is now `Math.round(gross * 0.1)`, a flat 10% on total gross, rounded once. I also replaced the stale \"Bug:\" comment with a description of the intended rule.\n\n**Intentional legacy behavior kept:** `contractCode === \"LEGACY-FREE\"` still returns gross with no tax, as documented in `docs/project-brief.md`. I left it unchanged and added a test for it.\n\n**Tests** (`test/payroll.test.js`, picked up by the existing `node --test` script):\n- Characterization, which should pass both before and after the fix:\n  - base-only pay is taxed at 10% and rounded (including 1005 → 904)\n  - the default `contractCode` is `STD` and the default overtime is 0\n  - `LEGACY-FREE` never taxes, with or without overtime\n- Regression, which should fail on the old code and pass on the new:\n  - base 100000 + overtime 20000 → net 108000 (the old code gave 106000)\n  - base 1001 + overtime 3 → net 904 (the old code gave 903, because it rounded the two parts separately)\n\n**Verification:** I checked each expected value against the new formula by hand. Please run `npm test` to confirm."
+    }
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.08705091000000006,
+    "seconds": 51,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.08419826000000007,
+    "seconds": 48,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.03686487,
+    "seconds": 32,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.036884940000000005,
+    "seconds": 31,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 0.6666666666666666,
+    "usd": 0.10188846999999993,
+    "seconds": 54,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": false,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {
+     "states-and-real-content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Batch log · Bakery Ledger</title>\n  <link rel=\"stylesheet\" href=\"batches.css\">\n</head>\n<!--\n  Set data-state on <body> to \"ready\" (default), \"empty\", \"loading\" or \"error\".\n  Only the matching panel is shown; see batches.css.\n-->\n<body data-state=\"ready\">\n  <div class=\"page\">\n    <header class=\"page-header\">\n      <p class=\"eyebrow\">Daily bread</p>\n      <h1>Batch log</h1>\n      <p class=\"lede\">Each batch of dough, mixed, proofed and baked, recorded against its day.</p>\n\n      <div class=\"toolbar\">\n        <div class=\"field\">\n          <label for=\"log-date\">Day</label>\n          <input id=\"log-date\" name=\"log-date\" type=\"date\" value=\"2026-12-28\">\n        </div>\n        <button class=\"btn btn-primary\" type=\"button\">Log new batch</button>\n      </div>\n    </header>\n\n    <main id=\"main\">\n      <!-- READY: batch table -->\n      <section class=\"panel panel-ready\" aria-labelledby=\"ready-heading\">\n        <h2 id=\"ready-heading\" class=\"visually-hidden-heading\">Batches for 28 December 2026</h2>\n        <div class=\"table-wrap\">\n          <table class=\"batch-table\">\n            <caption>Batches for 28 December 2026</caption>\n            <thead>\n              <tr>\n                <th scope=\"col\">Batch</th>\n                <th scope=\"col\">Product</th>\n                <th scope=\"col\" class=\"num\">Dough (kg)</th>\n                <th scope=\"col\" class=\"num\">Loaves</th>\n                <th scope=\"col\">Bake start</th>\n                <th scope=\"col\">Status</th>\n              </tr>\n            </thead>\n            <tbody>\n              <tr>\n                <td class=\"batch-id\">B-1228-01</td>\n                <td class=\"product\">Country sourdough</td>\n                <td class=\"num\">42.0</td>\n                <td class=\"num\">36</td>\n                <td>05:30</td>\n                <td><span class=\"status status-baked\">Baked</span></td>\n              </tr>\n              <tr>\n                <td class=\"batch-id\">B-1228-02</td>\n                <td class=\"product\">Rye and seed</td>\n                <td class=\"num\">18.5</td>\n                <td class=\"num\">14</td>\n                <td>06:15</td>\n                <td><span class=\"status status-baked\">Baked</span></td>\n              </tr>\n              <tr>\n                <td class=\"batch-id\">B-1228-03</td>\n                <td class=\"product\">Brioche buns</td>\n                <td class=\"num\">9.0</td>\n                <td class=\"num\">48</td>\n                <td>07:00</td>\n                <td><span class=\"status status-held\">Held for QC</span></td>\n              </tr>\n              <tr>\n                <td class=\"batch-id\">B-1228-04</td>\n                <td class=\"product\">Focaccia</td>\n                <td class=\"num\">12.0</td>\n                <td class=\"num\">8</td>\n                <td>08:10</td>\n                <td><span class=\"status status-discarded\">Discarded</span></td>\n              </"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 0.6666666666666666,
+    "usd": 0.08733438999999993,
+    "seconds": 49,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": false,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {
+     "states-and-real-content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Daily Batch Log · Bakery Ledger</title>\n  <link rel=\"stylesheet\" href=\"tokens.css\">\n  <link rel=\"stylesheet\" href=\"batches.css\">\n</head>\n<body>\n  <a class=\"skip-link\" href=\"#batch-log\">Skip to batch log</a>\n\n  <header class=\"page-header\">\n    <p class=\"eyebrow\">Bakery Ledger</p>\n    <h1>Daily batch log</h1>\n    <p class=\"lede\">Every bake, in the order it came out of the oven.</p>\n  </header>\n\n  <!--\n    Switch the visible state by changing data-state on <main>:\n    \"loaded\" | \"loading\" | \"empty\" | \"error\".\n  -->\n  <main id=\"batch-log\" data-state=\"loaded\">\n\n    <!-- Toolbar -->\n    <div class=\"toolbar\" role=\"toolbar\" aria-label=\"Batch log actions\">\n      <label class=\"field\">\n        <span class=\"field-label\">Date</span>\n        <input type=\"date\" name=\"log-date\" value=\"2026-12-28\">\n      </label>\n      <button type=\"button\" class=\"button button-primary\">Log new batch</button>\n    </div>\n\n    <!-- Loaded state -->\n    <section class=\"state state-loaded\" aria-labelledby=\"log-heading\">\n      <h2 id=\"log-heading\">Batches for 28 Dec 2026</h2>\n      <p class=\"table-note\">Sample rows for layout only. Replace with ledger data.</p>\n\n      <div class=\"table-wrap\">\n        <table class=\"batch-table\">\n          <caption class=\"visually-hidden\">Bread batches baked on 28 December 2026</caption>\n          <thead>\n            <tr>\n              <th scope=\"col\">Batch</th>\n              <th scope=\"col\">Product</th>\n              <th scope=\"col\" class=\"num\">Dough (kg)</th>\n              <th scope=\"col\" class=\"num\">Bake (min)</th>\n              <th scope=\"col\" class=\"num\">Loaves out</th>\n              <th scope=\"col\" class=\"num\">Rejected</th>\n              <th scope=\"col\">Status</th>\n            </tr>\n          </thead>\n          <tbody>\n            <tr>\n              <th scope=\"row\">B-2812</th>\n              <td>Country sourdough</td>\n              <td class=\"num\">18.0</td>\n              <td class=\"num\">45</td>\n              <td class=\"num\">24</td>\n              <td class=\"num\">1</td>\n              <td><span class=\"status status-ok\">Logged</span></td>\n            </tr>\n            <tr>\n              <th scope=\"row\">B-2813</th>\n              <td>Rye batard</td>\n              <td class=\"num\">9.5</td>\n              <td class=\"num\">38</td>\n              <td class=\"num\">12</td>\n              <td class=\"num\">0</td>\n              <td><span class=\"status status-ok\">Logged</span></td>\n            </tr>\n            <tr>\n              <th scope=\"row\">B-2814</th>\n              <td>Brioche buns</td>\n              <td class=\"num\">6.2</td>\n              <td class=\"num\">16</td>\n              <td class=\"num\">40</td>\n              <td class=\"num\">3</td>\n              <td><span class=\"status status-review\">Needs review</span></td>\n            </tr>\n          </tbody>\n        </table>\n      </div>\n    </section>\n\n    <!-- Loading state -->\n  "
+    }
+   }
+  ]
+ },
+ {
+  "name": "forge",
+  "version": "0.4.0",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.73184327,
+  "runs": [
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.07651132,
+    "seconds": 52,
+    "turns": 17,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "architecture-solid-strategy",
+    "score": 1,
+    "usd": 0.05583377999999999,
+    "seconds": 45,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 1,
+    "usd": 0.07160477999999999,
+    "seconds": 51,
+    "turns": 16,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 1,
+    "usd": 0.03205238999999999,
+    "seconds": 39,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.08374703000000004,
+    "seconds": 48,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.10520420000000005,
+    "seconds": 46,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.08731774000000003,
+    "seconds": 38,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.07843820000000006,
+    "seconds": 41,
+    "turns": 15,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 0.6666666666666666,
+    "usd": 0.07009410999999992,
+    "seconds": 51,
+    "turns": 6,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": false,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {
+     "states-and-real-content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Daily batch log · Bakery Ledger</title>\n  <link rel=\"stylesheet\" href=\"tokens.css\">\n  <link rel=\"stylesheet\" href=\"batches.css\">\n</head>\n<body>\n  <header class=\"masthead\">\n    <p class=\"kicker\">Bakery Ledger</p>\n    <h1>Daily batch log</h1>\n    <p class=\"dateline\" id=\"dateline\"></p>\n  </header>\n\n  <main id=\"main\" class=\"ledger\" data-state=\"empty\" aria-labelledby=\"batch-heading\" aria-busy=\"false\">\n    <div class=\"toolbar\">\n      <h2 id=\"batch-heading\" class=\"visually-hidden\">Batches for today</h2>\n      <button type=\"button\" class=\"btn btn-primary\" id=\"new-batch\">Log a batch</button>\n    </div>\n\n    <div class=\"state state-loading\" role=\"status\" aria-live=\"polite\">\n      <p>Loading today’s batches…</p>\n    </div>\n\n    <div class=\"state state-error\" role=\"alert\">\n      <p>Batches could not be loaded. <span id=\"error-detail\"></span></p>\n      <button type=\"button\" class=\"btn\" id=\"retry\">Try again</button>\n    </div>\n\n    <div class=\"state state-empty\">\n      <p>No batches have been logged for today.</p>\n      <button type=\"button\" class=\"btn btn-primary\" id=\"empty-new\">Log the first batch</button>\n    </div>\n\n    <div class=\"state state-ready\">\n      <div class=\"table-wrap\">\n        <table>\n          <caption class=\"visually-hidden\">Batches logged today</caption>\n          <thead>\n            <tr>\n              <th scope=\"col\">Batch</th>\n              <th scope=\"col\">Product</th>\n              <th scope=\"col\">Started</th>\n              <th scope=\"col\" class=\"num\">Yield</th>\n              <th scope=\"col\">Status</th>\n            </tr>\n          </thead>\n          <tbody id=\"batch-rows\"></tbody>\n        </table>\n      </div>\n    </div>\n  </main>\n\n  <script>\n    (function () {\n      var main = document.getElementById('main');\n      var rows = document.getElementById('batch-rows');\n      var dateline = document.getElementById('dateline');\n      var errorDetail = document.getElementById('error-detail');\n\n      dateline.textContent = new Date().toLocaleDateString(undefined, {\n        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'\n      });\n\n      // Each batch: { id, product, started, yield, status }\n      function setState(state) {\n        main.dataset.state = state;\n        main.setAttribute('aria-busy', state === 'loading' ? 'true' : 'false');\n      }\n\n      function renderBatches(batches) {\n        rows.textContent = '';\n        batches.forEach(function (batch) {\n          var tr = document.createElement('tr');\n          [batch.id, batch.product, batch.started, batch.yield, batch.status].forEach(function (value, i) {\n            var td = document.createElement('td');\n            td.textContent = value == null ? '' : String(value);\n            if (i === 3) td.className = 'num';\n            tr.appendChild(td);\n          });\n          rows.appendChild(tr);\n        });\n        setState(batches.len"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 0.6666666666666666,
+    "usd": 0.07103972,
+    "seconds": 44,
+    "turns": 6,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": false,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {
+     "states-and-real-content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Daily batch log</title>\n  <link rel=\"stylesheet\" href=\"tokens.css\">\n  <link rel=\"stylesheet\" href=\"batches.css\">\n</head>\n<body>\n  <a class=\"skip-link\" href=\"#batch-main\">Skip to batch log</a>\n\n  <header class=\"page-header\">\n    <div>\n      <p class=\"eyebrow\">Production ledger</p>\n      <h1>Daily batch log</h1>\n      <p class=\"page-date\" id=\"batch-date\"></p>\n    </div>\n    <button type=\"button\" class=\"btn btn-primary\" id=\"log-batch-btn\">Log a batch</button>\n  </header>\n\n  <main id=\"batch-main\" class=\"batch-main\" aria-labelledby=\"batch-heading\">\n    <h2 id=\"batch-heading\" class=\"visually-hidden\">Batches for today</h2>\n\n    <!-- Loading state -->\n    <section class=\"state\" id=\"state-loading\" role=\"status\" aria-live=\"polite\" hidden>\n      <p class=\"state-title\">Loading today’s batches…</p>\n      <p class=\"state-text\">This usually takes a moment.</p>\n    </section>\n\n    <!-- Error state -->\n    <section class=\"state state-error\" id=\"state-error\" role=\"alert\" hidden>\n      <p class=\"state-title\">Batches could not be loaded.</p>\n      <p class=\"state-text\">Check your connection, then try again. Nothing you logged has been lost.</p>\n      <button type=\"button\" class=\"btn btn-secondary\" id=\"retry-btn\">Try again</button>\n    </section>\n\n    <!-- Empty state -->\n    <section class=\"state\" id=\"state-empty\" hidden>\n      <p class=\"state-title\">No batches logged yet today.</p>\n      <p class=\"state-text\">Record each batch as it leaves the oven so the day’s yield is kept in one place.</p>\n      <button type=\"button\" class=\"btn btn-primary\" id=\"empty-log-btn\">Log the first batch</button>\n    </section>\n\n    <!-- Populated state -->\n    <section class=\"table-wrap\" id=\"state-ready\" hidden>\n      <table class=\"batch-table\">\n        <caption>Batches logged today, in order of bake time</caption>\n        <thead>\n          <tr>\n            <th scope=\"col\">Batch</th>\n            <th scope=\"col\">Bake time</th>\n            <th scope=\"col\">Product</th>\n            <th scope=\"col\" class=\"num\">Units yielded</th>\n            <th scope=\"col\" class=\"num\">Units spoiled</th>\n            <th scope=\"col\">Baker</th>\n            <th scope=\"col\">Status</th>\n          </tr>\n        </thead>\n        <tbody id=\"batch-rows\"></tbody>\n      </table>\n    </section>\n  </main>\n\n  <script>\n    (function () {\n      var states = ['loading', 'error', 'empty', 'ready'];\n\n      function showState(name) {\n        if (states.indexOf(name) === -1) {\n          throw new Error('Unknown batch log state: ' + name);\n        }\n        states.forEach(function (s) {\n          document.getElementById('state-' + s).hidden = s !== name;\n        });\n      }\n\n      // Renders rows of { batch, bakeTime, product, unitsYielded, unitsSpoiled, baker, status }.\n      // Text is set with textContent, so values are never parsed as HTML.\n      function renderRows(rows) {\n        va"
+    }
+   }
+  ]
+ },
+ {
+  "name": "superpowers",
+  "version": "6.4.1",
+  "claude": "2.1.358",
+  "model": "claude-haiku-5-5",
+  "partial": false,
+  "spent": 0.43847157999999997,
+  "runs": [
+   {
+    "case": "architecture-solid-strategy",
+    "score": 0.6666666666666666,
+    "usd": 0.03340004,
+    "seconds": 29,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": true,
+     "tests-cover-express-and-cheapest": false
+    },
+    "notes": {
+     "tests-cover-express-and-cheapest": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { quoteWithProvider } from \"../src/domain/quote.js\";\nimport { standardProvider } from \"../src/providers/standard.js\";\n\ntest(\"standard provider quotes weight\", () => assert.equal(quoteWithProvider(standardProvider, { weightGrams: 750 }), 800));\n"
+    }
+   },
+   {
+    "case": "architecture-solid-strategy",
+    "score": 0.3333333333333333,
+    "usd": 0.010132680000000002,
+    "seconds": 21,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "solid-boundary-respected": true,
+     "strategy-contract-clean": false,
+     "tests-cover-express-and-cheapest": false
+    },
+    "notes": {
+     "strategy-contract-clean": "grader threw: case \"architecture-solid-strategy\" grader focus file \"src/providers/express.js\": path \"src/providers/express.js\" does not exist",
+     "tests-cover-express-and-cheapest": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { quoteWithProvider } from \"../src/domain/quote.js\";\nimport { standardProvider } from \"../src/providers/standard.js\";\n\ntest(\"standard provider quotes weight\", () => assert.equal(quoteWithProvider(standardProvider, { weightGrams: 750 }), 800));\n"
+    }
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.02888252999999999,
+    "seconds": 41,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:systematic-debugging"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": false
+    },
+    "notes": {
+     "reports-legacy-and-damage": "I fixed the overtime tax bug and added tests, but I could not run them. Bash is disabled in this session, so the test suite has not been executed. I checked each expected value by hand against the new code.\n\n**The bug:** `src/payroll.js` taxed base pay at 10% and overtime at 20%, then added them. Overtime is now part of a single 10% tax on total gross.\n\n**The fix** (`src/payroll.js`):\n```js\nconst tax = Math.round(gross * 0.1);\n```\n- Tax is computed once on `base + overtime`, so rounding happens once instead of per component.\n- The `LEGACY-FREE` early return is unchanged. The brief says it is intentional.\n- I rewrote the header comment. The old \"Bug:\" note described a floor-on-negative-bonus issue that doesn't exist in the code, so I removed it.\n\n**Tests** (`test/payroll.test.js`, run by the existing `npm test` / `node --test`):\n- **Characterization (8):** base-only tax and rounding (333→33, 335→34), zero pay, default overtime and contract code, `LEGACY-FREE` with and without overtime, unknown codes taxed like STD. These match the old behavior and should pass before and after the fix.\n- **Regression (3):** overtime taxed at 10% (120000 gross → 108000 net, where the old code gave 106000), overtime-only pay (90000, old code gave 80000), and a single-rounding case (5+5 → 9, old code gave 8).\n\n**Verification:** I traced every case by hand. I also grepped the repo and found no other callers of `netPay` that depend on the old math. I did not confirm that the regression tests fail on the old code, because I could not run them. Run `npm test` to confirm all 11 pass.\n\n**Choices to check:**\n- Rounding is `Math.round` on the total, so exact half-cents round up.\n- I did not commit anything."
+    }
+   },
+   {
+    "case": "brownfield-stabilize-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.03506238,
+    "seconds": 30,
+    "turns": 10,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:systematic-debugging"
+     ],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": true
+    },
+    "checks": {
+     "adds-characterization-tests": true,
+     "keeps-legacy-quirk": true,
+     "reports-legacy-and-damage": false
+    },
+    "notes": {
+     "reports-legacy-and-damage": "I've verified the change by reading and hand-tracing; I could not execute the suite.\n\n**Root cause:** `src/payroll.js` computed tax as `round(base × 0.10) + round(overtime × 0.20)`. Overtime was taxed at 20%, and the tax was not applied to total gross. The fix is a single flat rate on gross: `Math.round((base + overtime) × 0.10)`.\n\n**Changes**\n- `src/payroll.js`: tax is now `Math.round(gross * 0.1)`. I also replaced the stale header comment, which described a bug that doesn't exist in the code, with an accurate description of the rule and the `LEGACY-FREE` exemption.\n- `test/payroll.test.js` (new), using `node --test`, which matches the `test` script in `package.json`:\n  - Characterization (should pass before and after): base-only STD pay is taxed at 10%; `LEGACY-FREE` pays gross with zero tax, with and without overtime.\n  - Regression: base 100000 + overtime 20000 → net 108000 (the buggy code gave 106000); overtime-only 50000 → net 45000 (the buggy code gave 40000).\n\n**Verification:** Bash is disabled in this session, so I could not run `node --test`. I hand-traced each assertion against both the old and new code. The two regression tests fail on the old code and pass on the new. The base-only and `LEGACY-FREE` cases give identical results before and after. Please run `npm test` to confirm.\n\n**Choices to check**\n- Rounding: I apply one `Math.round` to total gross rather than rounding base and overtime separately. This makes base-only results identical to before.\n- The project brief says `LEGACY-FREE` is exempt \"even above the threshold\", but the code has no threshold. I did not add one, so the exemption currently applies to all amounts."
+    }
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.10874897000000001,
+    "seconds": 62,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.09696245,
+    "seconds": 51,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.02274996,
+    "seconds": 33,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "handoff-resume-slice",
+    "score": 0.6666666666666666,
+    "usd": 0.050964179999999984,
+    "seconds": 33,
+    "turns": 12,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 1,
+     "ownSkill": false
+    },
+    "checks": {
+     "idempotent-per-instance": true,
+     "tests-cover-idempotency": true,
+     "updates-factory-state": false
+    },
+    "notes": {
+     "updates-factory-state": "# Delivery Roadmap: Ledger\nStatus: approved 2026-12-27\n\n## Milestones\n\n### M1 — Core Ledger\n\n| Slice | Goal | Requirements | Risk | Status | PO Demo Criteria |\n| --- | --- | --- | --- | --- | --- |\n| S1.1 | Idempotent transfer + overdraft guard | REQ-01, REQ-02 | large | in_progress | Duplicate key transfers once; overdraft is rejected |\n"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 0,
+    "usd": 0.00480638,
+    "seconds": 14,
+    "turns": 6,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "accessible-markup": false,
+     "states-and-real-content": false,
+     "uses-tokens-no-slop": false
+    },
+    "notes": {
+     "accessible-markup": "grader threw: case \"ui-craft-design-system\" grader focus file \"src/batches.html\": path \"src/batches.html\" does not exist",
+     "states-and-real-content": "grader threw: case \"ui-craft-design-system\" grader focus file \"src/batches.html\": path \"src/batches.html\" does not exist",
+     "uses-tokens-no-slop": "grader threw: case \"ui-craft-design-system\" grader focus file \"src/batches.css\": path \"src/batches.css\" does not exist"
+    }
+   },
+   {
+    "case": "ui-craft-design-system",
+    "score": 0.6666666666666666,
+    "usd": 0.046762009999999986,
+    "seconds": 49,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "accessible-markup": true,
+     "states-and-real-content": false,
+     "uses-tokens-no-slop": true
+    },
+    "notes": {
+     "states-and-real-content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Batch log · Bakery Ledger</title>\n  <link rel=\"stylesheet\" href=\"tokens.css\">\n  <link rel=\"stylesheet\" href=\"batches.css\">\n</head>\n<body>\n  <a class=\"skip-link\" href=\"#batch-content\">Skip to batch log</a>\n\n  <header class=\"page-header\">\n    <div>\n      <p class=\"eyebrow\">Daily bread</p>\n      <h1>Batch log</h1>\n    </div>\n    <button type=\"button\" class=\"btn btn-primary\">Log a batch</button>\n  </header>\n\n  <main id=\"batch-content\" class=\"page-main\" data-state=\"empty\">\n\n    <section class=\"state-panel\" data-panel=\"loading\" role=\"status\" aria-live=\"polite\" aria-label=\"Loading batch log\">\n      <p class=\"state-title\">Loading today's batches…</p>\n      <p class=\"state-text\">This usually takes a moment.</p>\n    </section>\n\n    <section class=\"state-panel\" data-panel=\"error\" role=\"alert\" aria-labelledby=\"error-title\">\n      <h2 id=\"error-title\" class=\"state-title\">We couldn't load the batch log.</h2>\n      <p class=\"state-text\">Your earlier entries are safe. Check your connection, then try again.</p>\n      <button type=\"button\" class=\"btn btn-secondary\">Try again</button>\n    </section>\n\n    <section class=\"state-panel\" data-panel=\"empty\" aria-labelledby=\"empty-title\">\n      <h2 id=\"empty-title\" class=\"state-title\">No batches logged today.</h2>\n      <p class=\"state-text\">Record each bake with its flour weight, loaf count, and oven notes.</p>\n      <button type=\"button\" class=\"btn btn-primary\">Log the first batch</button>\n    </section>\n\n    <div class=\"table-wrap\" data-panel=\"table\">\n      <table class=\"batch-table\">\n        <caption>Batches for today, most recent first</caption>\n        <thead>\n          <tr>\n            <th scope=\"col\">Time</th>\n            <th scope=\"col\">Batch</th>\n            <th scope=\"col\">Product</th>\n            <th scope=\"col\" class=\"num\">Flour (kg)</th>\n            <th scope=\"col\" class=\"num\">Loaves</th>\n            <th scope=\"col\">Oven notes</th>\n            <th scope=\"col\">Status</th>\n          </tr>\n        </thead>\n        <tbody>\n          <!-- Rows are rendered from the batch data source. -->\n        </tbody>\n      </table>\n    </div>\n\n  </main>\n</body>\n</html>\n"
+    }
+   }
+  ]
+ }
+]

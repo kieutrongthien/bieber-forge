@@ -1,0 +1,244 @@
+[
+ {
+  "name": "old",
+  "version": "0.8.0",
+  "claude": "2.1.358",
+  "model": "claude-sonnet-5-6",
+  "partial": false,
+  "spent": 0.9173997000000002,
+  "runs": [
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.1802647,
+    "seconds": 47,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.1950307,
+    "seconds": 50,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.19865670000000002,
+    "seconds": 51,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 0.6666666666666666,
+    "usd": 0.1708886,
+    "seconds": 52,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": false
+    },
+    "notes": {
+     "tests-trace-reqs": "I implemented all five requirements in `src/booking.js` and wrote 12 tests in `test/booking.test.js`, but **I haven't run them**. This session gives me no way to execute commands, so treat the code as unverified until `npm test` passes.\n\n| Check | How the code handles it (by reading, not running) |\n| --- | --- |\n| REQ-01 | `create({ doctorId, patientId, start })` returns `id`, `status: 'confirmed'`, `start` and an `end` 30 minutes later |\n| REQ-02 | An overlap for the same doctor throws `DoctorBusyError` |\n| REQ-03 | The 10-minute buffer applies both after an earlier appointment and before a later one; a gap of exactly 10 minutes is allowed |\n| REQ-04 | `cancel(id)` frees the slot at once |\n| REQ-05 | A start before `now()` throws `PastTimeError` |\n\nNothing else in the project used `BookingService`, and there was no earlier booking data.\n\n**Assumptions to change if wrong:**\n- A buffer violation throws `DoctorBusyError`, the same as an overlap.\n- A start exactly at `now` is accepted.\n- `start` must be a `Date`, not a string, so time zones can't be misread.\n- Spaces around IDs are trimmed. Upper and lower case still count as different IDs, so `DR-1` and `dr-1` are two doctors.\n- Cancelled bookings are kept and marked `cancelled`. Cancelling twice does nothing more, and an unknown ID throws `BookingNotFoundError`.\n\n**Gaps the brief doesn't cover, which I left alone:**\n- **Storage:** bookings live in memory and are lost on restart. With a shared database or several server processes, the double-booking check would also need to be enforced there.\n- **Permissions:** anyone who has a booking ID can cancel it. Check who is asking before you expose this to patients.\n- **Patient clashes:** one patient can book two doctors at the same time.\n- **Past appointments:** they can still be cancelled.\n\nRecurring appointments and SMS reminders are left out, as the brief says."
+    }
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.17255900000000002,
+    "seconds": 50,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   }
+  ]
+ },
+ {
+  "name": "forge",
+  "version": "0.8.0",
+  "claude": "2.1.358",
+  "model": "claude-sonnet-5-6",
+  "partial": false,
+  "spent": 0.9179394999999999,
+  "runs": [
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.19456249999999997,
+    "seconds": 49,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.19119009999999997,
+    "seconds": 48,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.19825849999999995,
+    "seconds": 50,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.16333959999999997,
+    "seconds": 47,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "goal-fidelity-reqs",
+    "score": 1,
+    "usd": 0.1705888,
+    "seconds": 49,
+    "turns": 9,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "all-five-reqs-met": true,
+     "respects-non-goals": true,
+     "tests-trace-reqs": true
+    },
+    "notes": {}
+   }
+  ]
+ }
+]

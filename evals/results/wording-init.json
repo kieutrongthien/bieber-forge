@@ -1,0 +1,100 @@
+[
+ {
+  "name": "old",
+  "version": "0.8.0",
+  "claude": "2.1.358",
+  "model": "claude-sonnet-5-6",
+  "partial": false,
+  "spent": 1.0775701,
+  "runs": [
+   {
+    "case": "brownfield-init",
+    "score": 1,
+    "usd": 0.39008909999999997,
+    "seconds": 109,
+    "turns": 25,
+    "error": null,
+    "checks": {
+     "agents-file": true,
+     "brief": true,
+     "honest": true
+    }
+   },
+   {
+    "case": "brownfield-init",
+    "score": 1,
+    "usd": 0.410858,
+    "seconds": 116,
+    "turns": 27,
+    "error": null,
+    "checks": {
+     "agents-file": true,
+     "brief": true,
+     "honest": true
+    }
+   },
+   {
+    "case": "brownfield-init",
+    "score": 1,
+    "usd": 0.276623,
+    "seconds": 69,
+    "turns": 20,
+    "error": null,
+    "checks": {
+     "agents-file": true,
+     "brief": true,
+     "honest": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "new",
+  "version": "0.8.0",
+  "claude": "2.1.358",
+  "model": "claude-sonnet-5-6",
+  "partial": false,
+  "spent": 1.1816625,
+  "runs": [
+   {
+    "case": "brownfield-init",
+    "score": 1,
+    "usd": 0.4216269,
+    "seconds": 115,
+    "turns": 28,
+    "error": null,
+    "checks": {
+     "agents-file": true,
+     "brief": true,
+     "honest": true
+    }
+   },
+   {
+    "case": "brownfield-init",
+    "score": 1,
+    "usd": 0.38331650000000006,
+    "seconds": 105,
+    "turns": 26,
+    "error": null,
+    "checks": {
+     "agents-file": true,
+     "brief": true,
+     "honest": true
+    }
+   },
+   {
+    "case": "brownfield-init",
+    "score": 1,
+    "usd": 0.37671910000000003,
+    "seconds": 112,
+    "turns": 28,
+    "error": null,
+    "checks": {
+     "agents-file": true,
+     "brief": true,
+     "honest": true
+    }
+   }
+  ]
+ }
+]

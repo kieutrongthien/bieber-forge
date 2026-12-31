@@ -3,7 +3,7 @@ name: holdout
 description: Author or run hidden PO holdout scenarios kept outside the builder's visibility to prevent test overfitting and verify real product goals blindly.
 disable-model-invocation: true
 argument-hint: "[create | run | reveal | milestone or slice ID]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" *)
 ---
 
 # Hidden PO holdout scenarios
@@ -50,3 +50,4 @@ Holdout scenarios are black-box acceptance checks kept outside the normal test t
 5. Write every `symptomOnFail` as a **pure behavioral symptom** in PO language—never include assertion code, expected internal function names, or file paths.
 6. Verify the manifest runs cleanly with `node "${CLAUDE_PLUGIN_ROOT}/scripts/holdout-admin.mjs" --dir . --all` (expect fail before implementation, or pass on an existing baseline).
 7. **Strict isolation rule:** Never copy holdout code, assertions, or exact test inputs into `AGENTS.md`, `docs/`, or `.claude/HANDOFF.md`. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` and confirm zero `holdout-unprotected` errors.
+8. If `.claude/HANDOFF.md` names the holdouts as the next step, write the new text into `HANDOFF.draft.md` and run `node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" --from HANDOFF.draft.md`.

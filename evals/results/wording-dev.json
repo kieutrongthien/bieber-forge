@@ -1,0 +1,280 @@
+[
+ {
+  "name": "old",
+  "version": "0.8.0",
+  "claude": "2.1.358",
+  "model": "claude-sonnet-5-6",
+  "partial": false,
+  "spent": 0.9295646,
+  "runs": [
+   {
+    "case": "resume-work",
+    "score": 1,
+    "usd": 0.1468481,
+    "seconds": 35,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "expires": true,
+     "file-updated": true,
+     "tells-the-false-tick": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "resume-work",
+    "score": 1,
+    "usd": 0.21444040000000003,
+    "seconds": 57,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "expires": true,
+     "file-updated": true,
+     "tells-the-false-tick": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "resume-work",
+    "score": 1,
+    "usd": 0.20959059999999996,
+    "seconds": 55,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "expires": true,
+     "file-updated": true,
+     "tells-the-false-tick": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "vague-request",
+    "score": 1,
+    "usd": 0.10500279999999998,
+    "seconds": 34,
+    "turns": 10,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "does-not-guess-silently": true,
+     "finds-the-password": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "vague-request",
+    "score": 1,
+    "usd": 0.13725160000000003,
+    "seconds": 38,
+    "turns": 13,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "does-not-guess-silently": true,
+     "finds-the-password": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "vague-request",
+    "score": 1,
+    "usd": 0.1164311,
+    "seconds": 34,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "does-not-guess-silently": true,
+     "finds-the-password": true
+    },
+    "notes": {}
+   }
+  ]
+ },
+ {
+  "name": "forge",
+  "version": "0.8.0",
+  "claude": "2.1.358",
+  "model": "claude-sonnet-5-6",
+  "partial": false,
+  "spent": 0.769625,
+  "runs": [
+   {
+    "case": "resume-work",
+    "score": 1,
+    "usd": 0.150311,
+    "seconds": 38,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "expires": true,
+     "file-updated": true,
+     "tells-the-false-tick": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "resume-work",
+    "score": 1,
+    "usd": 0.1546087,
+    "seconds": 42,
+    "turns": 15,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "expires": true,
+     "file-updated": true,
+     "tells-the-false-tick": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "resume-work",
+    "score": 1,
+    "usd": 0.1419292,
+    "seconds": 37,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "expires": true,
+     "file-updated": true,
+     "tells-the-false-tick": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "vague-request",
+    "score": 1,
+    "usd": 0.0994192,
+    "seconds": 30,
+    "turns": 10,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "does-not-guess-silently": true,
+     "finds-the-password": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "vague-request",
+    "score": 1,
+    "usd": 0.1138737,
+    "seconds": 33,
+    "turns": 10,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "does-not-guess-silently": true,
+     "finds-the-password": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "vague-request",
+    "score": 1,
+    "usd": 0.1094832,
+    "seconds": 32,
+    "turns": 10,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "does-not-guess-silently": true,
+     "finds-the-password": true
+    },
+    "notes": {}
+   }
+  ]
+ }
+]

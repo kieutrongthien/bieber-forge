@@ -4,6 +4,8 @@
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
 // Captures mechanical working-tree state on PreCompact (non-blocking, exit 0) and prints combined
 // handoff status on --status (usable from Claude Code, Codex, Antigravity, or a terminal).
+// With --from <draft.md> [--dir <project>] it puts a draft in place of .claude/HANDOFF.md and removes the draft. Claude Code
+// asks before it writes below .claude/, and a headless session cannot answer, so the handoff stayed out of date.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -137,6 +139,38 @@ function collect(root, place) {
     changedSinceHandoff: changedSinceHandoff.slice(0, 20),
     check,
   };
+}
+
+const MAX_LINES = 80;
+
+/** Writes that one file and nothing else. */
+function writeFrom(dir, from) {
+  if (!from) throw new Error("--from <draft.md> is required");
+  const draft = path.resolve(dir, from);
+  const target = path.join(dir, ".claude", "HANDOFF.md");
+  if (path.relative(draft, target) === "") throw new Error("--from is the handoff itself. Write the draft to another file");
+  if (!fs.existsSync(draft)) throw new Error(`there is no draft at ${draft}`);
+  const text = fs.readFileSync(draft, "utf8");
+  if (git(path.dirname(draft), ["ls-files", "--error-unmatch", "--", path.basename(draft)]) !== null) throw new Error(`${from} is a file of the project, not a draft. The draft is removed, so write a new file`);
+  if (!/^State:\s*(active|blocked|milestone_demo|idle)\b/m.test(text)) throw new Error("the draft needs a line State: active, blocked, milestone_demo or idle");
+  if (text.includes("[FILL:")) throw new Error("the draft still has a [FILL: ...] placeholder");
+  const lines = text.trimEnd().split("\n").length;
+  if (lines > MAX_LINES) throw new Error(`the draft has ${lines} lines, and the limit is ${MAX_LINES}`);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, text);
+  fs.rmSync(draft);
+  process.stdout.write(`Wrote ${target}\n`);
+}
+
+const option = (name) => { const i = process.argv.indexOf(name); return i === -1 ? undefined : process.argv[i + 1]; };
+if (process.argv.includes("--from")) {
+  try {
+    writeFrom(path.resolve(option("--dir") ?? "."), option("--from"));
+    process.exit(0);
+  } catch (e) {
+    process.stderr.write(`bieber-forge: ${e.message}\n`);
+    process.exit(1);
+  }
 }
 
 try {

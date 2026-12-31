@@ -20,13 +20,18 @@ export function toolCalls(text) {
   return calls;
 }
 
+/** One name for a file that has several: the temp folder is a short name on Windows and a link on macOS. */
+function real(file) {
+  try { return fs.realpathSync.native(file); } catch { return path.resolve(file); }
+}
+
 /** What one run used. `pluginDir` is where the plugin was loaded from, so its own files can be told apart. */
 export function usage(text, pluginDir) {
-  const root = pluginDir ? path.resolve(pluginDir) : null;
+  const root = pluginDir ? real(pluginDir) : null;
   const calls = toolCalls(text);
   const skills = calls.filter((c) => c.name === "Skill").map((c) => String(c.input.skill ?? c.input.command ?? "")).filter(Boolean);
   const reads = root ? calls.filter((c) => c.name === "Read" && typeof c.input.file_path === "string")
-    .map((c) => path.resolve(c.input.file_path)).filter((f) => f.startsWith(root + path.sep)).map((f) => path.relative(root, f).split(path.sep).join("/")) : [];
+    .map((c) => real(c.input.file_path)).filter((f) => f.startsWith(root + path.sep)).map((f) => path.relative(root, f).split(path.sep).join("/")) : [];
   return { skills: [...new Set(skills)], reads: [...new Set(reads)], shell: calls.filter((c) => c.name === "Bash").length };
 }
 

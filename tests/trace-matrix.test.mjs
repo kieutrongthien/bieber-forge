@@ -153,6 +153,6 @@ Status: approved 2026-12-29
   assert.equal(byReq["REQ-01"].commits.length, 1, "feat(S1.1)!: breaking commit must be matched");
   assert.equal(byReq["REQ-01"].status, "unverified_done", "later failed run must clear earlier passed status");
   assert.equal(byReq["REQ-02"].status, "verified", "later passing run with undefined holdoutPassed must clear old holdoutPassed=false");
-  assert.match(res.markdown, /\|\s*REQ-02\s*\|[^|]*\|[^|]*\|\s*loop run passed\s*\|\s*verified\s*\|/, "loop-verified requirement must render 'loop run passed' instead of 'none'");
+  assert.match(res.markdown, /\|\s*REQ-02\s*\|[^|]*\|[^|]*\|[^|]*\|\s*loop run passed\s*\|\s*verified\s*\|/, "loop-verified requirement must render 'loop run passed' instead of 'none'");
   assert.ok(!JSON.stringify(res).includes("TOP_SECRET_SYMPTOM_99"), "holdout symptomOnFail must NEVER leak through telemetry.recurringGuards");
 });

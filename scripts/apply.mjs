@@ -14,6 +14,8 @@
 //     --guard on|off                  enable or disable PreToolUse security guard (default: on)
 //     --holdout external|off          configure external holdout scenarios (default) or disable them
 //     --holdout-dir <path>            opt-in repo holdout folder (e.g. .forge-holdouts), guarded by deny rules
+//     --arch <file.json>              architecture rules for forge-arch, written to "arch"
+//     --ui <file.json>                interface rules for forge-ui, written to "ui"
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
 //     --protect-branch <name>         the agent does not push to it. Repeatable
@@ -28,7 +30,7 @@ import { covered, envFiles } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -103,7 +105,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, ui: text, handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -130,6 +132,11 @@ main(() => {
     const s = Number(v["check-timeout"]);
     if (!Number.isInteger(s) || s < 5 || s > 3600) throw new Error("--check-timeout must be 5 to 3600 seconds");
     if (forge.check) forge.check.timeoutSeconds = s;
+  }
+  for (const key of ["arch", "ui"]) if (v[key] !== undefined) {
+    const rules = readJson(path.resolve(v[key]));
+    if (!rules || typeof rules !== "object" || Array.isArray(rules)) throw new Error(`--${key} needs a JSON file with the rules, got "${v[key]}"`);
+    forge[key] = rules;
   }
   if (v.handoff !== undefined) {
     if (!["on", "off"].includes(v.handoff)) throw new Error("--handoff must be on or off");
@@ -192,6 +199,8 @@ main(() => {
     const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
     addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);
     addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
+    // One exact command, so that a session can keep the handoff up to date without a question.
+    if (active.handoff !== false) addRules(settings, "allow", ["Bash", "PowerShell"].map((t) => `${t}(node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md)`));
     addRules(settings, "ask", v.ask);
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
   }

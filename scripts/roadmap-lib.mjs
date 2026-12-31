@@ -40,6 +40,19 @@ function parsePathsCell(raw) {
     .filter((x) => x && !EMPTY_TOKEN.test(x));
 }
 
+// "REQ-01 to REQ-06", "REQ-01..06" and "REQ-01-06" name every requirement in between, not only the two ends.
+const REQ_RANGE = /\bREQ-(\d+)\s*(?:\.{2,3}|…|–|—|-|to\b|through\b|đến|tới)\s*(?:REQ-)?(\d+)\b/gi;
+
+function parseReqs(cell) {
+  const expanded = cell.replace(REQ_RANGE, (all, first, last) => {
+    const from = Number(first);
+    const count = Number(last) - from + 1;
+    if (count < 2 || count > 100) return all;
+    return Array.from({ length: count }, (_, i) => `REQ-${String(from + i).padStart(first.length, "0")}`).join(", ");
+  });
+  return [...new Set(expanded.match(/\bREQ-\d+\b/g) ?? [])];
+}
+
 /** Parses a Bieber Forge roadmap Markdown document into structured Milestones and Slices. */
 export function parseRoadmap(markdown) {
   const clean = (markdown ?? "").replace(/^\uFEFF/, "").replace(/<!--[\s\S]*?-->/g, "");
@@ -92,7 +105,7 @@ export function parseRoadmap(markdown) {
     const id = stripMd(colExact(["slice", "slice id"]));
     if (!id) continue;
     const reqCell = colIncludes("requirement") || colExact(["req", "reqs"]);
-    const reqs = [...new Set(reqCell.match(/\bREQ-\d+\b/g) ?? [])];
+    const reqs = parseReqs(reqCell);
     const depends = parseListCell(colExact(["depends", "depends on", "dependencies"]));
     const paths = parsePathsCell(colExact(["paths", "path leases", "files", "scope"]));
     current.slices.push({

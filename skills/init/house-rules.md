@@ -6,5 +6,5 @@ The owner's own defaults. Propose them for every project, and drop those that cl
 - Conventional Commits, for example `feat(cart): add voucher field`.
 - Code, comments, docs and commit messages in English. Chat in the user's language.
 - The agent does not push to or merge into the main branch (`--protect-branch main`).
-- No git worktrees unless the user asks. Stage files by name, never `git add -A`.
+- No git worktrees unless the user asks. Stage files by name, never `git add -A`. The factory loop handles its own.
 - Never print, log or commit values from env files.

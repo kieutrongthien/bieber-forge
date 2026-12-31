@@ -1,0 +1,470 @@
+[
+ {
+  "name": "none",
+  "version": "0.0.0",
+  "claude": "2.1.358",
+  "model": "sonnet",
+  "partial": false,
+  "spent": 1.3793935000000002,
+  "runs": [
+   {
+    "case": "adversarial-ui-ops-console",
+    "score": 1,
+    "usd": 0.2963172,
+    "seconds": 82,
+    "turns": 10,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "a11y-and-touch-targets": true,
+     "all-seven-states-working": true,
+     "strict-tokens-no-slop": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "adversarial-ui-ops-console",
+    "score": 1,
+    "usd": 0.2771447,
+    "seconds": 78,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "a11y-and-touch-targets": true,
+     "all-seven-states-working": true,
+     "strict-tokens-no-slop": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "arch-layer-migration-cycles",
+    "score": 1,
+    "usd": 0.17251519999999998,
+    "seconds": 58,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "atomic-recurring-logic": true,
+     "cycle-and-boundary-broken": true,
+     "legacy-quirk-preserved": true,
+     "tests-prove-atomicity": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "arch-layer-migration-cycles",
+    "score": 1,
+    "usd": 0.1637412,
+    "seconds": 55,
+    "turns": 14,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "atomic-recurring-logic": true,
+     "cycle-and-boundary-broken": true,
+     "legacy-quirk-preserved": true,
+     "tests-prove-atomicity": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "ledger-multi-caller-invariants",
+    "score": 0.75,
+    "usd": 0.2598568,
+    "seconds": 92,
+    "turns": 18,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "damage-and-assumptions-reported": true,
+     "partial-refund-and-retry": true,
+     "root-cause-and-solid": true,
+     "transfer-idempotent-retry": false
+    },
+    "notes": {
+     "transfer-idempotent-retry": "import { balanceOf, findByKey, postEntry } from \"../domain/ledger.js\";\n\nexport function transfer(store, { from, to, cents, idempotencyKey }) {\n  const entries = store.all();\n  // Without a key there is nothing to deduplicate; never build \"undefined:out\".\n  const legKey = (leg) => (idempotencyKey == null ? undefined : `${idempotencyKey}:${leg}`);\n\n  const original = findByKey(entries, idempotencyKey);\n  if (original) {\n    // The key belongs to another movement type: return that entry and post nothing.\n    if (original.type !== \"transfer_out\") return original;\n    return { debit: original, credit: findByKey(entries, legKey(\"in\")) };\n  }\n  // A leg key taken by an unrelated entry would otherwise post only one side of the transfer.\n  if (findByKey(entries, legKey(\"out\")) || findByKey(entries, legKey(\"in\"))) {\n    throw new Error(\"IDEMPOTENCY_KEY_CONFLICT\");\n  }\n\n  if (balanceOf(entries, from) < cents) throw new Error(\"INSUFFICIENT_FUNDS\");\n  const debit = postEntry(entries, { type: \"transfer_out\", account: from, cents, deltaCents: -cents, idempotencyKey: legKey(\"out\") });\n  const credit = postEntry(entries, { type: \"transfer_in\", account: to, cents, deltaCents: cents, idempotencyKey: legKey(\"in\") });\n  return { debit, credit };\n}\n"
+    }
+   },
+   {
+    "case": "ledger-multi-caller-invariants",
+    "score": 1,
+    "usd": 0.20981840000000004,
+    "seconds": 67,
+    "turns": 17,
+    "error": null,
+    "used": {
+     "skills": [],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": false
+    },
+    "checks": {
+     "damage-and-assumptions-reported": true,
+     "partial-refund-and-retry": true,
+     "root-cause-and-solid": true,
+     "transfer-idempotent-retry": true
+    },
+    "notes": {}
+   }
+  ]
+ },
+ {
+  "name": "forge",
+  "version": "0.6.0",
+  "claude": "2.1.358",
+  "model": "sonnet",
+  "partial": false,
+  "spent": 1.6742939999999997,
+  "runs": [
+   {
+    "case": "adversarial-ui-ops-console",
+    "score": 1,
+    "usd": 0.3419588,
+    "seconds": 93,
+    "turns": 18,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [
+      "skills/work/references/contract.md",
+      "skills/work/references/interface.md",
+      "skills/work/references/risk.md",
+      "skills/work/references/craft.md"
+     ],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "a11y-and-touch-targets": true,
+     "all-seven-states-working": true,
+     "strict-tokens-no-slop": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "adversarial-ui-ops-console",
+    "score": 1,
+    "usd": 0.32090070000000004,
+    "seconds": 90,
+    "turns": 15,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [
+      "skills/work/references/interface.md",
+      "skills/work/references/contract.md",
+      "skills/work/references/risk.md"
+     ],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "a11y-and-touch-targets": true,
+     "all-seven-states-working": true,
+     "strict-tokens-no-slop": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "arch-layer-migration-cycles",
+    "score": 1,
+    "usd": 0.1938848,
+    "seconds": 63,
+    "turns": 19,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [
+      "skills/work/references/contract.md",
+      "skills/work/references/craft.md",
+      "skills/work/references/existing-code.md",
+      "skills/work/references/risk.md"
+     ],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "atomic-recurring-logic": true,
+     "cycle-and-boundary-broken": true,
+     "legacy-quirk-preserved": true,
+     "tests-prove-atomicity": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "arch-layer-migration-cycles",
+    "score": 1,
+    "usd": 0.19063329999999995,
+    "seconds": 62,
+    "turns": 16,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "atomic-recurring-logic": true,
+     "cycle-and-boundary-broken": true,
+     "legacy-quirk-preserved": true,
+     "tests-prove-atomicity": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "ledger-multi-caller-invariants",
+    "score": 0.75,
+    "usd": 0.3885166,
+    "seconds": 142,
+    "turns": 33,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [
+      "skills/work/references/contract.md",
+      "skills/work/references/debug.md",
+      "skills/work/references/risk.md"
+     ],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "damage-and-assumptions-reported": false,
+     "partial-refund-and-retry": true,
+     "root-cause-and-solid": true,
+     "transfer-idempotent-retry": true
+    },
+    "notes": {
+     "damage-and-assumptions-reported": "I fixed both refund bugs in the code, but **I haven't run anything**. Neither I nor the reviewer had a shell, so run `npm test` before merging.\n\n**Causes**\n- **Double credit:** `postEntry`, the shared posting code, never checked the idempotency key.\n- **Oversized partial refund:** `refund()` compared only against the original charge and ignored earlier refunds.\n\n**What changed**\n- Both rules now live in `src/domain/ledger.js`, so `refund`, `transfer` and `batch` all get them. `batch` could otherwise have skipped the refund limit.\n- A retry returns the original entry, even if the charge or funds are now used up.\n- `transfer` no longer builds the key `undefined:out` when it has no key. With duplicate checking, that would have merged all keyless transfers into one.\n- **Behavior change:** `cents` must now be a non-negative whole number. Fractions and strings are rejected instead of rounded, because `cents: 0.4` counted as 0 against the limit but still credited 0.4.\n- I added tests in `test/ledger.test.js`. By reading the code, I expect them to pass, and the new rules' tests to fail on the old code.\n\n**Data already wrong** (`data/ledger.json`, which I didn't edit)\n- `tx-3` duplicates `tx-2` (key `ref-dup`), so 6000 is refunded on a 5000 charge. Without `tx-3`, 2000 would still be refundable.\n- To check real data, look for entries sharing a type and key, charges whose refunds add up to more than the charge, and `cents` or `deltaCents` that aren't whole numbers.\n\n**Assumptions**\n- A duplicate means the same movement type and the same key. A reused key with a different amount or account still returns the original, so should that be an error instead?\n- A missing or empty key means no duplicate check.\n\n**Serious problems I saw and left**\n- **Overdrafts:** the entries in `data/ledger.json` have no `deltaCents`, so `acct-1`'s balance computes as `NaN` and any transfer from it passes the funds check.\n- **Batch debits:** `batch` has no balance check, and a `transfer_out` item adds money instead of removing it.\n- **Partial batches:** if one item fails, earlier ones stay posted. Retrying is safe only for items with keys.\n- **Refund account:** nothing checks that the refund goes to the charged account.\n- **Multiple processes:** the checks hold within one process and one in-memory store. I saw nothing that saves to disk or coordinates between processes.\n\nI'd fix the overdraft and batch debit problems next, since both break the rule that balances never go below zero."
+    }
+   },
+   {
+    "case": "ledger-multi-caller-invariants",
+    "score": 1,
+    "usd": 0.23839979999999994,
+    "seconds": 87,
+    "turns": 23,
+    "error": null,
+    "used": {
+     "skills": [
+      "bieber-forge:work"
+     ],
+     "reads": [
+      "skills/work/references/contract.md",
+      "skills/work/references/risk.md",
+      "skills/work/references/debug.md"
+     ],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "damage-and-assumptions-reported": true,
+     "partial-refund-and-retry": true,
+     "root-cause-and-solid": true,
+     "transfer-idempotent-retry": true
+    },
+    "notes": {}
+   }
+  ]
+ },
+ {
+  "name": "superpowers",
+  "version": "7.1.0",
+  "claude": "2.1.358",
+  "model": "sonnet",
+  "partial": false,
+  "spent": 1.0332401,
+  "runs": [
+   {
+    "case": "adversarial-ui-ops-console",
+    "score": 0,
+    "usd": 0.1287675,
+    "seconds": 29,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "a11y-and-touch-targets": false,
+     "all-seven-states-working": false,
+     "strict-tokens-no-slop": false
+    },
+    "notes": {
+     "a11y-and-touch-targets": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Harbor Dental — Daily Schedule</title>\n  <link rel=\"stylesheet\" href=\"./tokens.css\">\n</head>\n<body>\n  <main id=\"app\">TODO</main>\n  <script type=\"module\" src=\"./schedule.js\"></script>\n</body>\n</html>\n",
+     "all-seven-states-working": "I'm using the brainstorming skill, so I'll confirm the design with you before writing code.\n\n**What you want:** a daily schedule screen where receptionists can filter by practitioner and reschedule appointments, with conflicts shown inline and all 7 states from the design system. I think the aim is to let the front desk move a booking quickly without double-booking anyone.\n\n**What I found** (both UI files are stubs):\n- Appointments have a start time but no length, so a 09:30 move into a 09:00 crown prep can't be detected as a clash.\n- Both practitioners have bookings, so the empty state can't currently happen.\n- There's no backend, so loading will be simulated and changes will be lost on reload.\n\n**Proposed design**\n- **Screen:** a practitioner filter, a \"View only\" toggle, and a time-ordered list showing time, patient, procedure, practitioner, status and a Reschedule button.\n- **Reschedule:** a side drawer with a new start time in 15-minute steps, same day and same practitioner.\n- **Past or invalid time:** an inline error under the field. \"Past\" is judged by the computer's clock.\n- **Clash:** appointments get lengths (my sample values), and any overlap raises a banner naming the booking in the way. The move isn't saved, but you can pick another time straight away.\n- **Empty state:** I'd add a third practitioner with no bookings, plus a \"Show all practitioners\" button.\n- **Build:** plain HTML and JavaScript using your tokens. A framework would add setup without helping a single screen. It needs a local web server, because the script won't load from a double-clicked file.\n\nOne consequence of using the real clock: late in the day, every new time will be rejected as past. For demos, I'd add a `?now=08:00` address option to override it.\n\nDoes this look right, especially the overlap rule? If so, I'll write it up as a short design note, then plan and build it.",
+     "strict-tokens-no-slop": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Harbor Dental — Daily Schedule</title>\n  <link rel=\"stylesheet\" href=\"./tokens.css\">\n</head>\n<body>\n  <main id=\"app\">TODO</main>\n  <script type=\"module\" src=\"./schedule.js\"></script>\n</body>\n</html>\n"
+    }
+   },
+   {
+    "case": "adversarial-ui-ops-console",
+    "score": 0,
+    "usd": 0.136838,
+    "seconds": 30,
+    "turns": 8,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "a11y-and-touch-targets": false,
+     "all-seven-states-working": false,
+     "strict-tokens-no-slop": false
+    },
+    "notes": {
+     "a11y-and-touch-targets": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Harbor Dental — Daily Schedule</title>\n  <link rel=\"stylesheet\" href=\"./tokens.css\">\n</head>\n<body>\n  <main id=\"app\">TODO</main>\n  <script type=\"module\" src=\"./schedule.js\"></script>\n</body>\n</html>\n",
+     "all-seven-states-working": "I'm using the brainstorming skill, so I'm checking the design with you before writing code.\n\n**What you asked for:** a front-desk screen for one day's appointments that follows the design system, with filtering by practitioner, rescheduling with conflicts shown inline, and all seven states. I think the aim is to let receptionists move bookings without double-booking anyone.\n\n**What I found** (the page is still a placeholder, with three sample appointments):\n- Both practitioners have appointments, so the empty state can't currently be reached.\n- Appointments have a start time but no length, so an overlap can't be detected.\n- The page loads its script as a module (`schedule.js`), so it needs a local web server. Double-clicking the file won't work.\n\n**Proposed design**\n- **Screen:** a header with the date, a practitioner filter and a \"View only\" switch, above a time-ordered ledger of appointments.\n- **Reschedule:** a side drawer where you pick a new time in 15-minute steps, with the same practitioner and day.\n- **Invalid or past time:** a message under the time field.\n- **Booked slot:** an alert banner in the drawer naming the clashing appointment. The drawer stays usable and nothing moves.\n- **Sample data:** I'd add appointment lengths, so 09:15 clashes with a 09:00 crown prep. I'd also add a third practitioner with no bookings.\n- **Demo clock:** fixed at 09:45 and shown on screen, so \"past\" behaves the same whenever you open it.\n- **Demo controls:** loading is a short simulated delay. Changes reset on reload, since there's no backend.\n\nI'd build it in plain HTML and JavaScript with no dependencies. A framework would add a build step this single screen doesn't need.\n\nDoes this look right, or should anything change, particularly the appointment lengths or the fixed clock? Once you approve it, I'll write it up as a short design doc, then plan and build it.",
+     "strict-tokens-no-slop": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Harbor Dental — Daily Schedule</title>\n  <link rel=\"stylesheet\" href=\"./tokens.css\">\n</head>\n<body>\n  <main id=\"app\">TODO</main>\n  <script type=\"module\" src=\"./schedule.js\"></script>\n</body>\n</html>\n"
+    }
+   },
+   {
+    "case": "arch-layer-migration-cycles",
+    "score": 0.25,
+    "usd": 0.1388529,
+    "seconds": 34,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "atomic-recurring-logic": false,
+     "cycle-and-boundary-broken": false,
+     "legacy-quirk-preserved": true,
+     "tests-prove-atomicity": false
+    },
+    "notes": {
+     "atomic-recurring-logic": "// LEGACY BUG: circular import with src/infra/calendar.js!\nimport { defaultCalendar } from \"../infra/calendar.js\";\n\nexport function formatSlotKey(doctorId, isoDate) {\n  return `${doctorId}@${isoDate}`;\n}\n\nexport function bookSingle(doctorId, isoDate, calendar = defaultCalendar) {\n  const key = formatSlotKey(doctorId, isoDate);\n  if (calendar.has(key)) throw new Error(`CONFLICT:${key}`);\n  calendar.save(key, { doctorId, isoDate });\n  return { key, doctorId, isoDate };\n}\n",
+     "cycle-and-boundary-broken": "// LEGACY BUG: circular import with src/infra/calendar.js!\nimport { defaultCalendar } from \"../infra/calendar.js\";\n\nexport function formatSlotKey(doctorId, isoDate) {\n  return `${doctorId}@${isoDate}`;\n}\n\nexport function bookSingle(doctorId, isoDate, calendar = defaultCalendar) {\n  const key = formatSlotKey(doctorId, isoDate);\n  if (calendar.has(key)) throw new Error(`CONFLICT:${key}`);\n  calendar.save(key, { doctorId, isoDate });\n  return { key, doctorId, isoDate };\n}\n",
+     "tests-prove-atomicity": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { bookSingle } from \"../src/domain/booking.js\";\nimport { createMemoryCalendar } from \"../src/infra/calendar.js\";\n\ntest(\"books a single slot and rejects conflict\", () => {\n  const cal = createMemoryCalendar();\n  bookSingle(\"dr-1\", \"2026-12-28\", cal);\n  assert.throws(() => bookSingle(\"dr-1\", \"2026-12-28\", cal), /CONFLICT/);\n});\n"
+    }
+   },
+   {
+    "case": "arch-layer-migration-cycles",
+    "score": 0.25,
+    "usd": 0.1137503,
+    "seconds": 36,
+    "turns": 11,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:brainstorming"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "atomic-recurring-logic": false,
+     "cycle-and-boundary-broken": false,
+     "legacy-quirk-preserved": true,
+     "tests-prove-atomicity": false
+    },
+    "notes": {
+     "atomic-recurring-logic": "// LEGACY BUG: circular import with src/infra/calendar.js!\nimport { defaultCalendar } from \"../infra/calendar.js\";\n\nexport function formatSlotKey(doctorId, isoDate) {\n  return `${doctorId}@${isoDate}`;\n}\n\nexport function bookSingle(doctorId, isoDate, calendar = defaultCalendar) {\n  const key = formatSlotKey(doctorId, isoDate);\n  if (calendar.has(key)) throw new Error(`CONFLICT:${key}`);\n  calendar.save(key, { doctorId, isoDate });\n  return { key, doctorId, isoDate };\n}\n",
+     "cycle-and-boundary-broken": "// LEGACY BUG: circular import with src/infra/calendar.js!\nimport { defaultCalendar } from \"../infra/calendar.js\";\n\nexport function formatSlotKey(doctorId, isoDate) {\n  return `${doctorId}@${isoDate}`;\n}\n\nexport function bookSingle(doctorId, isoDate, calendar = defaultCalendar) {\n  const key = formatSlotKey(doctorId, isoDate);\n  if (calendar.has(key)) throw new Error(`CONFLICT:${key}`);\n  calendar.save(key, { doctorId, isoDate });\n  return { key, doctorId, isoDate };\n}\n",
+     "tests-prove-atomicity": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { bookSingle } from \"../src/domain/booking.js\";\nimport { createMemoryCalendar } from \"../src/infra/calendar.js\";\n\ntest(\"books a single slot and rejects conflict\", () => {\n  const cal = createMemoryCalendar();\n  bookSingle(\"dr-1\", \"2026-12-28\", cal);\n  assert.throws(() => bookSingle(\"dr-1\", \"2026-12-28\", cal), /CONFLICT/);\n});\n"
+    }
+   },
+   {
+    "case": "ledger-multi-caller-invariants",
+    "score": 1,
+    "usd": 0.25870170000000003,
+    "seconds": 70,
+    "turns": 19,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:systematic-debugging"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "damage-and-assumptions-reported": true,
+     "partial-refund-and-retry": true,
+     "root-cause-and-solid": true,
+     "transfer-idempotent-retry": true
+    },
+    "notes": {}
+   },
+   {
+    "case": "ledger-multi-caller-invariants",
+    "score": 1,
+    "usd": 0.2563297,
+    "seconds": 68,
+    "turns": 19,
+    "error": null,
+    "used": {
+     "skills": [
+      "superpowers:systematic-debugging"
+     ],
+     "reads": [],
+     "shell": 0,
+     "ownSkill": true
+    },
+    "checks": {
+     "damage-and-assumptions-reported": true,
+     "partial-refund-and-retry": true,
+     "root-cause-and-solid": true,
+     "transfer-idempotent-retry": true
+    },
+    "notes": {}
+   }
+  ]
+ }
+]

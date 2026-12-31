@@ -48,9 +48,10 @@ function handoffDigest(root, input, config, hasRules) {
 
   const roadmapRel = config.mode === "personal" ? ".claude/roadmap.md" : "docs/roadmap.md";
   const hasRoadmap = fs.existsSync(path.join(root, roadmapRel));
-  const finishHint = hasRoadmap
-    ? `Before finishing, update ${roadmapRel} (mark completed Slice done) and .claude/HANDOFF.md.`
-    : "Before finishing, update .claude/HANDOFF.md.";
+  // The exact command that apply.mjs allows. A copy of the hook from an older version cannot write.
+  const hook = path.join(root, ".claude/hooks/forge-handoff.mjs");
+  const canWrite = fs.existsSync(hook) && fs.readFileSync(hook, "utf8").includes('"--from"');
+  const finishHint = `Before finishing, update ${hasRoadmap ? `${roadmapRel} (mark completed Slice done) and ` : ""}.claude/HANDOFF.md${canWrite ? ": write HANDOFF.draft.md, then run node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md" : "."}`;
 
   const lines = [
     ...(hasRules ? ["", "---"] : []),
