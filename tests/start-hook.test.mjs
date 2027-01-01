@@ -182,3 +182,19 @@ test("start hook: output is byte-identical across repeated calls for prompt-cach
   assert.equal(r1, r2);
   assert.doesNotMatch(r1, /2026-12-28 15:00/, "volatile Updated timestamp must never be injected into prefix");
 });
+
+test("start hook: open work files are named with their next step, within 1,000 bytes, and a quiet project costs nothing", () => {
+  const work = (n, status = "approved") => `# Task ${n}\nStatus: ${status}\n\n## Now\n- Do ${n} ${"x".repeat(400)}\n`;
+  const dir = project({ "a.js": "1\n", "docs/work/one.md": work(1) });
+  const extra = start(dir).additionalContext.slice(rules.length);
+  assert.match(extra, /^\n---\nOpen work in this project\.[^\n]*\n- docs\/work\/one\.md: Task 1 \(open\)\n {2}Next: Do 1 x/);
+  put(dir, Object.fromEntries([2, 3, 4, 5].map((n) => [`docs/work/${n}.md`, work(n)])));
+  put(dir, { ".claude/HANDOFF.md": `State: active\nSlice: S1\n\n## Exact Next Step\n\n- ${"y".repeat(300)}\n` });
+  const both = start(dir).additionalContext.slice(rules.length);
+  assert.match(both, /Active Bieber Forge handoff[\s\S]*Open work in this project/);
+  assert.ok(Buffer.byteLength(both) <= 1000, `${Buffer.byteLength(both)}`);
+  const quiet = project({ "docs/work/one.md": work(1, "done"), "docs/work/note.md": "# a note\n" });
+  assert.equal(start(quiet).additionalContext, rules);
+  put(dir, { ".claude/forge.json": '{"handoff": false}' });
+  assert.equal(start(dir).additionalContext, rules);
+});

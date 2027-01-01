@@ -2,11 +2,14 @@
 
 [FILL: One or two sentences: what it does, for whom, main technology.] Goal, scope and domain rules: [docs/project-brief.md](docs/project-brief.md).
 
-## Session boot & handoff
+## Start and stop
 
-1. If `.claude/HANDOFF.md` exists, read it first, check `git status` and recent commits, and resume from `Exact Next Step` instead of re-auditing the repository.
-2. Read the living docs below before changing architecture, UI, or delivery order.
-3. Before stopping or switching tools (Claude Code, Codex, Antigravity), update `.claude/HANDOFF.md` (`<= 80` lines) with current state, exact next step, check status, and any dead ends tried.
+Several people and AI tools work on this project, and none of them sees the chat of the others.
+
+1. **Start:** run `node .claude/hooks/forge-status.mjs`. It shows the open work, its next step, and who is working on it. If your task belongs to a file in `docs/work/`, read that file first and claim it: `node .claude/hooks/forge-status.mjs --claim <file>`.
+2. **Stop:** if something is unfinished, write the next step under `## Now` in its work file and commit it.
+3. **What you learn about this project goes into this repository,** not into the memory of your tool: a rule or a trap here, a decision or a domain rule in `docs/`.
+4. `docs/archive/` is history. Do not look for open work in it.
 
 ## Commands
 
@@ -15,7 +18,8 @@
 | `[FILL: install]` | Install |
 | `[FILL: run]` | Run locally at [FILL: address] |
 | `[FILL: one test]` | One test file |
-| `[FILL: check]` | Everything that must pass. A hook runs it when you stop |
+| `[FILL: check]` | Everything that must pass. Git runs it before a push |
+| `node .claude/hooks/forge-gate.mjs --install` | Once after cloning: git checks each commit and push |
 
 ## Rules agents often break
 
@@ -55,5 +59,6 @@ If a small task turns out to be a large one, stop and say so.
 
 ## Commits
 
+- A commit that the gate stops is not repaired with `--no-verify`. Read what it says. `--approve` is for a person, not for an agent.
 - Conventional Commits. No `Co-Authored-By` or "Generated with" lines, even if a skill's template has them.
 - Do not push to or merge into `[FILL: main branch]`.

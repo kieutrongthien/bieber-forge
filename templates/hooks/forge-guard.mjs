@@ -56,7 +56,8 @@ function hasRemotePipe(command) {
   return false;
 }
 
-function findSecretKind(text, { allowIgnore = true } = {}) {
+/** The kind of secret in a text, or null. Never the secret itself. */
+export function findSecretKind(text, { allowIgnore = true } = {}) {
   if (!text) return null;
   for (const line of String(text).split(/\r?\n/)) {
     if (!line || (allowIgnore && line.includes(IGNORE_MARKER))) continue;

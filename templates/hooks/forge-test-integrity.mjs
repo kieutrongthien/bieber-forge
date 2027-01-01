@@ -103,7 +103,7 @@ function unquoteGitPath(raw) {
 }
 
 /** Parses `git diff --no-prefix --unified=0` using exact hunk line counts so `+++`/`---` inside hunk bodies can never spoof headers or shift line numbers. */
-function parseUnifiedDiff(diffText) {
+export function parseUnifiedDiff(diffText) {
   const files = new Map();
   let cur = null;
   let pendingNew = false;
@@ -326,7 +326,7 @@ function inferRoot() {
 }
 
 /** Runs anti-reward-hacking diff integrity checks and optional diff-scoped mutation probing. */
-export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, maxMutants = null, env = {} } = {}) {
+export async function checkTestIntegrity(dir, { base = "HEAD", staged = false, mutate = false, maxMutants = null, env = {} } = {}) {
   const root = dir ? real(path.resolve(dir)) : inferRoot();
   const config = readConfig(root);
   if (config.error) return { status: "error", error: config.error, violations: [] };
@@ -348,7 +348,8 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
   const minKillRate = cfg.minKillRate ?? 0.5;
   const isIgnored = matcher(cfg.ignore ?? []);
 
-  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
+  const cached = staged ? ["--cached"] : []; // what a commit would hold, not what lies in the folder
+  const diffOut = git(root, ["-c", "core.quotePath=false", "diff", ...cached, "--no-renames", "--relative", "--no-prefix", "--unified=0", "--no-color", base, "--", "."]);
   if (diffOut === null) {
     return { status: "error", error: `git diff failed for base "${base}"`, violations: [] };
   }
@@ -356,7 +357,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
   const trackedSet = new Set(records.map((r) => r.file));
 
   // Also capture 0-byte deleted tracked files (which emit no ---/+++ hunks in unified diff).
-  const deletedOut = git(root, ["-c", "core.quotePath=false", "diff", "--no-renames", "--relative", "--name-only", "--diff-filter=D", "-z", base, "--", "."]);
+  const deletedOut = git(root, ["-c", "core.quotePath=false", "diff", ...cached, "--no-renames", "--relative", "--name-only", "--diff-filter=D", "-z", base, "--", "."]);
   if (deletedOut) {
     for (const rawDel of deletedOut.split("\0")) {
       if (!rawDel) continue;
@@ -368,7 +369,7 @@ export async function checkTestIntegrity(dir, { base = "HEAD", mutate = false, m
     }
   }
 
-  for (const rel of listUntrackedFiles(root)) {
+  for (const rel of staged ? [] : listUntrackedFiles(root)) {
     if (trackedSet.has(rel) || isIgnored(rel)) continue;
     const full = path.join(root, rel);
     let body;

@@ -9,6 +9,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { matcher } from "../templates/hooks/forge-common.mjs";
 import { validateRoadmapDag } from "./dag-lib.mjs";
+import { docsMap, planFolders } from "./docs-map.mjs";
 import { covered, envFiles, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 import { parseRoadmap } from "./roadmap-lib.mjs";
@@ -309,9 +310,21 @@ export function audit(dir) {
       ?? body.match(/^#\s+(?:Slice\s+)?([`*]*[A-Za-z0-9._-]+[`*]*)/mi)?.[1],
     );
     if (/^Status:\s*done\b/mi.test(body) || isSliceDone(sliceId)) {
-      add("warn", "work-file-stale", rel, "This work file belongs to completed work and can mislead later sessions.", "Move lasting decisions to architecture.md or project-brief.md and delete it.");
+      add("warn", "work-file-stale", rel, "This work file belongs to completed work and can mislead later sessions.", "Move lasting decisions to architecture.md or project-brief.md. Then move it to the archive, with one line about its result.");
     }
   }
+
+  const map = docsMap(dir, { files });
+  const plans = map.docs.filter((d) => d.kind === "plan");
+  const some = (list) => `${list.slice(0, 3).map((d) => `${d.file}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}${list.length > 3 ? `; and ${list.length - 3} more` : ""}`;
+  const folders = planFolders(map);
+  if (folders.length > 1) add("warn", "plan-scattered", null, `${plans.length} plans lie in ${folders.length} folders: ${folders.slice(0, 5).join(", ")}${folders.length > 5 ? ", ..." : ""}. Nobody can tell which of them are open.`, `Keep open ones in ${map.places.work}/ and finished ones in ${map.places.archive}/. scripts/docs-map.mjs suggests which is which.`);
+  const closed = plans.filter((d) => (d.status === "done" || d.status === "dropped") && d.openBoxes && !["done", "dropped"].includes(d.says));
+  if (closed.length) add("warn", "plan-done-but-open", closed[0].file, `${closed.length} plan(s) look finished but have ${closed.reduce((n, d) => n + d.openBoxes, 0)} open boxes, which an agent takes for work to do: ${some(closed)}.`, `Ask the user, then move them to ${map.places.archive}/ with one line about the result.`);
+  const unclear = plans.filter((d) => d.status === "unclear");
+  if (unclear.length) add("warn", "plan-status-unknown", unclear[0].file, `${unclear.length} plan(s) do not say whether they are open: ${some(unclear)}.`, "Ask the user. Write a Status line, or move them to the archive.");
+  const lost = map.entry.length ? map.docs.filter((d) => d.kind === "doc" && !d.reachable) : [];
+  if (lost.length) add("warn", "doc-unreachable", lost[0].file, `${lost.length} document(s) that no entry file leads to, so agents and newcomers do not find them: ${some(lost)}.`, `Link them from AGENTS.md or from a document it links, or move them to ${map.places.archive}/.`);
 
   const { servers: mcp, source: mcpSource } = activeMcpServers(dir, [
     [".claude/settings.local.json", settings[".claude/settings.local.json"]],

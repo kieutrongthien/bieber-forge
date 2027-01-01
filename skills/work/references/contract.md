@@ -17,10 +17,18 @@ Use this protocol for: any Slice from `docs/roadmap.md` (or `.claude/roadmap.md`
 ```
 # <Slice ID or task name>
 Status: draft | approved <date> | done
+Branch: <branch>
+Paths: src/auth/, tests/auth/
 Requirements: REQ-01, REQ-02
 
+## Asked
+> <the request in the original words, who, when>
+
 ## Why
-Two or three sentences: who needs it, what changes afterwards. Left out on purpose: ...
+Two or three sentences: who needs it, what changes afterwards.
+
+## Not wanted
+- <what was left out on purpose, or must not change>
 
 ## Acceptance checks
 - [ ] 1. [REQ-01] <do this> -> <see that>
@@ -32,23 +40,25 @@ Two or three sentences: who needs it, what changes afterwards. Left out on purpo
 - [ ] 1. <a vertical path that can be used> (checks 1, 2)
 
 ## Now
-<the exact next step and anything a new session would trip over>
+<the exact next step, what was tried and failed, and anything a new session would trip over>
 ```
 
-Keep it under 1–2 pages, no boilerplate code.
+Keep it under 1–2 pages, no boilerplate code. The file is read by other tools and people who were not in this chat: what they need stands in it, not in your memory. A git gate compares each commit with `Paths` and names what lies outside. If that file belongs to the work, add it to `Paths`. If nobody asked for it, leave it out.
 
 ## While you build & handoff discipline
 
-- To update `.claude/HANDOFF.md`, write `HANDOFF.draft.md`, then run `node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md`, alone and exactly like this. Inside `factory-loop.mjs`, leave it to the loop.
+- On starting, run `node .claude/hooks/forge-status.mjs --claim <work file>` if it exists. If it names another tool or session on the same work, stop and ask.
+- Keep `Now` true after each green sub-slice, when blocked, and after 2 failed attempts, and commit the file with the code. `forge-status.mjs` and the next session read it.
+- `.claude/HANDOFF.md` is for roadmap slices and milestones only. To update it, write `HANDOFF.draft.md`, then run `node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md`, alone and exactly like this. Inside `factory-loop.mjs`, leave it to the loop.
 - On starting a Slice: mark it `in_progress` in `roadmap.md` and update `.claude/HANDOFF.md`.
 - One vertical sub-slice at a time; never start the next while the check is red.
 - Tick an acceptance check only after seeing it work, noting what you saw. Never soften approved check text without asking the PO.
-- Update `.claude/HANDOFF.md` (`<= 80` lines) after each green sub-slice/commit, when blocked, or after 2 failed debug attempts (record **Dead Ends Tried** so tomorrow's session, Codex, or Antigravity never repeats them).
 - On Slice completion: move lasting decisions to `architecture.md` or `project-brief.md`, record new pattern exemplar paths in `architecture.md`, mark the Slice `done` in `roadmap.md`, delete `docs/work/<slice>.md`, and update `.claude/HANDOFF.md` to the next Slice (or `State: milestone_demo` / `idle`).
+- On completion of ad-hoc work: `Status: done`, move the file to `docs/archive/` (`.claude/archive/`), and write one line below the title about what became of it.
 
 ## Continuing in a new session or another agent
 
-Read `.claude/HANDOFF.md`, `git status`, and the last commits. Run the project's check before changing code—trust real check output over ticks. Resume at `Exact Next Step`.
+Run `node .claude/hooks/forge-status.mjs` (or read `docs/work/`, `.claude/HANDOFF.md`, `git status` and the last commits). Run the project's check before changing code—trust real check output over ticks. Resume at `Now`, or at `Exact Next Step` of an active handoff.
 
 ## Milestone PO Demo Gate
 

@@ -79,7 +79,7 @@ Write the instruction files as `references/setup.md` says. Edit existing files, 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protect-branch main \
   --check "<one command that proves the project works>" --check-ignore "*.md" \
   --format "ts,vue=npx prettier --write {file}" \
-  --ask "Edit(./src/payments/**)" --ask "Bash(<deploy command> *)"
+  --red "src/payments/**" --ask "Bash(<deploy command> *)"
 ```
 
 - Pass `--check` only with a command you ran in this session and saw pass. If the project's checks fail today, wire the part that passes and note the rest in the brief under known problems.
@@ -92,6 +92,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protec
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` Fix every error in files you wrote. Errors in files of the team go to the user as a list, with your advice. Do not change those files to make the audit quiet.
 2. If a check is wired: break one thing on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, and see exit code 2. Undo it, run again, and see exit code 0. Check with `git status` that nothing is left behind.
+   Then try the gate: stage a new file with a made-up key (`sk-ant-` and 24 random letters), run `node .claude/hooks/forge-gate.mjs --hook pre-commit`, see `[secret]`, and remove the file.
 3. Run each command you wrote into `AGENTS.md`, or mark it as not tried.
 
 Say plainly what you could not prove.
@@ -107,7 +108,8 @@ In a few lines, in Product Owner language: what now exists, what is enforced by 
 
 - Run `/bieber-forge:design` next to settle architecture, UI prototype (if any), and the Milestone/Slice roadmap.
 - Once the roadmap is approved, `bieber-forge:work` executes slices autonomously through each Milestone PO Demo (and starts by itself for ad-hoc tasks).
-- Run `/bieber-forge:handoff` before ending a session or switching to Codex or Antigravity (`.claude/HANDOFF.md` stays local and git-excluded in both modes).
+- `node .claude/hooks/forge-status.mjs` shows what is open, in every tool and in a plain terminal. Run `/bieber-forge:handoff` before you stop with something unfinished or switch to another tool or account.
+- Every new clone needs `node .claude/hooks/forge-gate.mjs --install` once.
 - `/bieber-forge:release` handles production readiness, releases, and incidents (user-invoked only); `/bieber-forge:learn` turns mistakes into permanent guards; `/bieber-forge:doctor` audits setup and factory drift.
 - Type `/run-skill-generator` once the project runs so Claude Code records how to start it.
 

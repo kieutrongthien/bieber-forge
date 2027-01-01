@@ -8,11 +8,7 @@
 //   fails          -> exit code 2: the agent gets the output and goes on working
 //   cannot check   -> the user is told. This hook never skips a check in silence
 // What was broken before the session is reported to the user, not handed to the agent.
-import { spawn, spawnSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fingerprint, git, locate, projectRoot, readConfig, readInput, say, stateStore, windows } from "./forge-common.mjs";
+import { fingerprint, git, locate, projectRoot, readConfig, readInput, runCheck, say, stateStore, windows } from "./forge-common.mjs";
 
 const TRIES = 3; // in a row, without a change by the agent
 const ROUNDS = 10; // in a row, whatever the agent changes
@@ -70,7 +66,7 @@ if (same && failing.over && failing.session === session) done(); // the user was
 
 const seconds = check.timeoutSeconds ?? 600;
 const command = (windows && check.windows) || check.command;
-const result = await run(command, seconds);
+const result = await runCheck(root, command, seconds);
 const after = fingerprint(root, place, check.ignore);
 
 if (result.code === 0) {
@@ -116,46 +112,3 @@ process.stderr.write(
   result.output,
 );
 process.exit(2);
-
-async function run(line, limitSeconds) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-run-"));
-  const files = ["out", "err"].map((n) => path.join(dir, n));
-  const handles = files.map((f) => fs.openSync(f, "w"));
-  // Output goes to files, so a process left behind by the check cannot keep this hook waiting.
-  const child = spawn(line, { cwd: root, shell: true, stdio: ["ignore", ...handles], detached: !windows, windowsHide: true, env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } });
-  const kill = (signal) => {
-    if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else try { process.kill(-child.pid, signal); } catch { /* already gone */ }
-  };
-  const clean = () => { try { handles.forEach((h) => fs.closeSync(h)); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); };
-  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { kill("SIGKILL"); clean(); process.exit(1); });
-
-  const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (code) => resolve(code ?? 1)); });
-  let timer;
-  const late = new Promise((resolve) => { timer = setTimeout(() => resolve("late"), limitSeconds * 1000); });
-  let code = await Promise.race([exit, late]);
-  clearTimeout(timer);
-  const timedOut = code === "late";
-  if (timedOut) {
-    kill("SIGTERM");
-    await Promise.race([exit, new Promise((r) => setTimeout(r, 2000))]);
-    kill("SIGKILL"); // the whole group, also what ignored the first signal
-    code = 1;
-  }
-  const output = ["output", "errors"].map((title, i) => section(title, files[i])).join("");
-  clean();
-  return { code, timedOut, output };
-}
-
-/** The end of a log, short enough for the agent to read all of it. */
-function section(title, file) {
-  const size = fs.statSync(file).size;
-  const length = Math.min(size, 6000);
-  const buffer = Buffer.alloc(length);
-  const h = fs.openSync(file, "r");
-  fs.readSync(h, buffer, 0, length, size - length);
-  fs.closeSync(h);
-  // eslint-disable-next-line no-control-regex
-  const lines = buffer.toString("utf8").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim().split("\n").slice(-60).map((l) => (l.length > 500 ? `${l.slice(0, 500)}...` : l));
-  return lines.join("").trim() ? `\n--- ${title}${size > length ? " (end)" : ""} ---\n${lines.join("\n")}\n` : "";
-}

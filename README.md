@@ -22,6 +22,8 @@ A coding agent can write a feature in minutes. What it cannot do is guess what t
 
 Bieber Forge does that step with you at the start, and keeps the work honest afterwards:
 
+- **One truth for every tool.** What is open, what was asked and what comes next stands in the repository. `forge-status` shows it in any AI tool and in a plain terminal.
+- **One gate for every tool.** Git itself stops secrets, weakened tests and broken pushes, and names changes that nobody asked for. Claude Code, Codex, Antigravity and people all pass it.
 - **Goal first.** No instructions or hooks are written while a question is open or the brief is not confirmed.
 - **Checks before code, proof after it.** Each piece of work starts with a few acceptance checks and ends with somebody having seen them work.
 - **Process follows risk.** A typo is just fixed. A payment change gets a plan you approve, and a second pair of eyes.
@@ -68,7 +70,7 @@ Then ask for features and fixes as usual. The text after the command is optional
 | `/bieber-forge:design` | After `init` (or before a major epic) | Produces `architecture.md` (SOLID, DRY, patterns), `design-system.md` + standalone HTML/CSS visual prototype (if UI), and `roadmap.md` traced to `REQ-xx` |
 | `/bieber-forge:holdout` | Optional before autonomous milestones | Authors hidden PO black-box acceptance scenarios (external `~/.bieber-forge/holdouts/` by default, or denied `--holdout-dir`) run blindly via `forge-holdout.mjs` |
 | `/bieber-forge:work` | For roadmap slices, features, bugs, refactors. Starts by itself, or type it | Runs approved roadmap slices autonomously through Milestone PO Demo (or run `node scripts/factory-loop.mjs --worktree --fallback codex` for isolated fresh-context sessions with Claude/Codex failover), enforces SOLID/UI craft, proves behavior, and runs independent review |
-| `/bieber-forge:handoff` | Before ending a session or switching to Codex / Antigravity (`handoff status` to inspect) | Saves a compact (`<= 80` lines), local git-excluded `.claude/HANDOFF.md` baton so the next session or tool resumes immediately |
+| `/bieber-forge:handoff` | Before you stop with something unfinished, or switch the tool or account (`handoff status` shows what is open) | Writes the next step into the work file in `docs/work/`, where every tool and person finds it |
 | `/bieber-forge:release` | To release, or when production is broken | Runs a 5-part Production Readiness Gate (including `forge-arch.mjs` and `forge-holdout.mjs --all`) with PO Go/No-Go and tested rollback, or stops production harm first |
 | `/bieber-forge:learn` | When the agent makes a mistake it should never repeat (`--from-loop` for telemetry) | Finds the cause (or recurring Ralph Loop failures via `loop-report.mjs`) and turns it into the strongest deterministic guard (test, `forge-arch` boundary rule, deny rule, ADR) |
 | `/bieber-forge:doctor` | Now and then, and after a model upgrade | Audits dead references, stale handoffs, unmapped `REQ-xx` requirements, unlinked factory docs, unprotected holdouts, MCP/rules context bloat, prompt-cache busters, missing checks, competing plugins, and readable secrets |
@@ -83,7 +85,7 @@ Only `work` can start by itself. The others run when you type them. Without any 
 | Medium | A feature or bug in one part | Two to five acceptance checks in the chat, build, use the result like its user does |
 | Large or risky | Several parts, a vague request, money, login, personal data | One file in `docs/work/` with checks, decisions and slices. Approved roadmap slices run autonomously through the Milestone PO Demo Gate; ad-hoc large tasks wait for PO approval. Build slice by slice, prove, one independent 5-dimension review |
 
-The work file plus `.claude/HANDOFF.md` lets a later session, Codex, or Antigravity continue without your explaining it again. The reasons for this method, with sources, are in [docs/design.md](docs/design.md).
+The work file lets a later session, another tool or another person continue without your explaining it again. The reasons for this method, with sources, are in [docs/design.md](docs/design.md).
 
 ## What `init` and `design` do
 
@@ -107,9 +109,10 @@ It asks for PO approval when the brief is complete, before wiring the setup, and
 | `docs/architecture.md` | System boundaries (SOLID), pragmatic DRY rules, Design Patterns with exemplar paths, ADRs |
 | `docs/design-system.md` | Domain-fit aesthetic direction, semantic tokens, Anti-AI-Slop ban list, 7 states, PO prototype status (UI projects) |
 | `docs/roadmap.md` | Milestones (`M0` brownfield stabilization -> `M1` MVP -> Launch) split into vertical Slices traced to `REQ-xx` |
-| `.claude/HANDOFF.md` | Compact (`<= 80` lines), local git-excluded baton read by Claude Code, Codex, and Antigravity |
+| `.claude/HANDOFF.md` | State of the current milestone on this computer, not in git |
+| The git hooks of your clone | The gate before a commit and a push, beside hooks that are there already |
 | `AGENTS.md`, `CLAUDE.md` | Universal cross-tool boot protocol, living doc map, and task-size process |
-| `docs/work/` | One contract per large/roadmap Slice while in flight (deleted when `done`) |
+| `docs/work/`, `docs/archive/` | Unfinished work, one file each with the request in its original words. Finished work moves to the archive |
 | `.claude/skills/`, `.claude/rules/` | Project procedures and path-scoped rules |
 | `.claude/settings.json`, `.claude/hooks/`, `.claude/forge.json` | Permission rules (including hardened repo holdout denies), check hook, format hook, architecture fitness runner (`forge-arch.mjs`), blind holdout runner (`forge-holdout.mjs`), and non-blocking `PreCompact` handoff snapshot |
 
@@ -132,7 +135,8 @@ Known limits:
 - The interview, `work`, `release`, and `factory-loop.mjs` have not yet been validated end-to-end on a real production project.
 - Measured on Haiku 5.5 (34 small tasks) and Sonnet (3 hard factory cases + 2-session continuity chain); not yet benchmarked on Opus, or on full multi-slice autonomous loops (v0.7/v0.8 additions still need comparative benchmarks).
 - Permission rules, `forge-guard.mjs`, and external holdouts are guardrails against accidental slips and overfitting—not OS-level security sandboxes. Protect `main` on the server and use OS/container sandboxing for adversarial isolation.
-- The check hook is only as good as the check command of the project, and it works only in Claude Code. For people with other tools, CI is the guard.
+- The check is only as good as the check command of the project. For other tools than Claude Code it runs at the push and in CI, not while the agent works.
+- The gate can be skipped with `git commit --no-verify`. Only its step in CI catches that.
 
 ## Contributing
 

@@ -46,7 +46,7 @@ Read these numbers with care. Most tests are small, some were run on other tools
 | --- | --- | --- |
 | Every session: the rules, and names and descriptions of `work` and `reviewer` | 600 | 572 |
 | Medium work: `work` and its largest single reference, without `contract` | 1,500 | 1,454 |
-| Large work: `work` and all references | 6,000 | 3,722 |
+| Large work: `work` and all references | 6,000 | 3,941 |
 
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
@@ -172,7 +172,13 @@ Version 0.1 installed other plugins. Now:
 | --- | --- |
 | `work` starts by itself, the other skills do not | A method that must be typed each time is forgotten. The rest is rare or has effects outside the session |
 | One work file, not spec, plan and tasks | One place to read, approve and update. Most spec files in public repositories [were never updated](https://www.brokenrobot.xyz/blog/spec-driven-development-promised-benefits-measured-costs/) after their first commit |
-| The work file is deleted in the end | A plan that nobody updates misleads the next session. Lasting decisions go to the brief |
+| Finished work moves to `docs/archive/`, with one line about its result | A plan that nobody updates misleads the next session. This repository had six finished plans with 208 open boxes. It is not deleted, because the request in its original words is worth keeping. Files of roadmap slices are deleted: the roadmap says what was done |
+| `Now` in the work file is the one place for the next step of ad-hoc work | It stood in three places, and the handoff is not in git, so another computer or person never saw it. The loop keeps `HANDOFF.md`, because its state belongs to one computer |
+| The status is computed, not written | A status page that somebody has to update is wrong sooner or later |
+| The guard for every tool sits in git and CI | Hooks of Claude Code see nothing of a change made with another tool. All of them commit |
+| The gate stops four things and warns about the rest | A gate that is in the way gets switched off. Whether a file belongs to a request is a guess, so it only warns until real use shows few false alarms |
+| The gate lets a commit through when it cannot run, and says so | Nobody should be locked out of their own repository by a fault of ours. CI fails in that case |
+| Another worktree or tool is warned about claimed work, a person in the same folder is not | The person looks at the work of their own agent |
 | `release` cannot be started by the agent | It has effects that others see |
 | Hooks are copied into the project | Teammates and CI do not need the plugin |
 | Plain Node.js, no dependencies | One language on Linux, macOS and Windows, nothing to install or update |

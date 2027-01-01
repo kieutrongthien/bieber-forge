@@ -9,6 +9,7 @@ Fork or clone the repository, change these files, and install from your copy.
 | How facts are divided between hooks, instructions and skills | [skills/init/references/setup.md](../skills/init/references/setup.md) |
 | Architecture (SOLID/DRY/patterns), anti-AI-slop UI craft, and roadmapping | [skills/design/SKILL.md](../skills/design/SKILL.md) and its [references](../skills/design/references/) |
 | How work is sized, built, crafted, and proven | [skills/work/SKILL.md](../skills/work/SKILL.md) and its [references](../skills/work/references/) |
+| What counts as open work, and what the gate stops | [templates/hooks/forge-work.mjs](../templates/hooks/forge-work.mjs), [forge-status.mjs](../templates/hooks/forge-status.mjs) and [forge-gate.mjs](../templates/hooks/forge-gate.mjs) |
 | Cross-session and cross-tool handoff baton | [skills/handoff/SKILL.md](../skills/handoff/SKILL.md) and [templates/hooks/forge-handoff.mjs](../templates/hooks/forge-handoff.mjs) |
 | Hidden PO holdouts & blind verification runner | [skills/holdout/SKILL.md](../skills/holdout/SKILL.md), [templates/hooks/forge-holdout.mjs](../templates/hooks/forge-holdout.mjs), and [scripts/holdout-admin.mjs](../scripts/holdout-admin.mjs) |
 | Deterministic architecture, security, test integrity & UI gates | `"arch"`, `"guard"`, `"testIntegrity"`, `"ui"` in `.claude/forge.json` and [templates/hooks/](../templates/hooks/) |
@@ -25,7 +26,10 @@ Fork or clone the repository, change these files, and install from your copy.
 Most changes belong in the project, not in the plugin. `AGENTS.md` and the project brief win over the skill `work`:
 
 - Other risk areas or sizes: the section "Process by task size" in `AGENTS.md`
-- Another home for work files: name the folder in `AGENTS.md`
+- Another home for unfinished and finished work: `"docs": { "work": "plans/open", "archive": "plans/done" }` in `.claude/forge.json`, and the same folders in `AGENTS.md`
+- The gate that git runs: off with `apply.mjs --gate off`. Files where each change needs a person's yes: `apply.mjs --red "src/payments/**"`, or `"redZone"` in `.claude/forge.json`. Made-up keys in tests: `forge-guard-ignore` on the line, or `"guard": { "allowPaths": [...] }`
+- The gate in CI, after the step that installs the project: `node .claude/hooks/forge-gate.mjs --ci`. On GitHub the checkout needs `fetch-depth: 0`
+- A main branch with another name: `"mainBranch": "production"` in `.claude/forge.json`
 - No rules at the start of a session: `"rules": false` in `.claude/forge.json`, or in `.claude/forge.local.json` for you alone. On one machine: the environment variable `BIEBER_FORGE=off`
 - No automatic handoff digest or `PreCompact` snapshot: `"handoff": false` in `.claude/forge.json` (or `apply.mjs --handoff off`)
 - Hidden holdout storage: external `~/.bieber-forge/holdouts/<project-id>/` by default (override root with `BIEBER_FORGE_HOLDOUT_HOME`), team-shared repo mode via `apply.mjs --holdout-dir .forge-holdouts`, or disable via `"holdout": false` (`apply.mjs --holdout off`)

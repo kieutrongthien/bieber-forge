@@ -12,6 +12,8 @@
 //     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
 //     --handoff on|off                enable or disable PreCompact snapshot and SessionStart handoff digest
 //     --guard on|off                  enable or disable PreToolUse security guard (default: on)
+//     --gate on|off                   the gate that git runs before a commit and a push, for every tool (default: on)
+//     --red "<pattern>"               files where each change needs the yes of a person. Repeatable
 //     --holdout external|off          configure external holdout scenarios (default) or disable them
 //     --holdout-dir <path>            opt-in repo holdout folder (e.g. .forge-holdouts), guarded by deny rules
 //     --arch <file.json>              architecture rules for forge-arch, written to "arch"
@@ -28,9 +30,10 @@ import { parseArgs } from "node:util";
 import { ignored } from "./audit.mjs";
 import { covered, envFiles } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
+import { installGate } from "../templates/hooks/forge-gate.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs", "forge-work.mjs", "forge-status.mjs", "forge-gate.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -105,7 +108,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      arch: text, ui: text, handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -150,6 +153,13 @@ main(() => {
     else if (personal && before.shared?.guard === false) { if (!forge.guard || typeof forge.guard !== "object") forge.guard = true; }
     else if (forge.guard === false) delete forge.guard;
   }
+  if (v.gate !== undefined) {
+    if (!["on", "off"].includes(v.gate)) throw new Error("--gate must be on or off");
+    if (v.gate === "off") forge.gate = false;
+    else if (personal && before.shared?.gate === false) forge.gate = true;
+    else delete forge.gate;
+  }
+  if (v.red.length) forge.redZone = [...new Set([...(forge.redZone ?? (personal ? before.shared?.redZone : null) ?? []), ...v.red])];
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
     if (v.holdout === "off") forge.holdout = false;
@@ -201,7 +211,7 @@ main(() => {
     addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
     // One exact command, so that a session can keep the handoff up to date without a question.
     if (active.handoff !== false) addRules(settings, "allow", ["Bash", "PowerShell"].map((t) => `${t}(node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md)`));
-    addRules(settings, "ask", v.ask);
+    addRules(settings, "ask", [...v.ask, ...v.red.map((p) => `Edit(./${p.replace(/^\.?\//, "")})`)]);
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
   }
   // 3. Write.
@@ -226,6 +236,11 @@ main(() => {
     if (personal && git(dir, "ls-files", "--error-unmatch", "--", rel) !== null) continue; // the team's copy
     write(rel, readText(path.join(TEMPLATES, f)));
   }
+  if (!v.prepare && hidden !== null) {
+    const gate = installGate(dir, { remove: active.gate === false, dry, personal });
+    report.push(...gate.files.filter((f) => active.gate !== false || f.change !== "same"));
+    if (active.gate !== false) warnings.push(...gate.warnings);
+  }
   if (v.gemini && !v.prepare) {
     const geminiPath = path.join(dir, "GEMINI.md");
     const agentsPath = path.join(dir, "AGENTS.md");
@@ -242,7 +257,7 @@ main(() => {
   }
 
   if (!personal && hidden !== null && !dry) {
-    const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && ignored(dir, r.file)).map((r) => r.file);
+    const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && !r.file.startsWith(".git/") && ignored(dir, r.file)).map((r) => r.file);
     if (lost.length) warnings.push(`git ignores ${lost.join(", ")}, so teammates do not get them. Allow them in .gitignore, for example with "!.claude/hooks/".`);
     if (exists(dir, LOCAL) && !ignored(dir, LOCAL)) warnings.push(`${LOCAL} is personal. Add it to .gitignore.`);
     const handoffIgnore = git(dir, "-c", "core.quotePath=false", "check-ignore", "-v", "--", ".claude/HANDOFF.md") ?? "";

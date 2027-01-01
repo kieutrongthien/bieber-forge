@@ -7,6 +7,20 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 ### Changed
 
 - New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
+- The next step of ad-hoc work stands in the `Now` section of its work file, which is in git. `.claude/HANDOFF.md` is for roadmap slices and milestones. Work files also hold the request in its original words, what is not wanted, and the paths they may change. Finished work moves to `docs/archive/` instead of being deleted.
+- `/bieber-forge:handoff` writes into the work file, and `handoff status` shows all open work.
+
+### Added
+
+- **The gate (`forge-gate.mjs`):** `apply.mjs` adds it to the git hooks of the clone, beside hooks that are there, so it holds for Claude Code, Codex, Antigravity and people alike. A commit is stopped by secrets, weakened tests, and a red zone (`--red`) without a person's yes. It warns about files outside the agreed work, files another session works on, and large changes nobody wrote down. A push runs the project's check. `--ci` does all of it in CI. Every clone needs `--install` once. `--gate off` leaves it out.
+- **`forge-status.mjs`:** what is open, the next step, who works on it, branches that are not merged, the last check, and what contradicts the rest, in at most 400 tokens. Sessions start with the open work, if there is any.
+- **Claims:** a session says that it works on a work file, and every other tool and worktree on the computer sees it.
+- **`scripts/docs-map.mjs`** lists all documents, whether anything leads to them, and what probably became of each plan. New audit findings: `plan-scattered`, `plan-done-but-open`, `plan-status-unknown`, `doc-unreachable`.
+- `"docs"` and `"mainBranch"` in `.claude/forge.json`, for projects with an order of their own.
+
+### Fixed
+
+- The repo map of a Java, Kotlin or PHP project took a minute for 5,000 files and now takes less than a second. Copied libraries and minified files no longer stand at its top.
 
 ### Fixed after the same project was built a second time
 

@@ -4,11 +4,12 @@
 // SessionStart: puts rules.md into the session. A skill has to be chosen by the model, and small models rarely do.
 // This text is simply there. Switched off for one machine with BIEBER_FORGE=off, and for one project with
 // "rules": false in .claude/forge.json or forge.local.json. Independently, when an active .claude/HANDOFF.md
-// exists, appends a compact digest (<= 1,000 bytes) unless "handoff": false. Whatever goes wrong here must not disturb a session.
+// exists, or unfinished work in docs/work/, appends a compact digest (<= 1,000 bytes) unless "handoff": false. Whatever goes wrong here must not disturb a session.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { locate, projectRoot, readConfig, readInput, snapshotStore } from "../templates/hooks/forge-common.mjs";
+import { openWork } from "../templates/hooks/forge-status.mjs";
 
 const MAX_HANDOFF_BYTES = 1000;
 const MAX_SECTION_CHARS = 220;
@@ -99,6 +100,12 @@ try {
     let digest = "";
     if (config.handoff !== false) {
       try { digest = handoffDigest(root, input, config, Boolean(rules)); } catch { /* continue without digest */ }
+      try {
+        const lead = digest ? "\n" : rules ? "\n---\n" : "";
+        const room = MAX_HANDOFF_BYTES - Buffer.byteLength(digest + lead, "utf8");
+        const open = room > 200 ? openWork(root, { max: room }) : "";
+        if (open) digest += lead + open;
+      } catch { /* continue without the list of open work */ }
     }
     const additionalContext = rules + digest;
     if (additionalContext.trim()) {

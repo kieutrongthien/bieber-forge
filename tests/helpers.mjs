@@ -39,7 +39,8 @@ export function put(dir, files) {
   }
 }
 
-export const commit = (dir) => { git(dir, "add", "-A"); git(dir, "commit", "-qm", "x", "--allow-empty"); };
+/** Prepares a test. The gate that apply.mjs installs has its own tests, which commit for real. */
+export const commit = (dir) => { git(dir, "add", "-A"); git(dir, "commit", "-qnm", "x", "--allow-empty"); };
 
 export function project(files = {}, { repo = true } = {}) {
   const dir = temp();

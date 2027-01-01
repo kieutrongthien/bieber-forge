@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Bieber Kieu
 //
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
-// Shared by forge-check.mjs, forge-format.mjs, forge-handoff.mjs and forge-holdout.mjs.
-import { spawnSync } from "node:child_process";
+// Shared by the other files in this folder.
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -187,6 +187,65 @@ export function stateStore(root, place, suffix = ".json") {
       write(state);
     },
   };
+}
+
+/** Git tells a hook which repository it is in. A check that uses git in other folders must not inherit that. */
+const withoutGit = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_(DIR|INDEX_FILE|WORK_TREE|PREFIX|COMMON_DIR|OBJECT_DIRECTORY|QUARANTINE_PATH)$/.test(k)));
+
+/** Runs the check command of a project and returns the end of its output. */
+export async function runCheck(root, line, limitSeconds) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-run-"));
+  const files = ["out", "err"].map((n) => path.join(dir, n));
+  const handles = files.map((f) => fs.openSync(f, "w"));
+  // Output goes to files, so a process left behind by the check cannot keep this hook waiting.
+  const child = spawn(line, { cwd: root, shell: true, stdio: ["ignore", ...handles], detached: !windows, windowsHide: true, env: { ...withoutGit(process.env), NO_COLOR: "1", FORCE_COLOR: "0" } });
+  const kill = (signal) => {
+    if (windows) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+    else try { process.kill(-child.pid, signal); } catch { /* already gone */ }
+  };
+  const clean = () => { try { handles.forEach((h) => fs.closeSync(h)); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); };
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { kill("SIGKILL"); clean(); process.exit(1); });
+
+  const exit = new Promise((resolve) => { child.on("error", () => resolve(127)); child.on("exit", (code) => resolve(code ?? 1)); });
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve("late"), limitSeconds * 1000); });
+  let code = await Promise.race([exit, late]);
+  clearTimeout(timer);
+  const timedOut = code === "late";
+  if (timedOut) {
+    kill("SIGTERM");
+    await Promise.race([exit, new Promise((r) => setTimeout(r, 2000))]);
+    kill("SIGKILL"); // the whole group, also what ignored the first signal
+    code = 1;
+  }
+  const output = ["output", "errors"].map((title, i) => section(title, files[i])).join("");
+  clean();
+  return { code, timedOut, output };
+}
+
+/** The end of a log, short enough for the agent to read all of it. */
+function section(title, file) {
+  const size = fs.statSync(file).size;
+  const length = Math.min(size, 6000);
+  const buffer = Buffer.alloc(length);
+  const h = fs.openSync(file, "r");
+  fs.readSync(h, buffer, 0, length, size - length);
+  fs.closeSync(h);
+  // eslint-disable-next-line no-control-regex
+  const lines = buffer.toString("utf8").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim().split("\n").slice(-60).map((l) => (l.length > 500 ? `${l.slice(0, 500)}...` : l));
+  return lines.join("").trim() ? `\n--- ${title}${size > length ? " (end)" : ""} ---\n${lines.join("\n")}\n` : "";
+}
+
+/** What the last run of the project check says about the files as they are now: pass, fail, unchecked, unknown, none or disabled. */
+export function checkState(root, place, config) {
+  if (config.check === false) return "disabled";
+  if (!config.check?.command) return "none";
+  const state = stateStore(root, place).read();
+  const now = fingerprint(root, place, config.check.ignore);
+  if (now.error) return "unknown";
+  if (state.passed?.includes(now.id)) return "pass";
+  if (state.failing && (state.failing.before === now.id || state.failing.after === now.id)) return "fail";
+  return state.passed?.length || state.failing ? "unchecked" : "unknown";
 }
 
 /** Mechanical handoff snapshot written on PreCompact and read by SessionStart(compact). */
