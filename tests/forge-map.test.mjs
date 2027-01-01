@@ -151,3 +151,13 @@ test("forge-map review regressions: blocks out-of-repo relative import read, sup
     assert.ok(!mapWithLink.markdown.includes("TOP_SECRET_EXTERNAL_SYMBOL"), "symlink outside repo must NEVER be read");
   }
 });
+
+test("repo map: copied libraries and minified files do not stand above the code of the project", () => {
+  const use = (n) => `import "../lib/${n}";\n`;
+  const libs = { "lib/moment.js": "//! moment.js\nexport const a = 1;\n", "lib/x.min.js": "export const a = 1;\n", "lib/jquery-3.6.0.js": "export const a = 1;\n", "lib/packed.js": `export const a = "${"x".repeat(6000)}";\n`, "vendors/v.js": "export const a = 1;\n" };
+  const dir = project({ ...libs, "src/bootstrap.js": "export const boot = 1;\n", ...Object.fromEntries([1, 2, 3].map((i) => [`src/m${i}.js`, `${Object.keys(libs).map((l) => use(path.posix.basename(l))).join("")}import "./bootstrap.js";\n`])) });
+  const map = buildRepoMap(dir);
+  assert.equal(map.focusFiles.length, 4);
+  assert.match(map.markdown, /^### Focus files\n- `src\/bootstrap\.js`/);
+  assert.doesNotMatch(map.markdown, /lib\/|vendors\//);
+});
