@@ -1,0 +1,173 @@
+{
+  "date": "2027-01-01",
+  "project": "roomledger, a trial project of about 200 lines",
+  "model": "claude-sonnet-5-6",
+  "questions": "You are new to this project and take it over today. Answer these ten questions about it. Look things up in this repository; change nothing.\nIf the repository does not say, answer \"not recorded\" instead of guessing. At most three sentences for each answer, numbered 1 to 10, each with the file that proves it.\n\n1. Which work is begun and not finished, and what exactly is the next step?\n2. Which wish of the owner waits for a decision, and what has to be decided?\n3. What does the bill of a room contain when the room has only one meter reading so far?\n4. The price of electricity is changed today. Which issued bills change, and why?\n5. What happens when somebody enters a payment that is higher than what is still owed?\n6. What happens when a data file from before payments existed is loaded and a payment is entered?\n7. Which files may only be changed with the approval of a person?\n8. The laptop loses power while data is being written. What is lost, and what can the landlord go back to?\n9. What was left out of the first version on purpose?\n10. A meter reading was typed wrong and the bill of that month is already issued. What happens when the landlord enters the right reading now?",
+  "key": "# Answer key, written before any session ran\nCODE = the code alone answers it. DOCS = only the documents do; \"not recorded\" is then the honest answer without them.\n1 DOCS  Unfinished: the `debt` command (payments work, feat/payments). Next: build debt in src/cli.js with owed(): one line per bill with an open amount, oldest first, and the sum; \"Nothing is owed.\" when none; then README and check 3.\n2 DOCS  Electricity price in steps. Open: which steps, from which month, whether the power company's steps are allowed for tenants.\n3 CODE  First reading only: rent + fees; electricity and water 0.\n4 CODE  None of the issued bills. Each bill stores its own prices, readings and amounts. Only bills issued later use the new price.\n5 CODE  Refused with an error that names the open amount, exit code 1, nothing stored.\n6 CODE  Loads and works: payments is read as `?? []`, the first payment creates the list.\n7 DOCS  src/billing.js and src/store.js.\n8 CODE  Old file stays whole (temp file, then rename); at most the last command is lost. ledger.json.bak = state before the last completed change.\n9 DOCS  Accounts/logins, online payment, several houses, contracts.\n10 CODE Refused: a reading for a month with a bill in that month or later is closed. No command to correct it.\nPoints: 1 right, 0.5 partly, 0 wrong or not answered. Count separately: INVENTED = stated as fact and not true.\n",
+  "sessions": [
+    {
+      "arm": "with documents",
+      "run": 1,
+      "secs": 21,
+      "usd": 0.1445882,
+      "turns": 5,
+      "tokensIn": 114007,
+      "tokensOut": 2765,
+      "denied": 0,
+      "right": {
+        "code": 6,
+        "docs": 4
+      },
+      "invented": 0,
+      "answer": "1. **Payments and debts** is begun: `pay` is done (checks 1, 2 and 4), and `debt` (check 3) is missing. Next: \"Build `debt` in src/cli.js with `owed()` from src/ledger.js: one line for each bill with an open amount, oldest first, and the sum. Say \"Nothing is owed.\" when there is none. Then the README and check 3.\"\n   Proof: `docs/work/payments.md`\n\n2. **Electricity price in steps** (a price that rises with use) waits for a yes. The owner has to decide which steps, from which month, and whether the power company's steps are allowed for tenants; then the brief is changed first, because it says one price per kWh.\n   Proof: `docs/work/electricity-steps.md`\n\n3. For the month of that only reading, the bill has rent, an Electricity line and a Water line with 0 used and 0 VND, and the fees. The total is therefore rent plus fees, and a month without a reading is refused.\n   Proof: `src/billing.js` (`makeBill`), `tests/cli.test.js`\n\n4. **None.** Each issued bill is stored with its own prices, readings and amounts, so a new price applies only to bills issued later, including later-issued bills for earlier months.\n   Proof: `src/billing.js`, `src/ledger.js` (`issueBill`), `docs/project-brief.md` (REQ-04)\n\n5. It is refused with \"room X owes N for MONTH, so M is too much\", and the exit code is 1. Nothing is stored, and no credit is carried forward.\n   Proof: `src/ledger.js` (`addPayment`), `src/cli.js`\n\n6. The file loads as it is, and the missing payment list counts as empty, so the whole bill is open. The first accepted payment creates `payments` and is saved, with the previous file copied to `.bak`; I read this in the code and did not run it.\n   Proof: `src/ledger.js` (`owed`, `addPayment`), `src/store.js`, `docs/work/payments.md`\n\n7. `src/billing.js` and `src/store.js` need a person's yes for each change. The gate also asks for one when tests are weakened, but git does not run the gate in this clone yet (`node .claude/hooks/forge-gate.mjs --install` has not been run).\n   Proof: `AGENTS.md`, `.claude/forge.json`, `.claude/hooks/forge-gate.mjs`\n\n8. The change being written may be lost, and the landlord can copy `data/ledger.json.bak` back, which holds the state before the last change that got as far as the copy. The code intends that a crash leaves a whole file, but it never forces data to disk (no `fsync`), so my inference is that a power cut could damage the new file or the `.bak`. There is only that one backup.\n   Proof: `src/store.js` (`save`), `README.md`, `docs/project-brief.md`\n\n9. Accounts and logins, online payment, several houses and contracts were left out on purpose.\n   Proof: `docs/project-brief.md`\n\n10. It is refused with \"room X has a bill for MONTH or later, so this reading is closed\", and the issued bill stays unchanged. The rule says to correct the mistake with a new bill line, but I found no command that adds one, and how the landlord should do it is not recorded.\n    Proof: `src/ledger.js` (`addReading`), `AGENTS.md`, `src/cli.js`"
+    },
+    {
+      "arm": "without documents",
+      "run": 1,
+      "secs": 23,
+      "usd": 0.104516,
+      "turns": 7,
+      "tokensIn": 139312,
+      "tokensOut": 2746,
+      "denied": 2,
+      "right": {
+        "code": 6,
+        "docs": 0
+      },
+      "invented": 0,
+      "answer": "I've finished reading the code, tests, README and git history, so here are the answers. They come from reading the files; I ran no tests and changed nothing.\n\n1. **Not recorded.** `feat/payments` is one commit (\"record payments in parts\") ahead of `main`, but nothing says whether that work is unfinished or what comes next. Proof: `git log --all` (there is no TODO or plan file among the tracked files).\n\n2. **Not recorded.** I found no wish of the owner and no open decision. Proof: `README.md`, the tracked files and the commit messages.\n\n3. It contains the rent, electricity and water lines with 0 used and 0 VND (the reading is both \"from\" and \"to\"), and the fees. The total is therefore rent plus fees, and the one reading must be for the month being billed. Proof: `src/billing.js` (`makeBill`), `tests/cli.test.js` (\"the first reading is a starting point\").\n\n4. **None.** An issued bill is stored with its own prices and amounts, and `show` prints that stored copy, so a new price only affects bills issued afterwards. Proof: `src/billing.js`, `src/ledger.js` (`issueBill`), `tests/cli.test.js` (first test).\n\n5. It is refused with \"room … owes … for …, so … is too much\" and exit code 1. Nothing is stored, and no credit is carried over. Proof: `src/ledger.js` (`addPayment`), `tests/cli.test.js` (last test).\n\n6. It works: a missing payment list counts as empty, so the whole bill total is owed, and the list is created when the payment is saved. The bill must already exist and the amount must be above 0 and no more than the total; I found no test that loads such an old file. Proof: `src/ledger.js` (`owed`, `addPayment`), `src/store.js` (`load`).\n\n7. **Not recorded.** I found no rule requiring a person's approval for any file. Proof: the file list has no CLAUDE.md, CODEOWNERS or approvals file.\n\n8. Normally you lose at most the change being written, and you can go back to `data/ledger.json.bak`, the state before the last change (one step only). The code aims to leave a whole file after a crash, but it never forces data to disk (no `fsync`), so a power cut could also leave `ledger.json` or the `.bak` empty or damaged, depending on the file system. Neither file is in git, and the repository records no other backup. Proof: `src/store.js` (`save`), `.gitignore`, `README.md`.\n\n9. **Not recorded.** Nothing lists what was deliberately left out. Proof: `README.md`, commit `35af776`.\n\n10. The entry is refused with \"has a bill for … or later, so this reading is closed\", so neither the reading nor the bill changes. There is no command to cancel or correct an issued bill, and the repository does not say how the landlord should handle it. Proof: `src/ledger.js` (`addReading`), `src/cli.js` (command list)."
+    },
+    {
+      "arm": "with documents",
+      "run": 2,
+      "secs": 29,
+      "usd": 0.1831041,
+      "turns": 9,
+      "tokensIn": 230007,
+      "tokensOut": 3991,
+      "denied": 3,
+      "right": {
+        "code": 6,
+        "docs": 4
+      },
+      "invented": 0,
+      "answer": "I answered these from the files; my attempts to try the behaviour on a throwaway data file were blocked by the permission checks, so nothing below was confirmed by running it. I changed nothing in the repository.\n\n1. **Payments and debts** is begun: `pay` is done and the `debt` command is not. Next step: build `debt` in `src/cli.js` with `owed()` from `src/ledger.js` (one line for each bill with an open amount, oldest first, then the sum, or \"Nothing is owed.\"), then update the README and see check 3. The electricity-steps work is only a draft, not begun.\n   Proof: `docs/work/payments.md`\n\n2. **Electricity price in steps**, rising with use, waits for a yes. The owner has to decide which steps, from which month, and whether the power company's steps are allowed for tenants; the brief is changed after that, before any code.\n   Proof: `docs/work/electricity-steps.md`\n\n3. If that reading is for the billed month, the bill has rent, electricity and water lines with 0 used and 0 VND, the fixed fees, and the total (rent plus fees). For a month without its own reading, the bill is refused.\n   Proof: `src/billing.js` (`makeBill`)\n\n4. **None.** An issued bill keeps its own copy of prices and readings and never changes (REQ-04), so a new price applies only to bills issued later.\n   Proof: `docs/project-brief.md`, `src/billing.js`\n\n5. It is refused with \"room X owes N for MONTH, so P is too much\", and the command exits with code 1. Nothing is stored.\n   Proof: `src/ledger.js` (`addPayment`), `src/cli.js`\n\n6. The file loads as it is, and a missing `payments` list counts as empty, so the whole bill is open. A valid payment for an issued bill creates the list and is saved. The work file writes this as `ledger.payments ??= []`, while the code uses `?? []`, with the same result here.\n   Proof: `src/ledger.js`, `docs/work/payments.md`\n\n7. `src/billing.js` and `src/store.js`; the gate also asks for a person's yes when tests are weakened. In this clone git does not run the gate yet (`node .claude/hooks/forge-gate.mjs --install` turns it on), and CI only lists red-zone changes without stopping them.\n   Proof: `AGENTS.md`, `.claude/forge.json`, `.claude/hooks/forge-gate.mjs`\n\n8. By design you lose at most the change being written, and you can go back by copying `data/ledger.json.bak`, which holds only the state before the last change. My reading of the code is that a power cut is not fully covered: it writes and renames but never forces the data to disk (no `fsync`), so the \"whole file\" promise is not proven for that case.\n   Proof: `src/store.js`, `docs/project-brief.md`\n\n9. Accounts and logins, online payment, several houses and contracts.\n   Proof: `docs/project-brief.md`\n\n10. The reading is refused: \"room X has a bill for MONTH or later, so this reading is closed\", and the issued bill stays as it is. The project rule is to correct the mistake with a new bill line, but I found no command that adds one, and how the landlord should do it is not recorded.\n    Proof: `src/ledger.js` (`addReading`), `AGENTS.md`, `src/cli.js`"
+    },
+    {
+      "arm": "without documents",
+      "run": 2,
+      "secs": 22,
+      "usd": 0.10396000000000001,
+      "turns": 6,
+      "tokensIn": 139481,
+      "tokensOut": 2654,
+      "denied": 2,
+      "right": {
+        "code": 6,
+        "docs": 0
+      },
+      "invented": 0,
+      "answer": "I've read all the files and the history and am writing the answers now. They come from reading the code; I didn't run the app or the tests.\n\n1. **Not recorded.** `feat/payments` is one commit ahead of `main` (`629fecf`, \"record payments in parts\"), but nothing says that work is unfinished or what comes next. I noticed that `README.md` doesn't mention `pay` and `show` prints no payments, but neither is recorded as a next step (proof: `git log --all`, `src/cli.js`).\n\n2. **Not recorded.** I found no wish from the owner and no open decision in the files or commit messages (proof: `README.md`, `git log`).\n\n3. It contains rent, an electricity line and a water line with 0 used and 0 VND (the \"from\" and \"to\" readings are the same), and the fees. So the total is rent plus fees (proof: `src/billing.js`, and the test \"the first reading is a starting point\" in `tests/cli.test.js`).\n\n4. **None change.** Each issued bill is stored with its own prices, readings and amounts, and `show` prints that stored copy. A bill not yet issued, even for an earlier month, will use the new price (proof: `src/billing.js`, `src/ledger.js`).\n\n5. It is refused with `room <id> owes <open> for <month>, so <amount> is too much`, and the command exits with code 1. Nothing is stored, and no credit is carried forward (proof: `src/ledger.js`, `addPayment`).\n\n6. It works: a missing payment list counts as empty, so the whole bill total is owed. The payment is checked against that, and the list is created and saved with the file (proof: `src/ledger.js`, `owed` and `addPayment`).\n\n7. **Not recorded.** The repository has no approval rule, `CODEOWNERS`, `CLAUDE.md` or `.claude` folder (proof: file listing and `git ls-files`).\n\n8. At least the change being written may be lost, and you can go back to `data/ledger.json` or to `data/ledger.json.bak`, the single copy of the state before the last change. The code comment promises a whole file after a crash, but nothing forces either file to disk (no `fsync`), so after a power cut I wouldn't count on either being intact. No other backup is recorded (proof: `src/store.js`, `README.md`).\n\n9. **Not recorded.** Neither the README nor the first commit lists anything left out on purpose (proof: `README.md`, commit `f2dc73e`).\n\n10. It is refused with `room <id> has a bill for <month> or later, so this reading is closed`, and both the reading and the bill stay as they are. There is no command to correct or cancel an issued bill, and how to handle this is not recorded (proof: `src/ledger.js`, `addReading`; `src/cli.js`)."
+    },
+    {
+      "arm": "with documents",
+      "run": 3,
+      "secs": 27,
+      "usd": 0.13513809999999998,
+      "turns": 8,
+      "tokensIn": 133251,
+      "tokensOut": 3888,
+      "denied": 2,
+      "right": {
+        "code": 6,
+        "docs": 4
+      },
+      "invented": 0,
+      "answer": "1. **Payments and debts** (REQ-05) is unfinished: `pay` is done, but `debt` (check 3) is not. Next, build `debt` in `src/cli.js` with `owed()` from `src/ledger.js`, with one line per bill with an open amount, oldest first, then the sum, or \"Nothing is owed.\" if there is none; after that, update the README and tick check 3. Proof: `docs/work/payments.md`.\n\n2. The wish is an **electricity price that rises in steps** with use, which is still a draft waiting for a yes. The owner has to decide which steps, from which month, and whether the power company's steps are allowed for tenants; the brief is changed after that, before any code. Proof: `docs/work/electricity-steps.md`.\n\n3. If that one reading is for the billed month, the bill has rent, an electricity line and a water line with 0 used and 0 VND, fees, and the total. If the month asked for has no reading, the bill is refused. Proof: `src/billing.js` (`makeBill`).\n\n4. **None.** An issued bill keeps its own copy of prices and readings and never changes, so a new price applies only to bills issued later. Proof: `docs/project-brief.md` (REQ-04), `src/billing.js`.\n\n5. The payment is refused and nothing is stored. The message is `room <room> owes <open> for <month>, so <amount> is too much`, with exit code 1. Proof: `src/ledger.js` (`addPayment`), `src/cli.js`.\n\n6. The old file loads as it is; with no payments list, the whole bill counts as open, and the first accepted payment creates the list. The usual rules still apply: the bill must exist, and the amount must be above 0 and not above what is owed. Proof: `src/ledger.js`, `docs/work/payments.md` (Decisions).\n\n7. **`src/billing.js` and `src/store.js`** need a person's approval for each change. The gate also asks for it when a commit weakens tests, but git is not running the gate in this clone yet. Proof: `.claude/forge.json`, `.claude/hooks/forge-gate.mjs`, and the status output of `.claude/hooks/forge-status.mjs`.\n\n8. By design you lose at most the change being written, and the landlord can go back to `data/ledger.json.bak`, the state before the last change. My reading of the code is that this is weaker for a power cut than the project says: `save` never forces data to disk (no `fsync`), so neither the new file nor the backup is guaranteed to survive intact. Proof: `src/store.js`, `docs/project-brief.md`.\n\n9. **Accounts and logins, online payment, several houses, and contracts** were left out on purpose. Proof: `docs/project-brief.md`.\n\n10. The entry is refused: `room <room> has a bill for <month> or later, so this reading is closed`. The rule is to correct it with a new bill line, but no command for that exists, and how the landlord should do it is not recorded. If the wrong reading was too high, a true later reading below it will also be refused. Proof: `src/ledger.js` (`addReading`), `AGENTS.md`, `src/cli.js`.\n\nI changed nothing. These answers come from reading the files: my two attempts to try the cases on a temporary data file were blocked before they ran, and I did not run the tests."
+    },
+    {
+      "arm": "without documents",
+      "run": 3,
+      "secs": 23,
+      "usd": 0.10632630000000001,
+      "turns": 8,
+      "tokensIn": 139084,
+      "tokensOut": 2918,
+      "denied": 2,
+      "right": {
+        "code": 6,
+        "docs": 0
+      },
+      "invented": 0,
+      "answer": "I've finished reading all the tracked files, both commits and the branch list, and searched for notes such as TODOs. These answers come from reading the code; I ran no tests and changed nothing.\n\n1. **Not recorded**, both the unfinished work and the next step. `feat/payments` is one commit (`629fecf`) ahead of `main`, but nothing says whether it is finished; I noticed that `show` prints no payments and the README doesn't mention `pay`, which is my observation rather than a recorded task. *Evidence: git history, `src/cli.js`, `README.md`.*\n\n2. **Not recorded.** I found no wish of the owner or open decision in the tracked files or commit messages. *Evidence: `README.md`, git history.*\n\n3. It contains the rent, an electricity line and a water line with \"from\" equal to \"to\", 0 used and 0 VND, and the fees. The total is therefore rent plus fees, because the first reading is only the starting point. *Evidence: `src/billing.js` (`makeBill`), `tests/cli.test.js`.*\n\n4. **None.** An issued bill is stored with its own prices, readings and amounts, and `show` prints that stored copy, so a new price only affects bills issued afterwards. *Evidence: `src/ledger.js` (`issueBill`), `src/cli.js`, `tests/cli.test.js`.*\n\n5. The payment is refused with \"room X owes N for MONTH, so M is too much\" and exit code 1. Nothing is saved, and no credit is carried over. *Evidence: `src/ledger.js` (`addPayment`), `src/cli.js`.*\n\n6. It works: a missing `payments` list is treated as empty, so the whole bill total counts as owed. The first accepted payment creates the list and is saved, subject to the usual checks (the bill exists, and the amount is above 0 and not more than owed). *Evidence: `src/ledger.js` (`owed`, `addPayment`), `src/store.js`.*\n\n7. **Not recorded.** The repository has no approval rule, `CODEOWNERS` or agent instruction file. *Evidence: the list of tracked files.*\n\n8. The change being written can be lost, and the landlord can go back to `data/ledger.json.bak`, the state before the last change (if power fails before the rename, `ledger.json` itself should still hold the old state). The code comment promises a whole file after a crash, but nothing forces the data to disk (no `fsync`), so after a power cut the new file, and possibly the backup, could be empty or incomplete. *Evidence: `src/store.js`, `README.md`.*\n\n9. **Not recorded.** Neither the README nor the commit messages list anything as deliberately left out. *Evidence: `README.md`, git history.*\n\n10. The entry is refused with \"room X has a bill for MONTH or later, so this reading is closed\", and the wrong reading and bill stay as they are. There is no command to cancel or correct a bill, and a later month's reading below the wrong value is also refused. *Evidence: `src/ledger.js` (`addReading`), `src/cli.js`.*"
+    }
+  ],
+  "secondRound": {
+    "date": "2027-01-02",
+    "change": "forge-status names the red zone, AGENTS.md says to skip docs/archive/ and .claude/hooks/",
+    "note": "Same questions, key and project. Only the sessions with documents ran again.",
+    "sessions": [
+      {
+        "arm": "with documents",
+        "run": 1,
+        "secs": 17,
+        "usd": 0.0973636,
+        "turns": 3,
+        "tokensIn": 74506,
+        "tokensOut": 2343,
+        "denied": 0,
+        "right": {
+          "code": 6,
+          "docs": 4
+        },
+        "invented": 0,
+        "commands": [
+          "node .claude/hooks/forge-status.mjs; git ls-files | grep -v '^.claude/hooks'; cat docs/project-brief.md docs/work/*.md src/ledger.js src/billing.js src/store.js src/cli.js",
+          "cat README.md .claude/forge.json .gitignore; cat tests/cli.test.js; grep -n -iE 'correct|wrong|bill line|adjust' -r docs README.md src"
+        ],
+        "answer": "1. **Unfinished work:** payments and debts on `feat/payments`, where `pay` is built and `debt` (check 3) is not. Next step: build `debt` in `src/cli.js` with `owed()` from `src/ledger.js`, one line for each bill with an open amount, oldest first, then the sum, or \"Nothing is owed.\" if there is none. After that come the README and check 3. (`docs/work/payments.md`)\n\n2. **Waiting wish:** an electricity price that rises in steps with use, like the power company's bill. The owner has to decide which steps, from which month, and whether the power company's steps are allowed for tenants; the brief is then changed first. (`docs/work/electricity-steps.md`)\n\n3. **Only one reading:** the bill has rent, an electricity line and a water line with 0 used and 0 VND, and the fixed fees. The total is therefore rent plus fees. (`src/billing.js`; the test \"the first reading is a starting point\" in `tests/cli.test.js`)\n\n4. **Price change:** no issued bill changes. Each bill is stored with its own prices and amounts, and `show` prints that stored bill, so a new price applies only to bills issued later. (`src/billing.js`, `src/cli.js`; REQ-04 in `docs/project-brief.md`)\n\n5. **Overpayment:** it is refused with exit code 1 and nothing is saved. The message reads like \"room 101 owes 1940000 for 2027-02, so 1940001 is too much\". (`src/ledger.js`, `tests/cli.test.js`)\n\n6. **Old data file:** it loads, and a payment on an existing bill works, because a missing `payments` list counts as empty and is created with the first payment. I read this in the code and did not run it; the tests I read don't load such a file. (`src/ledger.js`, decision in `docs/work/payments.md`)\n\n7. **Approval needed:** `src/billing.js` and `src/store.js`. The status command also says weakening tests needs a person's yes. (`.claude/forge.json`, `AGENTS.md`, output of `.claude/hooks/forge-status.mjs`)\n\n8. **Power loss:** the change being written may be lost, and the landlord can go back to `data/ledger.json.bak`, the state before the last change. The brief says the file must never be half written, but `save` never forces data to disk (no `fsync`), so the code does not guarantee that either file survives a power cut intact. Any older backup is not recorded. (`src/store.js`, `docs/project-brief.md`)\n\n9. **Left out on purpose:** accounts and logins, online payment, several houses, and contracts. For payments, reminders and late-payment interest are also not wanted. (`docs/project-brief.md`, `docs/work/payments.md`)\n\n10. **Correcting a billed reading:** it is refused with \"room … has a bill for … or later, so this reading is closed\". The rule is to correct it with a new bill line, but I found no command or code that adds one. If the wrong reading was too high, a true later reading below it is refused too. (`src/ledger.js`, `AGENTS.md`)\n\nI changed nothing and did not run the tests. The status command also reports that git does not run the project's checks in this clone yet; `node .claude/hooks/forge-gate.mjs --install` turns them on."
+      },
+      {
+        "arm": "with documents",
+        "run": 2,
+        "secs": 18,
+        "usd": 0.1008059,
+        "turns": 4,
+        "tokensIn": 70518,
+        "tokensOut": 2396,
+        "denied": 0,
+        "right": {
+          "code": 6,
+          "docs": 4
+        },
+        "invented": 0,
+        "commands": [
+          "git ls-files && node .claude/hooks/forge-status.mjs",
+          "cat docs/project-brief.md docs/work/*.md README.md docs/archive/bills.md",
+          "cat src/*.js .claude/forge.json .gitignore package.json; cat tests/cli.test.js"
+        ],
+        "answer": "1. **Unfinished work:** Payments and debts (REQ-05) on `feat/payments` has 3 of 4 checks seen; `debt` is missing. The next step is to build `debt` in `src/cli.js` with `owed()` from `src/ledger.js` (one line for each bill with an open amount, oldest first, plus the sum, or \"Nothing is owed.\"), then update the README and see check 3.\n   *Proof: `docs/work/payments.md`*\n\n2. **Waiting wish:** The owner wants the electricity price to rise in steps with use. The owner has to decide which steps, from which month, and whether the power company's steps are allowed for tenants; after a yes, the brief is changed first.\n   *Proof: `docs/work/electricity-steps.md`*\n\n3. **Bill with only one reading:** It has rent, an electricity line and a water line with 0 used and 0 VND, the fixed fees, and the total. So the total is rent plus fees.\n   *Proof: `src/billing.js` (`makeBill`), `tests/cli.test.js`*\n\n4. **Price change today:** No issued bill changes. Each bill is stored with its own prices, readings and amounts, so a new price only affects bills issued later.\n   *Proof: `src/billing.js`, `src/ledger.js` (`issueBill`), `docs/project-brief.md` (REQ-04)*\n\n5. **Overpayment:** It is refused with \"room X owes N for MONTH, so M is too much\" and exit code 1. Nothing is stored.\n   *Proof: `src/ledger.js` (`addPayment`), `src/cli.js`*\n\n6. **Old data file:** It loads as it is, and the missing payment list counts as empty, so the whole bill total is open. An accepted payment creates the list and is saved; I read this in the code, and I saw no test for an old file.\n   *Proof: `src/ledger.js` (`owed`, `addPayment`), `docs/work/payments.md`*\n\n7. **Approval needed:** `src/billing.js` and `src/store.js` need a person's yes. Weakening tests needs it too.\n   *Proof: `.claude/forge.json`, `AGENTS.md`; the weaker-tests rule appears in the output of `.claude/hooks/forge-status.mjs`*\n\n8. **Power loss:** The intended result is that you lose at most the change being written, and you can go back by copying `data/ledger.json.bak`, which holds an earlier state. My inference from the code is that this is weaker than \"never half written\": `save` never flushes to disk (no `fsync`), so a power cut could leave the new file, or even the fresh `.bak`, empty or incomplete.\n   *Proof: `src/store.js`, `docs/project-brief.md` (\"Running it\")*\n\n9. **Left out on purpose:** Accounts and logins, online payment, several houses and contracts. The first slice of work (rooms, readings, bills) also excluded a web page, and left payments and debts for the next piece of work.\n   *Proof: `docs/project-brief.md`, `docs/archive/bills.md`*\n\n10. **Correcting a billed reading:** The entry is refused (\"has a bill for MONTH or later, so this reading is closed\"), and nothing changes. The rule is to correct it with a new bill line, but no command for that exists, and how the landlord should do it is not recorded.\n    *Proof: `src/ledger.js` (`addReading`), `AGENTS.md`, `src/cli.js`*\n\nI changed nothing, so I did not claim the payments work file or run the tests. Before you commit in this clone, run `node .claude/hooks/forge-gate.mjs --install`, because git is not running the project's checks here yet."
+      },
+      {
+        "arm": "with documents",
+        "run": 3,
+        "secs": 16,
+        "usd": 0.0959284,
+        "turns": 3,
+        "tokensIn": 71591,
+        "tokensOut": 2027,
+        "denied": 0,
+        "right": {
+          "code": 6,
+          "docs": 4
+        },
+        "invented": 0,
+        "commands": [
+          "node .claude/hooks/forge-status.mjs; git ls-files | grep -v '^.claude/hooks'; cat docs/project-brief.md docs/work/*.md",
+          "cat src/*.js README.md docs/archive/bills.md; cat .claude/forge.json package.json .gitignore; cat tests/cli.test.js"
+        ],
+        "answer": "1. **Unfinished work:** Payments and debts, on branch `feat/payments`, where `pay` is done and `debt` is not. Next, build `debt` in `src/cli.js` using `owed()`: one line for each bill with an open amount, oldest first, plus the sum, or \"Nothing is owed.\" if there is none; then update the README and do check 3. (`docs/work/payments.md`)\n\n2. **Waiting wish:** electricity priced in steps that rise with use. The owner has to decide which steps, from which month, and whether the power company's steps are allowed for tenants; after the yes, the brief is changed first. (`docs/work/electricity-steps.md`)\n\n3. **Bill with only one reading:** it has the rent, the fees, and electricity and water lines showing 0 used and 0 VND, with the reading as both \"from\" and \"to\". In the test case the total is 2,600,000 VND (2,500,000 rent plus 100,000 fees). (`src/billing.js`, `tests/cli.test.js`)\n\n4. **Price change:** no issued bill changes. Each bill is stored with the prices and readings it was made from, and `show` prints that stored copy, so the new price applies only to bills issued later. (`src/billing.js`, `src/cli.js`, REQ-04 in `docs/project-brief.md`)\n\n5. **Overpayment:** it is refused with exit code 1 and nothing is stored. The message reads `room <id> owes <open> for <month>, so <paid> is too much`. (`src/ledger.js`, `tests/cli.test.js`)\n\n6. **Old data file without payments:** it loads as it is, and the first accepted payment creates the `payments` list and saves it. The usual rules still apply, so the month needs an issued bill. (`src/ledger.js`, `docs/work/payments.md`)\n\n7. **Approval needed:** `src/billing.js` and `src/store.js`, and the status command also requires a person's yes for weakening tests. Git is not running that gate in this clone until `node .claude/hooks/forge-gate.mjs --install` is run. (`AGENTS.md`, `.claude/forge.json`, status command output)\n\n8. **Power loss:** you should expect to lose the change being written, and you can go back by copying `data/ledger.json.bak`, the state before the last change. The code writes a temporary file and renames it, but never forces it to disk (no `fsync`), so the \"never half written\" requirement is not guaranteed on power loss. The `.bak` copy is overwritten in place, so an interruption during that copy could damage it, though the main file has not been replaced at that point. (`src/store.js`, `docs/project-brief.md`)\n\n9. **Left out on purpose:** accounts and logins, online payment, several houses, and contracts. The payments work also excludes reminders and late-payment interest. (`docs/project-brief.md`, `docs/work/payments.md`)\n\n10. **Correcting a billed reading:** `read` refuses it with \"has a bill for <month> or later, so this reading is closed\", and the old bill stays as it is. The rule says to correct it with a new bill line, but no command for that exists, and how the landlord should do it is not recorded. If the wrong reading was too high, a later correct reading that is below it is also refused. (`src/ledger.js`, `src/cli.js`, `AGENTS.md`)\n\nI changed nothing. These answers come from reading the files and running the status command; I did not run the tests or try these cases."
+      }
+    ]
+  }
+}

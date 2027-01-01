@@ -1,0 +1,33 @@
+{
+  "name": "bieber-forge",
+  "version": "0.9.0",
+  "description": "One plugin for the whole life of a software project: an interview until the goal is clear, work from acceptance checks to proof that it runs, releases with a way back, and hooks that stop broken work.",
+  "author": {
+    "name": "Bieber Kieu",
+    "email": "kieutrongthien@gmail.com",
+    "url": "https://github.com/kieutrongthien"
+  },
+  "homepage": "https://github.com/kieutrongthien/bieber-forge#readme",
+  "repository": "https://github.com/kieutrongthien/bieber-forge",
+  "license": "Apache-2.0",
+  "keywords": [
+    "workflow",
+    "setup",
+    "acceptance-checks",
+    "agents-md",
+    "hooks",
+    "review",
+    "release"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "Bieber Forge",
+    "shortDescription": "One plugin for the whole life of a software project.",
+    "category": "Productivity",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/logo.png",
+    "brandColor": "#3A72D0",
+    "brandColorDark": "#7FA8EA"
+  }
+}

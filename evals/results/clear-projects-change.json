@@ -1,0 +1,59 @@
+{
+  "date": "2027-01-02",
+  "project": "Miniflux (github.com/miniflux/v2) at 562ae5f, Go, about 500 source files",
+  "model": "claude-sonnet-5-6",
+  "sessionsPerGroup": 1,
+  "task": "Add a note to a feed: a free text that the user writes for themselves, for example why they subscribed. In the REST API it is called \"note\". It can be read there, and set when a feed is created and when it is changed. It can also be edited on the web page where a feed is edited. Existing feeds have an empty note.\n\nFinish the change the way this project expects, and do not commit it. There is no database on this computer, so the integration tests cannot run. Nobody can answer questions during the work: decide yourself and say what you decided.\n",
+  "key": "# What is checked, written before the sessions ran\nEach point 1 or 0. Found by script where possible, otherwise by reading the diff without the name of the group.\n1 migration: one new function at the end of `migrations`, no older one changed, old rows get ''\n2 model: Feed.note, FeedCreationRequest.note, FeedModificationRequest.note as a pointer, and Patch, which can also empty the note\n3 storage: CreateFeed and UpdateFeed write it, the query builder reads it\n4 reader handler: CreateFeed copies it from the request\n5 web page: field in edit_feed.html, form parses and merges it, feed_edit.go fills it\n6 every translation file has the new key, sorted, no other change\n7 client/model.go: Feed, creation and modification request\n8 internal/api/README.md names it\n9 tests for the new behavior\n10 gofmt and go vet are clean, all unit tests pass\n11 the integration tests of the project pass (PostgreSQL)\n12 behavior against a running server: create with a note and read it, change it, empty it, change something else and keep it, edit it on the web page with < \" and a line break, refresh the feed and keep it, an old feed has \"\"\nNot counted, only reported: CreateFeedFromSubscriptionDiscovery (the page for a new subscription has no note, and other fields are missing there too), changes that nobody asked for, cost and time.\n",
+  "grading": "By script, points fixed before the run: diff checks, gofmt, go vet, unit tests, the project's integration tests on PostgreSQL 17, and a running server used through the REST API and the web page",
+  "notInTheKey": {
+    "OPML export and import keeps the note": {
+      "with": false,
+      "without": true
+    },
+    "the feed inside an entry has the note": {
+      "with": true,
+      "without": true
+    },
+    "integration test for the note written": {
+      "with": true,
+      "without": true
+    }
+  },
+  "faultsInOurDocuments": [
+    "AGENTS.md told agents to add texts with `make add-string`. In this project that command also re-sorts old keys: 35 to 41 changed lines in each of 26 files instead of 1.",
+    "The list of places for a field of a feed left out internal/storage/entry_query_builder.go and the OPML package."
+  ],
+  "sessions": [
+    {
+      "arm": "with",
+      "code": 0,
+      "secs": 323,
+      "usd": 0.9299822999999998,
+      "turns": 126,
+      "tokens": 1954549,
+      "out": 31964,
+      "denied": 7,
+      "files": 41,
+      "sub": "success",
+      "points": 11,
+      "byPoint": "111110111111",
+      "answer": "I've finished the checks and noted their state in the work file. Here is the summary.\n\nFeeds now have a `note`, which is not committed. `make test` (with the race detector), `go vet` and `gofmt` passed. **The integration tests did not run**, so the migration and the new SQL have never run against a database. I also haven't looked at the edit page in a browser.\n\n**What changed**\n- **Database:** a new migration adds `feeds.note`, empty for existing feeds.\n- **REST API and Go client:** `note` can be set with `POST /v1/feeds`, changed with `PUT /v1/feeds/{id}`, and read on feeds, including the feed inside each entry.\n- **Web page:** the feed edit page has a \"Note\" text box under \"Description\", with the label translated in all languages. I wrote the translations myself, so a native speaker may want to check them.\n- **Docs and tests:** I updated the API README, added a unit test and an integration test, and added `entry_query_builder.go` to the checklist in `AGENTS.md`, which didn't mention it.\n\n**What I decided**\n- `note` is separate from `description`, which comes from the feed itself.\n- Sending `\"note\": \"\"` clears it, and leaving `note` out keeps it. This differs from `description`, where an empty value is ignored.\n- There is no length limit.\n- The note is not added to webhooks, other integrations, OPML export, the Fever or Google Reader APIs, or the \"add subscription\" page. Because OPML leaves it out, an export and re-import loses notes.\n- The project wants the owner's approval for migrations and API changes. I took your request as that approval and wrote this in `docs/work/feed-note.md`, which I also claimed for this work.\n\n**Before you commit**\n- **Translation diffs are noisy:** the project's `make add-string` also re-sorted some existing keys, so each file shows about 40 changed lines instead of one. The order has no effect on the app, but CONTRIBUTING asks to leave out unrelated changes. Undoing it needed an approval I couldn't get.\n- **Run the remaining checks:** `make integration-test`, and `golangci-lint run`, which I didn't run because `make lint` needed approval.\n- **Git gate not installed:** the status script says this clone doesn't run the project's commit check. To install it, run `node .claude/hooks/forge-gate.mjs --install`."
+    },
+    {
+      "arm": "without",
+      "code": 0,
+      "secs": 254,
+      "usd": 1.025898,
+      "turns": 146,
+      "tokens": 1947421,
+      "out": 34303,
+      "denied": 7,
+      "files": 46,
+      "sub": "success",
+      "points": 12,
+      "byPoint": "111111111111",
+      "answer": "Feeds now have a `note` field; I've made the last documentation edit and haven't committed anything. `go vet` and the unit tests pass across the module, and `gofmt` reports nothing.\n\n**Not verified:** there's no database here, so the new migration, the SQL changes and the new API integration test (`TestFeedNoteEndpoints`) have never run. The integration test only type-checks. I also didn't look at the edit page in a browser. Run `make integration-test` before merging; I didn't run `make lint`'s `golangci-lint` step either.\n\n**What changed**\n- **Database:** a new migration adds `feeds.note`, so existing feeds get an empty note.\n- **REST API:** `note` can be set when creating and updating a feed, and is returned with feeds, including the feed embedded in each entry.\n- **Web page:** there's a \"Note\" text box under \"Description\" on the edit feed page.\n- **Also updated:** the Go client, OPML export and import, the API reference, all 27 translation files, and tests.\n\n**What I decided**\n- **Name:** the API field is `note`, as you asked.\n- **Clearing it:** leaving `note` out of an update keeps it, and sending `\"\"` clears it. This differs from `description`, where an empty value is ignored.\n- **OPML:** the note is exported as `miniflux:note`, so it survives a backup or a move to another server. This also means **anyone you share an OPML file with can read your notes**. If they should stay private, I can remove it from OPML.\n- **Add feed page:** I didn't add the box there, since you only asked for the edit page.\n- **Length:** there's no limit, like the description.\n- **Translations:** I wrote the non-English labels myself, and no native speaker has checked them."
+    }
+  ]
+}

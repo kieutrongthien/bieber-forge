@@ -8,10 +8,14 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { matcher } from "../templates/hooks/forge-common.mjs";
+import { COPIED, LEVELS, baseline, missingPoints, validateBaseline } from "./baseline.mjs";
 import { validateRoadmapDag } from "./dag-lib.mjs";
-import { covered, envFiles, springSecrets } from "./env-files.mjs";
+import { docsMap, planFolders } from "./docs-map.mjs";
+import { covered, envFiles, envGuarded, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 import { parseRoadmap } from "./roadmap-lib.mjs";
+import { HOSTS, HOST_FILES } from "./hosts.mjs";
+import { deadCommands } from "./stale.mjs";
 import { collectLoopSliceMap, collectSliceCommits, hasSliceEvidence, readHoldoutMetadata } from "./trace-matrix.mjs";
 
 const CODEX_LIMIT = 32 * 1024;
@@ -120,6 +124,12 @@ export function audit(dir) {
     const uiFile = forge.local?.ui !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
     add("error", "ui-config-invalid", uiFile, `Invalid ui craft config: ${uiErr}.`, `Fix the ui section in ${uiFile} (include, ignore, tokenFiles, forbidRawColors, forbidAiSlop, requireA11y, requireReducedMotion, command, timeoutSeconds).`);
   }
+  for (const host of (Array.isArray(forge.config.hosts) ? forge.config.hosts : []).filter((h) => HOSTS.includes(h))) {
+    const [hooks] = HOST_FILES[host];
+    if (!text(hooks)?.includes("forge-host.mjs")) add("error", "host-not-wired", hooks, `The project wants its hooks in ${host}, but this file does not run them.`, "Run apply.mjs again.");
+  }
+  const levelErr = validateBaseline(forge.config.baseline);
+  if (levelErr) add("error", "baseline-config-invalid", ".claude/forge.json", `Invalid baseline config: ${levelErr}.`, `Set it with apply.mjs --level <${LEVELS.join("|")}>, and --decline "<point>=<reason>" for what the owner does not want.`);
   const hasStop = all.some((s) => (s.hooks?.Stop ?? []).length);
   const code = files.some((f) => /\.(ts|tsx|js|jsx|mjs|vue|php|java|kt|rs|go|py|cs|gd)$/.test(f) && !f.startsWith(".claude/"));
   if (check?.command && !hasStop) add("error", "check-not-wired", ".claude/forge.json", "A check command is set, but no Stop hook runs it.", "Run apply.mjs again.");
@@ -150,7 +160,11 @@ export function audit(dir) {
     else if (e.keys.length) add("warn", "secret-tracked", e.file, `Committed on purpose, it seems, but these keys have a value: ${e.keys.join(", ")}.`, "Ask the user if the values are real. Do not remove the file: the build may need it.");
   }
   const open = env.filter((e) => !e.tracked && !covered(e.file, denies)).map((e) => e.file);
-  if (open.length) add("warn", "secret-readable", open.join(", "), "The project settings let the agent read these env files.", "Run apply.mjs again: it adds a deny rule for each. Rules in the user settings are not visible to this check.");
+  if (open.length && !envGuarded(all, forge.config)) add("warn", "secret-readable", open.join(", "), "The project settings let the agent read these env files.", "Run apply.mjs again: it lets forge-guard.mjs protect them, or adds deny rules if the guard is off. Rules in the user settings are not visible to this check.");
+  else if (isRepo) {
+    const loose = open.filter((f) => !ignored(dir, f));
+    if (loose.length) add("warn", "secret-readable", loose.join(", "), "git does not ignore these env files, so a search through the whole project can show their values, and git add takes them.", "Add them to .gitignore.");
+  }
   for (const s of springSecrets(dir, files)) add("warn", "secret-in-config", s.file, `These keys have a literal value: ${s.keys.join(", ")}.`, "Move real credentials to environment variables.");
 
   const brief = ["docs/project-brief.md", ".claude/project-brief.md"].find((f) => exists(dir, f)) ?? null;
@@ -309,8 +323,47 @@ export function audit(dir) {
       ?? body.match(/^#\s+(?:Slice\s+)?([`*]*[A-Za-z0-9._-]+[`*]*)/mi)?.[1],
     );
     if (/^Status:\s*done\b/mi.test(body) || isSliceDone(sliceId)) {
-      add("warn", "work-file-stale", rel, "This work file belongs to completed work and can mislead later sessions.", "Move lasting decisions to architecture.md or project-brief.md and delete it.");
+      add("warn", "work-file-stale", rel, "This work file belongs to completed work and can mislead later sessions.", "Move lasting decisions to architecture.md or project-brief.md. Then move it to the archive, with one line about its result.");
     }
+  }
+
+  if (forge.mode && exists(dir, ".claude/hooks/forge-status.mjs") && instructions.length && !instructions.some((f) => text(f)?.includes("forge-status"))) {
+    add("warn", "status-not-named", instructions[0], "No instruction file names .claude/hooks/forge-status.mjs, so an agent does not learn what is open and who works on it.", "Add the section \"Start and stop\" from the AGENTS.md template of the plugin.");
+  }
+
+  const map = docsMap(dir, { files });
+  const plans = map.docs.filter((d) => d.kind === "plan");
+  const some = (list) => `${list.slice(0, 3).map((d) => `${d.file}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}${list.length > 3 ? `; and ${list.length - 3} more` : ""}`;
+  const folders = planFolders(map);
+  if (folders.length > 1) add("warn", "plan-scattered", null, `${plans.length} plans lie in ${folders.length} folders: ${folders.slice(0, 5).join(", ")}${folders.length > 5 ? ", ..." : ""}. Nobody can tell which of them are open.`, `Keep open ones in ${map.places.work}/ and finished ones in ${map.places.archive}/. scripts/docs-map.mjs suggests which is which.`);
+  const closed = plans.filter((d) => (d.status === "done" || d.status === "dropped") && d.openBoxes && !["done", "dropped"].includes(d.says));
+  if (closed.length) add("warn", "plan-done-but-open", closed[0].file, `${closed.length} plan(s) look finished but have ${closed.reduce((n, d) => n + d.openBoxes, 0)} open boxes, which an agent takes for work to do: ${some(closed)}.`, `Ask the user, then move them to ${map.places.archive}/ with one line about the result.`);
+  const unclear = plans.filter((d) => d.status === "unclear");
+  if (unclear.length) add("warn", "plan-status-unknown", unclear[0].file, `${unclear.length} plan(s) do not say whether they are open: ${some(unclear)}.`, "Ask the user. Write a Status line, or move them to the archive.");
+  const lost = map.entry.length ? map.docs.filter((d) => d.kind === "doc" && !d.reachable) : [];
+  if (lost.length) add("warn", "doc-unreachable", lost[0].file, `${lost.length} document(s) that no entry file leads to, so agents and newcomers do not find them: ${some(lost)}.`, `Link them from AGENTS.md or from a document it links, or move them to ${map.places.archive}/.`);
+
+  // What a document says to run or to read, and the project no longer has. The instruction files are checked for dead paths above.
+  const told = map.docs.filter((d) => ["entry", "standard"].includes(d.kind) || (d.kind === "doc" && d.reachable)).filter((d) => !/(^|\/)(changelog|history)\b/i.test(d.file) && !COPIED.test(d.file));
+  const broken = [];
+  for (const d of told) {
+    const body = text(d.file) ?? "";
+    const gone = deadCommands(dir, body, files);
+    const instruction = instructions.includes(d.file);
+    if (gone.length) add(instruction ? "error" : "warn", "dead-command", d.file, `Says to run what cannot work any more: ${gone.slice(0, 3).map((c) => `"${c.command}" (${c.reason})`).join("; ")}${gone.length > 3 ? `; and ${gone.length - 3} more` : ""}.`, "Name the command that replaced it, or delete the line.");
+    if (instruction) continue;
+    // "/guides/x/" is an address of a website that is built from these files.
+    const links = deadReferences(dir, d.file, body, files).filter((r) => r.sure && !/^\/|^(?!file:)[a-z][\w+.-]*:/i.test(r.ref)).map((r) => r.ref);
+    if (links.length) broken.push({ file: d.file, links });
+  }
+  if (broken.length) {
+    const own = broken.filter((b) => b.links.some((l) => /^file:/i.test(l))).length;
+    add("warn", "doc-dead-link", broken[0].file, `${broken.reduce((n, b) => n + b.links.length, 0)} links in ${broken.length} document(s) lead nowhere${own ? `, in ${own} of them to the disk of one person (file:///...)` : ""}: ${broken.slice(0, 4).map((b) => `${b.file} -> ${b.links[0]}`).join("; ")}${broken.length > 4 ? "; ..." : ""}.`, "Use paths relative to the document, or take the link out.");
+  }
+
+  if (forge.config.baseline?.level && !levelErr) {
+    const gaps = missingPoints(baseline(dir, { files, map }), forge.config.baseline);
+    if (gaps.length) add("warn", "baseline-missing", null, `A project of the level "${forge.config.baseline.level}" has what is missing here: ${gaps.map((p) => `${p.id} (${p.seen})`).join("; ")}.`, 'Propose it to the owner, one at a time. What they do not want: apply.mjs --decline "<point>=<reason>".');
   }
 
   const { servers: mcp, source: mcpSource } = activeMcpServers(dir, [
@@ -521,7 +574,7 @@ function deadReferences(dir, file, body, files) {
     const rel = path.posix.normalize(clean).replace(/\/$/, "");
     if (rel === ".claude/HANDOFF.md") return false;
     if (exists(dir, clean) || fs.existsSync(path.resolve(base, clean))) return false;
-    if (rel.startsWith("..")) return false;
+    if (rel.startsWith("..")) return !path.relative(dir, path.resolve(base, clean)).startsWith("..") && git(dir, "check-ignore", "-q", "--", path.resolve(base, clean)) === null;
     if (files.some((f) => f.endsWith(`/${rel}`) || f.includes(`/${rel}/`))) return false;
     return git(dir, "check-ignore", "-q", "--", rel) === null;
   });

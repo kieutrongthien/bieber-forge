@@ -1,0 +1,3 @@
+# Codex reads this file. The skill runs only when a person names it.
+policy:
+  allow_implicit_invocation: false

@@ -257,6 +257,25 @@ function readGoModule(root) {
   } catch { return null; }
 }
 
+/** Files of Java, Kotlin and PHP by name without ending, in the order of the set. Without it each import walks through every file. */
+const nameIndex = new WeakMap();
+function filesNamed(fileSet, name) {
+  let index = nameIndex.get(fileSet);
+  if (!index) {
+    index = new Map();
+    for (const f of fileSet) {
+      const m = f.match(/([^/]+)\.(?:java|kt|php)$/);
+      if (m) index.set(m[1], [...(index.get(m[1]) ?? []), f]);
+    }
+    nameIndex.set(fileSet, index);
+  }
+  return index.get(name) ?? [];
+}
+
+// Code that was copied in. It is called from everywhere, so it would stand above the code of the project.
+const COPIED_PATH = /(^|\/)(vendors?|third[_-]?party|bower_components|node_modules[^/]*)\/|[.-]min\.[a-z]+$|\.bundle\.[a-z]+$|-\d+\.\d+(\.\d+)?\.js$/i;
+const COPIED_TEXT = /^\s*(?:\/\*!|\/\/!|\/\*\*?\s*@license)|^.{5000}/;
+
 function resolveImportTargets(spec, fromFile, fileSet, dirIndex, goModule) {
   const ext = path.extname(fromFile).toLowerCase();
   if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i.test(ext)) {
@@ -312,7 +331,7 @@ function resolveImportTargets(spec, fromFile, fileSet, dirIndex, goModule) {
   }
   if (ext === ".java" || ext === ".kt" || ext === ".php") {
     const slash = spec.replace(/[.\\]/g, "/");
-    for (const f of fileSet) {
+    for (const f of filesNamed(fileSet, slash.slice(slash.lastIndexOf("/") + 1))) {
       if (f.endsWith(`/${slash}.java`) || f.endsWith(`/${slash}.kt`) || f.endsWith(`/${slash}.php`) || f === `${slash}.java` || f === `${slash}.php`) return [f];
     }
     return [];
@@ -396,10 +415,15 @@ export function buildImportGraph(root, { ignore = [] } = {}) {
   };
   const allFiles = listSourceFiles(absRoot).filter(insideRoot).sort();
   const isIgnored = matcher(ignore);
-  const files = allFiles.filter((f) => !isIgnored(f));
-  const fileSet = new Set(allFiles);
+  const texts = new Map();
+  const files = allFiles.filter((f) => {
+    if (isIgnored(f) || COPIED_PATH.test(f)) return false;
+    try { texts.set(f, fs.readFileSync(path.join(absRoot, f), "utf8")); } catch { return true; }
+    return !/\.[cm]?js$/i.test(f) || !COPIED_TEXT.test(texts.get(f));
+  });
+  const fileSet = new Set(files);
   const dirIndex = new Map();
-  for (const f of allFiles) {
+  for (const f of files) {
     const dir = path.posix.dirname(f);
     if (!dirIndex.has(dir)) dirIndex.set(dir, []);
     dirIndex.get(dir).push(f);
@@ -414,8 +438,8 @@ export function buildImportGraph(root, { ignore = [] } = {}) {
   }
 
   for (const file of files) {
-    let content;
-    try { content = fs.readFileSync(path.join(absRoot, file), "utf8"); } catch { continue; }
+    const content = texts.get(file);
+    if (content === undefined) continue;
     const ext = path.extname(file).toLowerCase();
     const rawImports = extractRawImports(content, ext);
     const resolved = [];

@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Bieber Kieu
 //
 // Installed by Bieber Forge and updated by it. Change .claude/forge.json, not this file.
-// Deterministic PreToolUse security guard: blocks hardcoded secret writes, sensitive-path
+// Deterministic PreToolUse security guard: blocks hardcoded secret writes, reading env files, sensitive-path
 // exfiltration, and remote pipe-to-shell commands before execution (exit code 2).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { matcher, projectRoot, readConfig, readInput } from "./forge-common.mjs";
+import { git, matcher, projectRoot, readConfig, readInput } from "./forge-common.mjs";
 
 const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 
@@ -56,7 +56,8 @@ function hasRemotePipe(command) {
   return false;
 }
 
-function findSecretKind(text, { allowIgnore = true } = {}) {
+/** The kind of secret in a text, or null. Never the secret itself. */
+export function findSecretKind(text, { allowIgnore = true } = {}) {
   if (!text) return null;
   for (const line of String(text).split(/\r?\n/)) {
     if (!line || (allowIgnore && line.includes(IGNORE_MARKER))) continue;
@@ -70,6 +71,129 @@ function findSecretKind(text, { allowIgnore = true } = {}) {
   }
   return null;
 }
+
+// --- env files ---
+// A hook and not a deny rule such as Read(**/.env): with one, Claude Code refuses "cd src; cat a.js", because it cannot tell
+// which file is meant. This finds the usual ways to read a file. It does not stop somebody who sets out to get around it.
+
+const ENV_NAME = /^\.env(\..+)?$/i;
+const ENV_EXAMPLE = /\.(example|sample|template|dist|defaults?)$/i;
+const ENV_ALWAYS = /^\.env(\.local|\..+\.local|\.production)?$/i;
+const GREPS = new Set(["grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "select-string", "sls"]);
+const READERS = new Set([...GREPS, "cat", "tac", "head", "tail", "less", "more", "bat", "batcat", "nl", "od", "xxd", "hexdump", "strings", "base64", "cut", "sort", "uniq", "awk", "gawk", "mawk", "sed", "perl", "paste", "column", "fold", "diff", "get-content", "gc"]);
+const WRAPPERS = new Set(["sudo", "env", "command", "builtin", "exec", "time", "timeout", "nohup", "nice", "stdbuf", "xargs", "{", "!", "if", "then", "else", "elif", "while", "until", "do"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "pwsh", "powershell"]);
+
+/** Does this path name an env file with real values? One that is in git on purpose, such as .env.test, does not count. */
+export function isEnvFile(file, base = process.cwd()) {
+  const name = String(file).replace(/\\/g, "/").split("/").pop();
+  if (!/^\.env/i.test(name)) return false;
+  if (/[*?[]/.test(name)) return !/^\.env\.(ex|sam|tem|dis|def)/i.test(name);
+  if (!ENV_NAME.test(name) || ENV_EXAMPLE.test(name)) return false;
+  if (ENV_ALWAYS.test(name)) return true;
+  const full = path.resolve(base, String(file));
+  return git(path.dirname(full), ["ls-files", "--error-unmatch", "--", path.basename(full)]) === null;
+}
+
+/** The text inside heredocs is data, for example a README that mentions a command. */
+function withoutHeredocs(text) {
+  if (!text.includes("<<")) return text;
+  const lines = text.split(/\r?\n/);
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    kept.push(lines[i]);
+    const end = lines[i].match(/(?<!<)<<-?\s*(['"]?)([\w.-]+)\1/)?.[2];
+    if (!end) continue;
+    const at = lines.findIndex((l, n) => n > i && l.trim() === end);
+    if (at < 0) return [...kept, ...lines.slice(i + 1)].join("\n");
+    i = at;
+  }
+  return kept.join("\n");
+}
+
+/** The simple commands in a shell text, each a list of words. Quotes, pipes and nested commands are taken apart. */
+function shellCommands(text, powershell) {
+  const done = [];
+  const outer = [];
+  let words = [], word = null, kind = "arg", quote = null;
+  const endWord = () => { if (word !== null) { words.push({ text: word, kind }); word = null; kind = "arg"; } };
+  const endCommand = () => { endWord(); kind = "arg"; if (words.length) done.push(words); words = []; };
+  const open = (close) => { outer.push({ words, word: word ?? "", kind, quote, close }); words = []; word = null; kind = "arg"; quote = null; };
+  const close = () => { endCommand(); ({ words, word, kind, quote } = outer.pop()); };
+  const escape = powershell ? "`" : "\\";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote === "'") { if (c === "'") quote = null; else word += c; continue; }
+    if (c === escape) { i++; if (i < text.length && text[i] !== "\n") word = (word ?? "") + text[i]; continue; }
+    if (c === "$" && text[i + 1] === "(") { i++; open(")"); continue; }
+    if (c === "`") { if (outer.at(-1)?.close === "`" && !quote) close(); else open("`"); continue; }
+    if (quote) { if (c === quote) quote = null; else word += c; continue; }
+    if (c === "'" || c === '"') { quote = c; word ??= ""; continue; }
+    if (c === "#" && word === null) { while (i + 1 < text.length && text[i + 1] !== "\n") i++; continue; }
+    if (c === "(") { open(")"); continue; }
+    if (c === ")") { if (outer.at(-1)?.close === ")") close(); else endCommand(); continue; }
+    if (c === "<" || c === ">") {
+      endWord();
+      if (c === "<" && text[i + 1] === "(") continue; // <(command): the bracket opens it
+      kind = c === "<" && text[i + 1] !== "<" ? "in" : "skip";
+      while (text[i + 1] === "<" || text[i + 1] === ">" || text[i + 1] === "&") i++;
+      continue;
+    }
+    if (c === "\n" || c === ";" || c === "|" || c === "&") { endCommand(); continue; }
+    if (/\s/.test(c)) { endWord(); continue; }
+    word = (word ?? "") + c;
+  }
+  while (outer.length) close();
+  endCommand();
+  return done;
+}
+
+/** The env file that a command would show, or null. */
+export function envRead(text, base, powershell = false, depth = 0) {
+  let dir = base;
+  for (const words of shellCommands(withoutHeredocs(text), powershell)) {
+    const fromFile = words.find((w) => w.kind === "in" && isEnvFile(w.text, dir));
+    if (fromFile) return fromFile.text;
+    const args = words.filter((w) => w.kind === "arg").map((w) => w.text);
+    const nameOf = (w) => w.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
+    let at = args.findIndex((w) => !/^\w+=/.test(w));
+    if (at < 0) continue;
+    if (WRAPPERS.has(nameOf(args[at]))) at = args.findIndex((w, i) => i > at && (READERS.has(nameOf(w)) || SHELLS.has(nameOf(w))));
+    if (at < 0) continue;
+    const name = nameOf(args[at]);
+    const rest = args.slice(at + 1);
+    if (name === "cd" || name === "pushd" || name === "set-location") { const to = rest.find((w) => !w.startsWith("-")); if (to) dir = path.resolve(dir, to); continue; }
+    if (depth < 3 && (name === "eval" || SHELLS.has(name))) {
+      const flag = rest.findIndex((w) => /^-(?:[a-z]*c|command)$/i.test(w));
+      const inner = name === "eval" ? rest.join(" ") : flag >= 0 ? rest[flag + 1] : null;
+      const found = inner ? envRead(inner, dir, name === "pwsh" || name === "powershell", depth + 1) : null;
+      if (found) return found;
+      continue;
+    }
+    if (name === "find" && rest.some((w, i) => /^-exec(dir)?$/.test(w) && READERS.has(nameOf(rest[i + 1] ?? "")))) {
+      const found = rest.find((w) => isEnvFile(w, dir));
+      if (found) return found;
+    }
+    if (!READERS.has(name) && !(powershell && name === "type")) continue;
+    let files = rest.filter((w) => !w.startsWith("-"));
+    if (GREPS.has(name)) {
+      // Only whether a key is there, or how often: no value is shown.
+      if (rest.some((w) => /^(?:--quiet|--silent|--count|--files-with-matches|-quiet)$/i.test(w) || /^-(?![A-Za-z]*[ef])[A-Za-z]*[qlcL][A-Za-z]*$/.test(w) && !powershell)) continue;
+      const pattern = rest.some((w) => /^(?:-[A-Za-z]*[ef]|--regexp(=.*)?|--file(=.*)?|-pattern)$/i.test(w));
+      files = files.filter((w) => !/^\d+$/.test(w));
+      // The first word is what is looked for, unless an option named it. The value of -g is a file again.
+      const globs = rest.filter((w, i) => /^(?:-g|--glob|--include|-path)$/i.test(rest[i - 1] ?? ""));
+      if (!pattern) files = files.slice(globs.includes(files[0]) ? 0 : 1);
+      files.push(...globs);
+    }
+    files.push(...rest.filter((w) => w.startsWith("-") && w.includes("=")).map((w) => w.slice(w.indexOf("=") + 1)));
+    const found = files.find((w) => isEnvFile(w, dir));
+    if (found) return found;
+  }
+  return null;
+}
+
+const envMessage = (what, file) => `Blocked ${what} ${path.posix.basename(String(file).replace(/\\/g, "/"))}: it holds real values of this computer. Names of keys are in the example file or where the code reads them. "grep -q '^NAME=' <file>" tells whether one is set. If a value has to change, ask the user to do it.`;
 
 function realExisting(p) {
   if (fs.existsSync(p)) return real(p);
@@ -103,11 +227,25 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
   const tool = String(input.tool_name ?? "");
   const params = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
 
+  const base = typeof input.cwd === "string" && input.cwd ? input.cwd : root;
+  const allowed = (file) => allowPaths.length > 0 && matcher(allowPaths)(toRepoPosix(path.resolve(base, file), root));
+  const env = (file) => Boolean(file) && !allowed(file) && (isEnvFile(file, base) || isEnvFile(realExisting(path.resolve(base, file)), base));
+
+  if (tool === "Read" || tool === "Grep") {
+    // A search that only names files or counts shows no value.
+    if (tool === "Grep" && params.output_mode !== "content") return { blocked: false };
+    const glob = tool === "Grep" && typeof params.glob === "string" && !params.glob.startsWith("!") ? params.glob : "";
+    const file = String(params.file_path ?? params.path ?? "");
+    const hit = env(file) ? file : glob && !allowed(glob) && isEnvFile(glob, file ? path.resolve(base, file) : base) ? glob : null;
+    return hit ? { blocked: true, rule: "guard-env-read", message: envMessage(tool === "Read" ? "reading" : "a search in", hit) } : { blocked: false };
+  }
+
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
-    if (!secretsOn) return { blocked: false };
     const rawFile = String(params.file_path ?? params.path ?? "");
     const rel = toRepoPosix(rawFile, root);
     if (rel && allowPaths.length && matcher(allowPaths)(rel)) return { blocked: false };
+    if (env(rawFile)) return { blocked: true, rule: "guard-env-write", message: envMessage("a change of", rawFile) };
+    if (!secretsOn) return { blocked: false };
 
     const chunks = [];
     if (typeof params.content === "string") chunks.push(params.content);
@@ -157,6 +295,8 @@ export function inspectToolCall(input, config = {}, root = process.cwd()) {
         };
       }
     }
+    const shown = /\.env/i.test(command) ? envRead(command, base, tool === "PowerShell") : null;
+    if (shown && !allowed(shown)) return { blocked: true, rule: "guard-env-read", message: envMessage("a command that shows", shown) };
     return { blocked: false };
   }
 

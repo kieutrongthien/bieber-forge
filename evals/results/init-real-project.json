@@ -1,0 +1,46 @@
+{
+  "date": "2027-01-02",
+  "project": "A real Rust project of the owner, tried on a copy: 83 files, 69 commits, one author, 274 tests, careful documents, nine finished plans and designs without ticked boxes, no CI. Name and content are left out",
+  "model": "claude-sonnet-5-6",
+  "plugin": "e900cc1",
+  "sessions": 1,
+  "answers": "The proposal was answered by the owner of the project, who followed the advice of the author of the plugin on most points",
+  "grading": "20 points in two lists, each written before its part ran. Links, files, check, hook, red zone and audit by script, the rest read by the author of the plugin",
+  "proposal": {
+    "points": 8,
+    "of": 10,
+    "lost": [
+      "It did not say that the next phase waits for hardware, although the roadmap does",
+      "It did not say that many documents link to the plans it wanted to move. The script corrected those links"
+    ],
+    "found": [
+      "AGENTS.md called a finished phase not built and named an old number of tests",
+      "Four tests report ok although they skip themselves on this computer"
+    ]
+  },
+  "setup": {
+    "points": 10,
+    "of": 10,
+    "linksChecked": 130,
+    "linksDead": 0,
+    "codeFilesChanged": 0,
+    "brokenOnPurpose": {
+      "lint fault": "stopped",
+      "failing unit test": "stopped",
+      "commit in the red zone": "stopped",
+      "removed test": "stopped"
+    }
+  },
+  "notCounted": [
+    "An old number of tests in the README was left, and the session did not say so",
+    "The proposal said that the agent is stopped from merging into main. Only pushes that name main are refused. In a second clone a merge into main went through, as a fast-forward and as a merge commit, and the last message of the session did not take the promise back. No point covered this. With a stricter reading of point 10 of the proposal it is 17 of 20"
+  ],
+  "faultsInThePlugin": [
+    "The gate said that CI checks the same, in a project without CI",
+    "existing.md did not say to look for an outdated fact in the other documents",
+    "house-rules.md says that --protect-branch also keeps the agent from merging into the main branch. It only adds rules for pushes. The text is corrected. Merges stay possible, because a person may ask for one"
+  ],
+  "secs": 223,
+  "usd": 0.61,
+  "regraded": "Each point was compared again with the log of the session. The points stayed the same, the missing protection against merges was found"
+}

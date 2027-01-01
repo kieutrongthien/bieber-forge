@@ -112,7 +112,7 @@ test("apply wires PreToolUse forge-guard.mjs by default and removes it with --gu
   assert.ok(fs.existsSync(path.join(dir, ".claude/hooks/forge-guard.mjs")));
   const pre = resOn.settings.hooks?.PreToolUse ?? [];
   assert.ok(
-    pre.some((g) => g.matcher === "Write|Edit|MultiEdit|Bash|PowerShell" && g.hooks?.some((h) => h.args?.[0]?.endsWith("/forge-guard.mjs"))),
+    pre.some((g) => g.matcher === "Read|Grep|Write|Edit|MultiEdit|Bash|PowerShell" && g.hooks?.some((h) => h.args?.[0]?.endsWith("/forge-guard.mjs"))),
     "expected PreToolUse forge-guard.mjs hook by default",
   );
 
@@ -233,4 +233,124 @@ test("guard double-check regressions: linear-time pipe parsing (no ReDoS, no ||/
   put(dir, { ".claude/forge.local.json": JSON.stringify({ version: 1, mode: "personal", guard: { allowPaths: ["tests/fixtures/**"] } }) });
   const pers = apply(dir, "--mode", "personal", "--guard", "on");
   assert.deepEqual(pers.forge.guard, { allowPaths: ["tests/fixtures/**"] }, "personal --guard on must preserve custom local guard object");
+});
+
+test("guard: commands that show an env file are stopped, and commands that only name one are not", async () => {
+  const { envRead } = await import("../templates/hooks/forge-guard.mjs");
+  const dir = project({ "a.js": "1\n" });
+  for (const c of ["cat .env",
+    "cd app; cat .env",
+    "cat app/.env.local | head",
+    "head -n 5 ./.env",
+    "grep API_KEY .env",
+    "grep -A 5 KEY .env",
+    "rg -g .env KEY",
+    "rg KEY --glob=.env",
+    "sed -n 1,5p .env",
+    "echo \"$(cat .env)\"",
+    "x=`cat .env`",
+    "while read l; do echo $l; done < .env",
+    "sudo -u root cat .env",
+    "bash -c 'cat .env'",
+    "bash -lc \"cd a && cat .env\"",
+    "cat .env*",
+    "find . -name .env -exec cat {} \\;",
+    "FOO=1 cat .env",
+    "if true; then cat .env; fi",
+    "cat a.js .env.production",
+    "cat \".env\"",
+    "cat '.env'",
+    "diff <(sort .env) <(sort .env.example)",
+    "cat \\\n .env",
+    "(cat .env)",
+    "cat .env 2>&1",
+    "grep -e KEY .env",
+    "cat<.env",
+    "xargs cat .env"]) assert.ok(envRead(c, dir), `not stopped: ${c}`);
+  for (const c of ["cd internal; cat file.go",
+    "grep \".env\" README.md",
+    "grep -rn '\\.env' src",
+    "cp .env.example .env",
+    "cat .env.example",
+    "ls -la .env",
+    "test -f .env && echo yes",
+    "echo .env >> .gitignore",
+    "docker run --env-file .env app",
+    "node --env-file=.env app.js",
+    "git commit -m 'never cat .env'",
+    "echo 'cat .env'",
+    "cat > README.md <<'EOF'\ncat .env\nEOF",
+    "grep -q '^KEY=' .env",
+    "grep -c KEY .env",
+    "cat .env.example > .env",
+    "cat src/.envrc",
+    "rg -g '!.env' KEY",
+    "cat a.js # not .env",
+    "git add .env",
+    "source .env",
+    "grep -A 5 '.env' README.md",
+    "cat <<< .env",
+    "cat .env.ex*",
+    "rg process.env src",
+    "cat src/env.js"]) assert.equal(envRead(c, dir), null, `stopped: ${c}`);
+  for (const c of ["Get-Content .env", "gc .\\app\\.env", "type .env", "Select-String -Path .env -Pattern KEY", "Select-String KEY .env"]) assert.ok(envRead(c, dir, true), `not stopped: ${c}`);
+  for (const c of ["Test-Path .env", "Copy-Item .env.example .env", "Get-Content .env.example"]) assert.equal(envRead(c, dir, true), null, `stopped: ${c}`);
+  const start = Date.now();
+  for (const c of ["$(".repeat(50000), "a <<E\n".repeat(3000), "cat .env.example ".repeat(20000)]) envRead(`${c} .env`, dir);
+  assert.ok(Date.now() - start < 5000, "no input makes the guard hang");
+});
+
+test("guard: env files are neither read nor changed by the file tools, and the message shows no value", () => {
+  const dir = project({ "a.js": "1\n", ".env.test": "A=1\n", ".gitignore": ".env\n.env.staging\n" });
+  put(dir, { ".env": "TOKEN=hidden-value\n", ".env.staging": "A=1\n", ".env.example": "TOKEN=\n", ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared" }) });
+  const call = (tool_name, tool_input) => run(dir, GUARD_PATH, [], { input: JSON.stringify({ cwd: dir, tool_name, tool_input }) });
+  const at = (f) => path.join(dir, f);
+  const stopped = call("Read", { file_path: at(".env") });
+  assert.equal(stopped.code, 2); assert.match(stopped.err, /guard-env-read/); assert.doesNotMatch(stopped.err, /hidden-value/);
+  assert.equal(call("Read", { file_path: at(".env.staging") }).code, 2);
+  assert.match(call("Edit", { file_path: at(".env"), old_string: "a", new_string: "b" }).err, /guard-env-write/);
+  assert.equal(call("Grep", { pattern: "TOKEN", path: at(".env"), output_mode: "content" }).code, 2);
+  assert.equal(call("Grep", { pattern: "TOKEN", glob: ".env*", output_mode: "content" }).code, 2);
+  assert.equal(call("Bash", { command: "cat .env" }).code, 2);
+  for (const [t, i] of [["Read", { file_path: at(".env.example") }], ["Read", { file_path: at(".env.test") }], ["Read", { file_path: at("a.js") }], ["Grep", { pattern: "TOKEN", path: at(".env") }], ["Grep", { pattern: "x", path: dir, output_mode: "content" }], ["Bash", { command: "cat .env.test" }]]) assert.equal(call(t, i).code, 0, JSON.stringify(i));
+  put(dir, { ".claude/forge.json": JSON.stringify({ version: 1, mode: "shared", guard: { allowPaths: [".env.staging"] } }) });
+  assert.equal(call("Read", { file_path: at(".env.staging") }).code, 0);
+  assert.equal(call("Bash", { command: "cat .env.staging" }).code, 0);
+  assert.equal(call("Read", { file_path: at(".env") }).code, 2);
+});
+
+test("guard: an env file is found behind a link", { skip: process.platform === "win32" }, () => {
+  const dir = project({ "a.js": "1\n" });
+  put(dir, { ".env": "A=1\n" }); fs.symlinkSync(path.join(dir, ".env"), path.join(dir, "settings.txt"));
+  assert.equal(run(dir, GUARD_PATH, [], { input: JSON.stringify({ cwd: dir, tool_name: "Read", tool_input: { file_path: path.join(dir, "settings.txt") } }) }).code, 2);
+});
+
+test("apply: the guard takes the place of the deny rules, old ones go only when asked, and something always protects", () => {
+  const old = ["Read(**/.env)", "Read(**/.env.*.local)", "Read(./app/.env.uat)", "Read(./secrets/**)", "Read(**/.env.mine.*)"];
+  const settings = (deny) => ({ ".claude/settings.json": JSON.stringify({ permissions: { deny } }) });
+  const fresh = apply(project({ "a.js": "1\n" }), "--mode", "shared");
+  assert.ok(!fresh.settings.permissions.deny.some((r) => r.startsWith("Read(")));
+  const dir = project({ "a.js": "1\n", ...settings(old) });
+  const kept = apply(dir, "--mode", "shared");
+  for (const r of old) assert.ok(kept.settings.permissions.deny.includes(r), r);
+  assert.match(kept.warnings.join(), /--drop-env-rules/);
+  const dropped = apply(dir, "--drop-env-rules");
+  assert.deepEqual(dropped.settings.permissions.deny.filter((r) => r.startsWith("Read(")), ["Read(./secrets/**)", "Read(**/.env.mine.*)"]);
+  assert.doesNotMatch(dropped.warnings.join(), /--drop-env-rules/);
+  const off = apply(dir, "--guard", "off");
+  assert.ok(off.settings.permissions.deny.includes("Read(**/.env)"), "without the guard the rules come back");
+  assert.notEqual(run(ROOT, path.join(ROOT, "scripts/apply.mjs"), ["--dir", dir, "--drop-env-rules"]).code, 0);
+});
+
+test("apply and audit: an older guard of the team does not count, and an env file that git does not ignore is named", () => {
+  const team = { hooks: { PreToolUse: [{ matcher: "Write|Edit|MultiEdit|Bash|PowerShell", hooks: [{ type: "command", command: "node", args: ["${CLAUDE_PROJECT_DIR}/.claude/hooks/forge-guard.mjs"] }] }] } };
+  const personal = apply(project({ "a.js": "1\n", ".claude/settings.json": JSON.stringify(team) }), "--mode", "personal");
+  assert.ok(personal.settings.permissions.deny.includes("Read(**/.env)"));
+  const dir = project({ "a.js": "1\n" });
+  put(dir, { ".env": "TOKEN=abc\n" });
+  assert.match(apply(dir, "--mode", "shared", "--check", "true").warnings.join(), /does not ignore \.env/);
+  const found = () => run(ROOT, path.join(ROOT, "scripts/audit.mjs"), [dir]).json().findings.filter((f) => f.code === "secret-readable");
+  assert.match(found()[0].message, /does not ignore/);
+  put(dir, { ".gitignore": ".env\n" });
+  assert.equal(found().length, 0);
 });

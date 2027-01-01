@@ -31,6 +31,13 @@ Kind: [FILL: new project | joined an existing project]
 
 Left out on purpose: [OPEN]
 
+## Changed
+
+<!-- When a wish changes: correct the text above so that only the new wish stands there, and add a row here. forge-status then names the open work that still follows the old one. -->
+
+| Date | Requirement | Before | Now | Who decided |
+| --- | --- | --- | --- | --- |
+
 ## Domain rules and words
 
 [OPEN] What would an outsider get wrong?

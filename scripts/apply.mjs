@@ -11,14 +11,20 @@
 //     --check-timeout <seconds>       default 600
 //     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
 //     --handoff on|off                enable or disable PreCompact snapshot and SessionStart handoff digest
-//     --guard on|off                  enable or disable PreToolUse security guard (default: on)
+//     --guard on|off                  enable or disable PreToolUse security guard (default: on). Without it, deny rules protect env files
+//     --drop-env-rules                remove the deny rules for env files of older setups, which also stop ordinary reads. Ask the user first
+//     --gate on|off                   the gate that git runs before a commit and a push, for every tool (default: on)
+//     --red "<pattern>"               files where each change needs the yes of a person. Repeatable
 //     --holdout external|off          configure external holdout scenarios (default) or disable them
 //     --holdout-dir <path>            opt-in repo holdout folder (e.g. .forge-holdouts), guarded by deny rules
 //     --arch <file.json>              architecture rules for forge-arch, written to "arch"
 //     --ui <file.json>                interface rules for forge-ui, written to "ui"
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
-//     --protect-branch <name>         the agent does not push to it. Repeatable
+//     --protect-branch <name>         Claude Code asks before a push to it. Repeatable
+//     --level trial|product|production  what the project has to have. The audit then names what is missing (see baseline.mjs)
+//     --decline "<point>=<reason>"    a point of that level that the owner does not want. Repeatable
+//     --host codex|antigravity|none   run the same hooks in these tools too, and give them the reviewer. Repeatable, remembered
 //     --gemini                        create or append @AGENTS.md in GEMINI.md (shared mode only)
 //     --no-attribution  --dry-run
 import fs from "node:fs";
@@ -26,11 +32,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ignored } from "./audit.mjs";
-import { covered, envFiles } from "./env-files.mjs";
+import { validateBaseline } from "./baseline.mjs";
+import { covered, envFiles, envGuarded, isOldEnvRule } from "./env-files.mjs";
+import { HOSTS, HOST_FILES, hostFiles } from "./hosts.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
+import { installGate } from "../templates/hooks/forge-gate.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs", "forge-work.mjs", "forge-status.mjs", "forge-gate.mjs", "forge-host.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -77,17 +86,17 @@ function format(value, old) {
 }
 
 /** Hides local setup files from git. Only the block between our two lines is touched. */
-function exclude(dir, personal, dry) {
+function exclude(dir, personal, dry, hosts = []) {
   const p = git(dir, "rev-parse", "--git-path", "info/exclude");
   if (p === null) return null;
   const file = path.resolve(dir, p);
   const old = readText(file) ?? "";
   const eol = old.includes("\r\n") ? "\r\n" : "\n";
   const prefix = (git(dir, "rev-parse", "--show-prefix") ?? "").replace(/[\\*?[\]]/g, "\\$&");
-  const allMine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, `/${prefix}AGENTS.override.md`, `/${prefix}.claude/HANDOFF.md`];
+  const allMine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, `/${prefix}AGENTS.override.md`, `/${prefix}.claude/HANDOFF.md`, ...Object.values(HOST_FILES).flat().map((f) => `/${prefix}${f}`)];
   const overrideTracked = git(dir, "ls-files", "--error-unmatch", "--", "AGENTS.override.md") !== null;
   const mine = personal
-    ? [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, ...(overrideTracked ? [] : [`/${prefix}AGENTS.override.md`])]
+    ? [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, ...(overrideTracked ? [] : [`/${prefix}AGENTS.override.md`]), ...hosts.flatMap((h) => HOST_FILES[h]).map((f) => `/${prefix}${f}`)]
     : [`/${prefix}.claude/HANDOFF.md`];
   const block = old.match(new RegExp(`${BEGIN}\\r?\\n([\\s\\S]*?)${END}(?:\\r?\\n)?`));
   const others = (block?.[1] ?? "").split(/\r?\n/).filter((l) => l && !allMine.includes(l));
@@ -105,7 +114,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      arch: text, ui: text, handoff: text, guard: text, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, level: text, decline: many, host: many, gemini: flag, "drop-env-rules": flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -150,6 +159,27 @@ main(() => {
     else if (personal && before.shared?.guard === false) { if (!forge.guard || typeof forge.guard !== "object") forge.guard = true; }
     else if (forge.guard === false) delete forge.guard;
   }
+  if (v.gate !== undefined) {
+    if (!["on", "off"].includes(v.gate)) throw new Error("--gate must be on or off");
+    if (v.gate === "off") forge.gate = false;
+    else if (personal && before.shared?.gate === false) forge.gate = true;
+    else delete forge.gate;
+  }
+  if (v.level !== undefined) forge.baseline = { ...(personal ? before.shared?.baseline : null), ...forge.baseline, level: v.level };
+  for (const d of v.decline) {
+    const i = d.indexOf("=");
+    if (i < 1 || !d.slice(i + 1).trim()) throw new Error(`--decline needs the form "point=reason", got "${d}"`);
+    if (!forge.baseline) throw new Error("--decline needs --level");
+    forge.baseline = { ...forge.baseline, declined: { ...forge.baseline.declined, [d.slice(0, i).trim()]: d.slice(i + 1).trim() } };
+  }
+  const levelErr = validateBaseline(forge.baseline);
+  if (levelErr) throw new Error(levelErr.replace("baseline.level", "--level"));
+  for (const h of v.host.flatMap((x) => x.split(",")).map((x) => x.trim()).filter((x) => x && x !== "claude")) {
+    if (h === "none") { forge.hosts = []; continue; }
+    if (!HOSTS.includes(h)) throw new Error(`--host must be ${HOSTS.join(", ")} or none, got "${h}"`);
+    forge.hosts = [...new Set([...(forge.hosts ?? []), h])];
+  }
+  if (v.red.length) forge.redZone = [...new Set([...(forge.redZone ?? (personal ? before.shared?.redZone : null) ?? []), ...v.red])];
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
     if (v.holdout === "off") forge.holdout = false;
@@ -185,6 +215,7 @@ main(() => {
   const target = personal ? LOCAL : SHARED;
   const settings = (files[target] ??= {});
   const active = { ...(personal ? before.shared : {}), ...forge };
+  let guarded = false;
   if (!v.prepare) {
     const wanted = active.check === false ? [] : [
       ["SessionStart", "startup|clear", hook("forge-check.mjs", 60, "--baseline")],
@@ -192,20 +223,31 @@ main(() => {
     ];
     if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
     if (active.handoff !== false) wanted.push(["PreCompact", null, hook("forge-handoff.mjs", 30, "--precompact")]);
-    if (active.guard !== false) wanted.push(["PreToolUse", "Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
+    if (active.guard !== false) wanted.push(["PreToolUse", "Read|Grep|Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
     const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
     setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
     const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
-    addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);
-    addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
+    addRules(settings, "deny", [...PUSH_RULES, ...holdoutDenies, ...v.deny]);
+    // The guard keeps env files unread. Deny rules do it only where the guard does not run, because any Read rule makes
+    // Claude Code refuse "cd src; cat a.js". Rules that are there stay until somebody passes --drop-env-rules.
+    guarded = envGuarded(Object.values(files), active);
+    if (!guarded) {
+      if (v["drop-env-rules"]) throw new Error("--drop-env-rules needs the guard, or nothing would protect the env files");
+      addRules(settings, "deny", SECRET_RULES);
+      addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
+    } else if (v["drop-env-rules"]) settings.permissions.deny = settings.permissions.deny.filter((r) => !isOldEnvRule(r));
     // One exact command, so that a session can keep the handoff up to date without a question.
     if (active.handoff !== false) addRules(settings, "allow", ["Bash", "PowerShell"].map((t) => `${t}(node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md)`));
-    addRules(settings, "ask", v.ask);
+    // A person may ask for a push to the main branch, so it is a question and not a refusal.
+    addRules(settings, "ask", [...v.ask, ...v["protect-branch"].flatMap(branchRules).filter((r) => !settings.permissions.deny.includes(r)), ...v.red.map((p) => `Edit(./${p.replace(/^\.?\//, "")})`)]);
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
   }
   // 3. Write.
-  const hidden = exclude(dir, personal, dry);
+  const hosts = (active.hosts ?? []).filter((h) => HOSTS.includes(h));
+  // Read first: a broken hooks file of theirs must stop us before anything is written.
+  const hostPlan = v.prepare ? [] : HOSTS.map((host) => [host, hostFiles(dir, host, hosts.includes(host) ? active : null)]);
+  const hidden = exclude(dir, personal, dry, hosts);
   const report = [];
   const warnings = [];
   const write = (rel, content) => {
@@ -226,6 +268,22 @@ main(() => {
     if (personal && git(dir, "ls-files", "--error-unmatch", "--", rel) !== null) continue; // the team's copy
     write(rel, readText(path.join(TEMPLATES, f)));
   }
+  for (const [host, files] of hostPlan) {
+    for (const f of files) {
+      if (personal && git(dir, "ls-files", "--error-unmatch", "--", f.file) !== null) {
+        if (forge.hosts?.includes(host)) warnings.push(`${f.file} belongs to the team, so ${host} does not run the hooks of your personal setup.`);
+        continue;
+      }
+      if (f.value || f.text) write(f.file, f.text ?? format(f.value, readText(path.join(dir, f.file))));
+      else { report.push({ file: f.file, change: "delete" }); if (!dry) fs.rmSync(path.join(dir, f.file), { force: true }); }
+    }
+  }
+  if (report.some((r) => r.file === ".codex/hooks.json" && /create|update/.test(r.change))) warnings.push("Codex runs new or changed hooks only after a person looked at them: open Codex in this project and type /hooks.");
+  if (!v.prepare && hidden !== null) {
+    const gate = installGate(dir, { remove: active.gate === false, dry, personal });
+    report.push(...gate.files.filter((f) => active.gate !== false || f.change !== "same"));
+    if (active.gate !== false) warnings.push(...gate.warnings);
+  }
   if (v.gemini && !v.prepare) {
     const geminiPath = path.join(dir, "GEMINI.md");
     const agentsPath = path.join(dir, "AGENTS.md");
@@ -241,8 +299,15 @@ main(() => {
     write("GEMINI.md", nextGemini);
   }
 
+  if (guarded) {
+    const old = Object.entries(files).filter(([, s]) => s?.permissions?.deny?.some(isOldEnvRule)).map(([rel]) => rel);
+    if (old.length) warnings.push(`${old.join(", ")} still has deny rules for env files. forge-guard.mjs protects them now, and the rules make Claude Code refuse ordinary reads such as "cd src; cat a.js". Ask the user, then run apply.mjs --drop-env-rules.`);
+    const loose = hidden === null ? [] : envFiles(dir).filter((e) => !e.tracked && !ignored(dir, e.file)).map((e) => e.file);
+    if (loose.length) warnings.push(`git does not ignore ${loose.join(", ")}, so a search through the whole project can show the values. Add them to .gitignore.`);
+  }
+
   if (!personal && hidden !== null && !dry) {
-    const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && ignored(dir, r.file)).map((r) => r.file);
+    const lost = report.filter((r) => r.change !== "delete" && r.file !== LOCAL && !r.file.startsWith(".git/") && ignored(dir, r.file)).map((r) => r.file);
     if (lost.length) warnings.push(`git ignores ${lost.join(", ")}, so teammates do not get them. Allow them in .gitignore, for example with "!.claude/hooks/".`);
     if (exists(dir, LOCAL) && !ignored(dir, LOCAL)) warnings.push(`${LOCAL} is personal. Add it to .gitignore.`);
     const handoffIgnore = git(dir, "-c", "core.quotePath=false", "check-ignore", "-v", "--", ".claude/HANDOFF.md") ?? "";

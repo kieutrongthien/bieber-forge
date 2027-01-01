@@ -4,6 +4,46 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-02
+
+Version 0.9.0: Clear projects, whichever tool opens them. Work, decisions and next steps stand in the repository, a gate in git holds for people and every AI tool, `init` has a short path for existing projects, and the hooks also run in Codex and Antigravity.
+
+### Changed
+
+- The first official release. The status "early" is gone. The README is written anew: how to start, several AI tools on one project, how to update, and what was tried in real sessions and what was not.
+- New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
+- The next step of ad-hoc work stands in the `Now` section of its work file, which is in git. `.claude/HANDOFF.md` is for roadmap slices and milestones. Work files also hold the request in its original words, what is not wanted, and the paths they may change. Finished work moves to `docs/archive/` instead of being deleted.
+- An agent may push to and merge into the main branch when the user asks for it. `--protect-branch` makes Claude Code ask before such a push. It refused it before. Projects that are set up keep their rule. `init` also said that merges are stopped, which was never true.
+- `/bieber-forge:handoff` writes into the work file, and `handoff status` shows all open work.
+- `init` reads the diff after it tries a command for `AGENTS.md`, and traces an existing example before it writes a list of places that change together. In a trial, one untried command and one incomplete list in our own documents led a session astray.
+- **`init` has a short path for existing projects, and it is the default there:** it reads the project, makes one proposal with at most four questions, puts old plans in order, wires the check and writes a short `AGENTS.md`. The interview and the project brief are for new projects and for `/bieber-forge:init full`.
+
+### Added
+
+- A logo and an icon, named in the manifests for Claude Code, Codex and Antigravity. `docs/brand.md` and `assets/template.svg` say how the next plugin of the same family gets its own.
+- **Codex and Antigravity:** `apply.mjs --host codex --host antigravity` runs the guard, the formatter and the check in these tools too, and gives them the reviewer. The plugin itself can be installed in both. Tried in real sessions of Antigravity, where it finished work that Claude Code had begun. For Codex it is tested only with the input that its documents describe.
+- `forge-status` shows a plan as it stands on the branch where the work went on, and says where that is. Before, a tool in the main folder read the old draft.
+- **Wishes that change:** the brief has a table `Changed`, and `forge-status.mjs` names open work that was agreed before.
+- **`/bieber-forge:handoff client`** writes one page for whoever takes over the project: what runs, what was accepted, which accounts and settings there are (names only), and what nobody proved.
+- **A level for the project** (`apply.mjs --level trial|product|production`): the scan shows what a professional project of that size has, and the audit names what is missing and was not declined.
+- New audit findings `dead-command` and `doc-dead-link`: documents that say to run or to read what is gone.
+- **`/bieber-forge:doctor questions`**: a fresh agent answers questions about the project, and its mistakes show what the documents lack.
+- **`scripts/docs-move.mjs`** moves documents to the archive or another folder and corrects the links from and to them. It overwrites and deletes nothing. `init` and `doctor` use it.
+- `doctor` puts plans in order the way `init` does, and the new audit finding `status-not-named` points out a setup that does not tell agents where the open work is.
+- `init` and `doctor` read a command before they run it, run nothing that writes before the user agreed, and never clean up over work that is not committed.
+- **The gate (`forge-gate.mjs`):** `apply.mjs` adds it to the git hooks of the clone, beside hooks that are there, so it holds for Claude Code, Codex, Antigravity and people alike. A commit is stopped by secrets, weakened tests, and a red zone (`--red`) without a person's yes. It warns about files outside the agreed work, files another session works on, and large changes nobody wrote down. A push runs the project's check. `--ci` does all of it in CI. Every clone needs `--install` once. `--gate off` leaves it out.
+- **`forge-status.mjs`:** what is open, the next step, who works on it, branches that are not merged, the last check, what needs a person's yes, and what contradicts the rest, in at most 400 tokens. Sessions start with the open work, if there is any.
+- **Claims:** a session says that it works on a work file, and every other tool and worktree on the computer sees it.
+- **`scripts/docs-map.mjs`** lists all documents, whether anything leads to them, and what probably became of each plan. New audit findings: `plan-scattered`, `plan-done-but-open`, `plan-status-unknown`, `doc-unreachable`.
+- `"docs"` and `"mainBranch"` in `.claude/forge.json`, for projects with an order of their own.
+
+### Fixed
+
+- Agents may run ordinary commands such as `cd src; cat a.js` again. The deny rules for env files made Claude Code refuse them or ask each time. `forge-guard.mjs` now keeps env files from being read or changed. Projects that are set up already keep the rules until you run `apply.mjs --drop-env-rules`.
+- The repo map of a Java, Kotlin or PHP project took a minute for 5,000 files and now takes less than a second. Copied libraries and minified files no longer stand at its top.
+
+## [0.8.0]
+
 ### Fixed after the same project was built a second time
 
 - New `ui.pages` in `.claude/forge.json`: `forge-ui.mjs` opens the real pages in the installed Chrome or Edge, on a phone and on a computer screen. It fails on error pages, script errors, pages wider than the screen, words broken into single letters and oversized checkboxes, and saves screenshots in `.forge-look/` for the worker and the reviewer. `design` sets it up with the new `apply.mjs --ui <file.json>`. The demo bundle says when no gate opened a page. Run `/bieber-forge:doctor` or `apply.mjs` to get the new hook file.

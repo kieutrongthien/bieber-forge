@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as common from "./forge-common.mjs";
 
-const { fingerprint, git, locate, projectRoot, readConfig, readInput, stateStore } = common;
+const { git, locate, projectRoot, readConfig, readInput } = common;
 
 /** Compatible with v0.3 forge-common.mjs where snapshotStore is not exported. */
 function getSnapshotStore(root, place) {
@@ -105,20 +105,7 @@ function collect(root, place) {
   }
 
   const config = readConfig(root);
-  let check = "unknown";
-  if (config.check === false) {
-    check = "disabled";
-  } else if (!config.check?.command) {
-    check = "none";
-  } else {
-    const checkState = stateStore(root, place).read();
-    const fp = fingerprint(root, place, config.check.ignore);
-    if (!fp.error) {
-      if (checkState.passed?.includes(fp.id)) check = "pass";
-      else if (checkState.failing && (checkState.failing.before === fp.id || checkState.failing.after === fp.id)) check = "fail";
-      else if (checkState.passed?.length || checkState.failing) check = "unchecked";
-    }
-  }
+  const check = common.checkState(root, place, config);
 
   return {
     updated: new Date().toISOString(),

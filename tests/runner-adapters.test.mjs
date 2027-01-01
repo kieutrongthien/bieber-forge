@@ -235,8 +235,12 @@ test("createClaudeAdapter runs asynchronously (concurrent calls overlap) and abo
     const fakeJs = path.join(tmp, "fake-claude.mjs");
     fs.writeFileSync(
       fakeJs,
-      `const delay = Number(process.env.FAKE_DELAY_MS || 250);
+      `import fs from "node:fs";
+const delay = Number(process.env.FAKE_DELAY_MS || 250);
+const log = (what) => process.env.FAKE_LOG && fs.appendFileSync(process.env.FAKE_LOG, what + "\\n");
+log("start");
 setTimeout(() => {
+  log("end");
   process.stdout.write(JSON.stringify({ total_cost_usd: 0.01, result: "ok", is_error: false }));
 }, delay);\n`,
     );
@@ -249,19 +253,20 @@ setTimeout(() => {
       fs.writeFileSync(binPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
     }
     process.env.CLAUDE_BIN = binPath;
-    process.env.FAKE_DELAY_MS = "300";
+    // Long enough that the second one starts before the first ends, also on a busy machine.
+    process.env.FAKE_DELAY_MS = "1500";
+    process.env.FAKE_LOG = path.join(tmp, "order.txt");
 
     const adapter = createClaudeAdapter();
-    const t0 = Date.now();
     const [a, b] = await Promise.all([
       adapter.runSlice({ dir: tmp, prompt: "one", maxUsd: 1 }),
       adapter.runSlice({ dir: tmp, prompt: "two", maxUsd: 1 }),
     ]);
-    const elapsed = Date.now() - t0;
     assert.equal(a.error, null, a.error);
     assert.equal(b.error, null, b.error);
-    // Two 300ms calls running concurrently must finish well under 550ms (sync would take >= 600ms).
-    assert.ok(elapsed < 560, `expected concurrent execution < 560ms, took ${elapsed}ms`);
+    // One after the other would be start, end, start, end. The order does not depend on the speed of the machine.
+    assert.deepEqual(fs.readFileSync(process.env.FAKE_LOG, "utf8").trim().split("\n"), ["start", "start", "end", "end"]);
+    delete process.env.FAKE_LOG;
 
     // AbortSignal must cancel a slow child immediately and return aborted: true.
     process.env.FAKE_DELAY_MS = "10000";
@@ -276,6 +281,7 @@ setTimeout(() => {
     if (oldBin === undefined) delete process.env.CLAUDE_BIN;
     else process.env.CLAUDE_BIN = oldBin;
     delete process.env.FAKE_DELAY_MS;
+    delete process.env.FAKE_LOG;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

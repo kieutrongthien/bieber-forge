@@ -1,9 +1,9 @@
 ---
 name: init
-description: Set up a new or half-finished project for agent work. Interviews the user until the goal is clear, then writes instructions, skills and hooks.
+description: Set up a project for agent work. An existing project gets a short path with one round of questions, a new one an interview until the goal is clear. Then writes instructions and hooks.
 disable-model-invocation: true
-argument-hint: "[what you want to build, or what you were asked to do here]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+argument-hint: "[full] [what you want to build, or what you were asked to do here]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/docs-map.mjs" *)
 ---
 
 # Set up this project
@@ -16,14 +16,17 @@ Plugin folder, written `<plugin>` in the reference files: `${CLAUDE_PLUGIN_ROOT}
 
 Talk to the user in the language they write in, in full plain sentences, also when another plugin asks for a shorter style. Write files in English unless the project already uses another language or the user asks for one.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 Principles that decide every choice below:
 
 - **A check beats a sentence.** If a rule can be a test, a lint rule, a hook or a permission rule, make it that. Prose is for what a machine cannot check.
 - **Write only what the code cannot say.** An agent can read the folder tree. It cannot read why, for whom, or what must never happen.
 - **Facts are your job, decisions are the user's.** Never ask what a file, a command or a search can answer. Never decide silently what only the user can know.
+- **Read a command before you run it.** Its name does not tell what it writes: open the script behind it. Before the user said yes, run only what leaves the files of the project as they are, and describe the others from their code. Look at `git status` before each try. Undo your own changes only in files that had none before: `git checkout`, `git restore`, `git stash` and `git clean` also throw away work of the user that is not committed.
 - **Little, then more.** Every line that loads in each session costs attention. `/bieber-forge:learn` adds rules when a real mistake shows they are needed.
 
-Do the stages in order and tell the user in one line which one you are in. Ask with the AskUserQuestion tool where it exists: the answer comes back in the same turn, and the user can click.
+An existing project takes the **short path**, a new one the stages below. Do them in order and tell the user in one line which one you are in. Ask with the AskUserQuestion tool where it exists: the answer comes back in the same turn, and the user can click.
 
 ## 1. Look
 
@@ -31,10 +34,12 @@ Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" .` It only reads. Then take t
 
 - `setup.brief` is set and `setup.briefConfirmed` is false: an earlier interview stopped halfway. Read the brief, keep `setup.mode`, and go on at stage 4 with the open questions.
 - `setup.briefConfirmed` is true: this project is set up. Say so, show `setup.findings`, and ask what the user wants: repair it (follow `/bieber-forge:doctor`), change the goal (stage 4, for the parts that change), or finish what is missing. Do not start over.
-- `kind: "existing"`: before asking anything, read the README, the existing instruction files, the CI configuration, the main entry points and the last 30 commits. Run the test or build command you found, if it runs locally and touches no shared database or service. Perform a **brownfield baseline audit**: record what builds or fails today, coupling hotspots, duplicated domain rules, missing test harnesses, and risk folders. Note whether Milestone `M0` (Stabilization & Safety Net) is needed before adding features.
+- `kind: "existing"`, `setup.mode` is set and there is no brief: the short path was taken here. Do as in the case above. If the input starts with `full`, go to stage 4 for the brief.
+- `kind: "existing"` and the input starts with `full`, or the user asks for the interview: before asking anything, read the README, the existing instruction files, the CI configuration, the main entry points and the last 30 commits. Run the test or build command you found, if it runs locally and touches no shared database or service. Perform a **brownfield baseline audit**: record what builds or fails today, coupling hotspots, duplicated domain rules, missing test harnesses, and risk folders. Note whether Milestone `M0` (Stabilization & Safety Net) is needed before adding features.
+- `kind: "existing"` otherwise: take the short path. Read [references/existing.md](references/existing.md) and follow it instead of the stages below, which it names where it needs them. Tell the user in one line that `/bieber-forge:init full` is the long way, with an interview about goals and requirements.
 - `kind: "new"`: there is nothing to read yet.
 
-Give the Product Owner a short plain-language picture: what exists today, what works, what is broken or risky, and whether stabilization should come first.
+On the long way, give the Product Owner a short plain-language picture: what exists today, what works, what is broken or risky, and whether stabilization should come first.
 
 ## 2. Ground rules
 
@@ -79,7 +84,7 @@ Write the instruction files as `references/setup.md` says. Edit existing files, 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protect-branch main \
   --check "<one command that proves the project works>" --check-ignore "*.md" \
   --format "ts,vue=npx prettier --write {file}" \
-  --ask "Edit(./src/payments/**)" --ask "Bash(<deploy command> *)"
+  --red "src/payments/**" --ask "Bash(<deploy command> *)"
 ```
 
 - Pass `--check` only with a command you ran in this session and saw pass. If the project's checks fail today, wire the part that passes and note the rest in the brief under known problems.
@@ -92,7 +97,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protec
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` Fix every error in files you wrote. Errors in files of the team go to the user as a list, with your advice. Do not change those files to make the audit quiet.
 2. If a check is wired: break one thing on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, and see exit code 2. Undo it, run again, and see exit code 0. Check with `git status` that nothing is left behind.
-3. Run each command you wrote into `AGENTS.md`, or mark it as not tried.
+   Then try the gate: stage the removal of a test with `git rm --cached -q <test file>`, run `node .claude/hooks/forge-gate.mjs --hook pre-commit`, see `[weaker-tests]`, and undo it with `git reset -q -- <test file>`. Without a test, tell the user that the gate was not tried. Do not try it with a made-up key: the guard hook stops you from writing one.
+3. Run each command you wrote into `AGENTS.md`, unless it reaches a shared or live system or writes into files with changes that are not committed, and read `git diff` after it. One that changes more than its line says, for example sorts a whole file again to add one entry, gets that fact beside it or leaves the file. Undo what your try changed, and mark what you did not run as not tried.
 
 Say plainly what you could not prove.
 
@@ -107,7 +113,8 @@ In a few lines, in Product Owner language: what now exists, what is enforced by 
 
 - Run `/bieber-forge:design` next to settle architecture, UI prototype (if any), and the Milestone/Slice roadmap.
 - Once the roadmap is approved, `bieber-forge:work` executes slices autonomously through each Milestone PO Demo (and starts by itself for ad-hoc tasks).
-- Run `/bieber-forge:handoff` before ending a session or switching to Codex or Antigravity (`.claude/HANDOFF.md` stays local and git-excluded in both modes).
+- `node .claude/hooks/forge-status.mjs` shows what is open, in every tool and in a plain terminal. Run `/bieber-forge:handoff` before you stop with something unfinished or switch to another tool or account.
+- Every new clone needs `node .claude/hooks/forge-gate.mjs --install` once.
 - `/bieber-forge:release` handles production readiness, releases, and incidents (user-invoked only); `/bieber-forge:learn` turns mistakes into permanent guards; `/bieber-forge:doctor` audits setup and factory drift.
 - Type `/run-skill-generator` once the project runs so Claude Code records how to start it.
 

@@ -46,6 +46,16 @@ export function springSecrets(dir, files) {
     .filter((x) => x.keys.length);
 }
 
+/** Does forge-guard look at every file that Claude Code opens? Setups before 0.9 had it only on writes and commands. */
+export function envGuarded(settings, config) {
+  if (config?.guard === false) return false;
+  return settings.flatMap((s) => s?.hooks?.PreToolUse ?? [])
+    .some((g) => (g.hooks ?? []).some((h) => /\/forge-guard\.mjs$/.test(h.args?.[0] ?? "")) && (!g.matcher || g.matcher.split(/[|,]/).some((m) => m.trim() === "Read")));
+}
+
+/** A rule that apply.mjs wrote before 0.9 to keep env files unread. */
+export const isOldEnvRule = (rule) => /^Read\((\*\*\/\.env(\.local|\.\*\.local|\.production)?|\.\/(.*\/)?\.env(\.[^/()*]+)?)\)$/.test(rule);
+
 /** Does a deny rule such as Read(**\/.env) cover this file? */
 export function covered(file, denies) {
   return denies.some((rule) => {

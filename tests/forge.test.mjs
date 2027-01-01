@@ -28,8 +28,9 @@ test("apply merges, keeps what was there, and changes nothing the second time", 
   assert.match(first, /^ {4}"model"/m, "the indentation is kept");
   const s = JSON.parse(first);
   assert.equal(s.model, "opus"); assert.equal(s.hooks.Stop.length, 2); assert.equal(s.attribution.commit, "");
-  for (const r of ["Read(x)", "Read(**/.env)", "Bash(git push * --force)", "PowerShell(git push --force *)", "Bash(git push * main)", "Bash(git push * *:main)"]) assert.ok(s.permissions.deny.includes(r), r);
-  assert.deepEqual(s.permissions.ask, ["Edit(./src/payments/**)"]);
+  for (const r of ["Read(x)", "Bash(git push * --force)", "PowerShell(git push --force *)", "Bash(git push * --force *)"]) assert.ok(s.permissions.deny.includes(r), r);
+  for (const r of ["Bash(git push * main)", "Bash(git push * *:main)"]) assert.ok(s.permissions.ask.includes(r) && !s.permissions.deny.includes(r), `${r}: a person may want it`);
+  assert.ok(s.permissions.ask.includes("Edit(./src/payments/**)"));
 });
 
 test("apply keeps line ends, and options that are not passed again", () => {
@@ -87,11 +88,11 @@ test("shared files that git ignores are reported by apply and audit", () => {
   assert.ok(codes(dir, "error").includes("hook-not-shared"));
 });
 
-test("apply denies reading env files that git does not track, wherever they are", () => {
+test("apply without the guard denies reading env files that git does not track, wherever they are", () => {
   const dir = project({ ".gitignore": ".env*\n" });
   put(dir, { ".env.staging": "A=1", "services/java/app/.env.uat": "A=1", ".env.example": "A=" });
-  const deny = apply(dir, "--mode", "shared").settings.permissions.deny;
-  assert.ok(deny.includes("Read(./.env.staging)")); assert.ok(deny.includes("Read(./services/java/app/.env.uat)")); assert.ok(!deny.some((d) => /example/.test(d)));
+  const deny = apply(dir, "--mode", "shared", "--guard", "off").settings.permissions.deny;
+  assert.ok(deny.includes("Read(**/.env)")); assert.ok(deny.includes("Read(./.env.staging)")); assert.ok(deny.includes("Read(./services/java/app/.env.uat)")); assert.ok(!deny.some((d) => /example/.test(d)));
   assert.ok(!codes(dir).includes("secret-readable"));
 });
 
