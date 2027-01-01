@@ -13,7 +13,7 @@ const person = { CLAUDECODE: "", FORGE_TOOL: "", FORGE_SESSION: "" };
 const agent = (tool, session = "") => ({ CLAUDECODE: "", FORGE_TOOL: tool, FORGE_SESSION: session });
 const KEY = ["sk", "ant", "api03", "a1B2c3D4e5F6g7H8i9J0k1L2"].join("-");
 const TEST = 'import { test } from "node:test";\ntest("a", () => { assert.equal(a(), 1); });\ntest("b", () => { assert.equal(b(), 2); });\n';
-const CHECK = 'const fs = require("fs"); fs.appendFileSync(process.env.RUNS || "/dev/null", "."); if (fs.existsSync("BAD")) { console.log("boom at line 7"); process.exit(1); }';
+const CHECK = 'const fs = require("fs"); if (process.env.RUNS) fs.appendFileSync(process.env.RUNS, "."); if (fs.existsSync("BAD")) { console.log("boom at line 7"); process.exit(1); }';
 
 function gitAs(dir, env, ...a) {
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8", env: { ...process.env, ...env } });
