@@ -1,9 +1,9 @@
 ---
 name: init
-description: Set up a new or half-finished project for agent work. Interviews the user until the goal is clear, then writes instructions, skills and hooks.
+description: Set up a project for agent work. An existing project gets a short path with one round of questions, a new one an interview until the goal is clear. Then writes instructions and hooks.
 disable-model-invocation: true
-argument-hint: "[what you want to build, or what you were asked to do here]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *)
+argument-hint: "[full] [what you want to build, or what you were asked to do here]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/docs-map.mjs" *)
 ---
 
 # Set up this project
@@ -23,7 +23,7 @@ Principles that decide every choice below:
 - **Facts are your job, decisions are the user's.** Never ask what a file, a command or a search can answer. Never decide silently what only the user can know.
 - **Little, then more.** Every line that loads in each session costs attention. `/bieber-forge:learn` adds rules when a real mistake shows they are needed.
 
-Do the stages in order and tell the user in one line which one you are in. Ask with the AskUserQuestion tool where it exists: the answer comes back in the same turn, and the user can click.
+An existing project takes the **short path**, a new one the stages below. Do them in order and tell the user in one line which one you are in. Ask with the AskUserQuestion tool where it exists: the answer comes back in the same turn, and the user can click.
 
 ## 1. Look
 
@@ -31,10 +31,12 @@ Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" .` It only reads. Then take t
 
 - `setup.brief` is set and `setup.briefConfirmed` is false: an earlier interview stopped halfway. Read the brief, keep `setup.mode`, and go on at stage 4 with the open questions.
 - `setup.briefConfirmed` is true: this project is set up. Say so, show `setup.findings`, and ask what the user wants: repair it (follow `/bieber-forge:doctor`), change the goal (stage 4, for the parts that change), or finish what is missing. Do not start over.
-- `kind: "existing"`: before asking anything, read the README, the existing instruction files, the CI configuration, the main entry points and the last 30 commits. Run the test or build command you found, if it runs locally and touches no shared database or service. Perform a **brownfield baseline audit**: record what builds or fails today, coupling hotspots, duplicated domain rules, missing test harnesses, and risk folders. Note whether Milestone `M0` (Stabilization & Safety Net) is needed before adding features.
+- `kind: "existing"`, `setup.mode` is set and there is no brief: the short path was taken here. Do as in the case above. If the input starts with `full`, go to stage 4 for the brief.
+- `kind: "existing"` and the input starts with `full`, or the user asks for the interview: before asking anything, read the README, the existing instruction files, the CI configuration, the main entry points and the last 30 commits. Run the test or build command you found, if it runs locally and touches no shared database or service. Perform a **brownfield baseline audit**: record what builds or fails today, coupling hotspots, duplicated domain rules, missing test harnesses, and risk folders. Note whether Milestone `M0` (Stabilization & Safety Net) is needed before adding features.
+- `kind: "existing"` otherwise: take the short path. Read [references/existing.md](references/existing.md) and follow it instead of the stages below, which it names where it needs them. Tell the user in one line that `/bieber-forge:init full` is the long way, with an interview about goals and requirements.
 - `kind: "new"`: there is nothing to read yet.
 
-Give the Product Owner a short plain-language picture: what exists today, what works, what is broken or risky, and whether stabilization should come first.
+On the long way, give the Product Owner a short plain-language picture: what exists today, what works, what is broken or risky, and whether stabilization should come first.
 
 ## 2. Ground rules
 

@@ -17,7 +17,7 @@ Talk to the user (the Product Owner) in the language they write in, using clear 
 ## 1. Prerequisite gate
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` to determine `mode` (`shared` or `personal`) and locate the brief (`docs/project-brief.md` in shared mode, `.claude/project-brief.md` in personal mode).
-2. Read the brief completely. If no brief exists, stop and ask the PO to run `/bieber-forge:init`.
+2. Read the brief completely. If no brief exists, stop and ask the PO to run `/bieber-forge:init full`. The short path for existing projects does not write one.
 3. If `briefConfirmed` is false or any `[OPEN]` remains, stop and resolve those open questions with the PO before designing. Never design over guessed business rules.
 4. Check that core requirements have stable IDs (`REQ-01`, `REQ-02`, ...). If an older brief lacks IDs, assign them cleanly and confirm with the PO.
 

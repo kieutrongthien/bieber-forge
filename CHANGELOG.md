@@ -10,9 +10,11 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 - The next step of ad-hoc work stands in the `Now` section of its work file, which is in git. `.claude/HANDOFF.md` is for roadmap slices and milestones. Work files also hold the request in its original words, what is not wanted, and the paths they may change. Finished work moves to `docs/archive/` instead of being deleted.
 - `/bieber-forge:handoff` writes into the work file, and `handoff status` shows all open work.
 - `init` reads the diff after it tries a command for `AGENTS.md`, and traces an existing example before it writes a list of places that change together. In a trial, one untried command and one incomplete list in our own documents led a session astray.
+- **`init` has a short path for existing projects, and it is the default there:** it reads the project, makes one proposal with at most four questions, puts old plans in order, wires the check and writes a short `AGENTS.md`. The interview and the project brief are for new projects and for `/bieber-forge:init full`.
 
 ### Added
 
+- **`scripts/docs-move.mjs`** moves documents to the archive or another folder and corrects the links from and to them. It overwrites and deletes nothing. `init` and `doctor` use it.
 - **The gate (`forge-gate.mjs`):** `apply.mjs` adds it to the git hooks of the clone, beside hooks that are there, so it holds for Claude Code, Codex, Antigravity and people alike. A commit is stopped by secrets, weakened tests, and a red zone (`--red`) without a person's yes. It warns about files outside the agreed work, files another session works on, and large changes nobody wrote down. A push runs the project's check. `--ci` does all of it in CI. Every clone needs `--install` once. `--gate off` leaves it out.
 - **`forge-status.mjs`:** what is open, the next step, who works on it, branches that are not merged, the last check, what needs a person's yes, and what contradicts the rest, in at most 400 tokens. Sessions start with the open work, if there is any.
 - **Claims:** a session says that it works on a work file, and every other tool and worktree on the computer sees it.

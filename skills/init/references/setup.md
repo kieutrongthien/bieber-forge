@@ -10,7 +10,7 @@ Put each fact in one place only, as high in this list as it can go:
 
 ## AGENTS.md and CLAUDE.md
 
-Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never over 150. Replace every `[FILL: ...]` or delete its line.
+Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never over 150 (80 at most on the short path). Replace every `[FILL: ...]` or delete its line.
 
 - A line stays only if an agent would do the wrong thing without it. "Write clean code" does not pass. "Amounts are integers in VND, never floats" does.
 - "Rules agents often break" starts with rules from the brief. Do not invent rules to fill the section. Two real ones are better than ten guesses.

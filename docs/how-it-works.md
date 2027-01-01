@@ -27,6 +27,17 @@ When `docs/work/` holds open work, the same digest names up to three files with 
 
 ## Stages of `init`
 
+An existing project takes the short path, which has one stop instead of an interview:
+
+| Step | Reads or writes | Ends when |
+| --- | --- | --- |
+| Look | Reads the code, the documents with `scripts/docs-map.mjs`, and runs the check it finds | The agent knows what works, what fails, and which plans are open |
+| One proposal | Nothing | You answered at most four questions and agreed to one list: plans, files, rules, hooks |
+| Order | Moves finished plans to `docs/archive/` and open ones to `docs/work/` with `scripts/docs-move.mjs`. Only in shared mode, and nothing is deleted | Each open plan has its next step under `## Now` |
+| Write and prove | `AGENTS.md` with about 60 lines, 80 at most, settings and hooks. Stages 6 and 7 below | The audit has no errors, the check has stopped broken code once, and `forge-status.mjs` names the open work |
+
+It writes no project brief, so goals and requirements stay unwritten. `/bieber-forge:init full` adds them with the interview, and `design` needs them. A new project, or `full`, goes through these stages:
+
 | Stage | Reads or writes | Ends when |
 | --- | --- | --- |
 | 1. Look | Reads the project with `scripts/scan.mjs`, then the code | The agent can describe the project, or knows that it is empty |
@@ -79,7 +90,9 @@ Unfinished work lies in `docs/work/` (`.claude/work/` in personal mode), one fil
 
 **Claims.** `--claim <work file>` says that this session works on it. A commit that belongs to the work renews the claim. Claims lie in `.git/forge/claims/`, so every tool, account and worktree on the computer sees them, and another computer does not. They end after four hours, or with `--release`. The tool is known by what it puts into the environment; `FORGE_TOOL` and `FORGE_SESSION` say it for one that leaves no trace.
 
-`scripts/docs-map.mjs` is for a project that is not in order yet. It lists every document, whether an entry file leads to it, and for each plan outside `docs/work/` a suggestion, `open`, `done`, `dropped` or `unclear`, with the reason: what its status line says, its boxes, whether its branch is merged, and how many of the files it wanted to create exist. It only reads. `doctor` uses it.
+`scripts/docs-map.mjs` is for a project that is not in order yet. It lists every document, whether an entry file leads to it, and for each plan outside `docs/work/` a suggestion, `open`, `done`, `dropped` or `unclear`, with the reason: what its status line says, its boxes, whether its branch is merged, and how many of the files it wanted to create exist. It only reads. `init` and `doctor` use it.
+
+`scripts/docs-move.mjs` moves the documents you agreed on, to the archive or with `--to` to another folder. It corrects the Markdown links from and to them, and lists where else an old path is named. It overwrites nothing, and if one file cannot move, none does.
 
 ## The gate (`forge-gate.mjs`)
 
@@ -155,7 +168,7 @@ Runs a 5-part **Production Readiness Gate** (Goal/Roadmap & clean handoff, Quali
 
 A **new** project has no code, so there is nothing to check yet. The check hook is installed anyway (`check: null`), and `init` routes to `/bieber-forge:design` (retaining a fast-track first version only for tiny single-purpose scripts). Slice `S1.1` scaffolds the stack and sets `"check"` in `.claude/forge.json` (or `forge.local.json`). Build it with `/bieber-forge:work` and commit it: `factory-loop.mjs` reads the check once when it starts and does not let a slice change it, so the loop takes over from `S1.2`. If you code outside the roadmap, the hook asks for a check command once code exists.
 
-An **existing** project is read before the first question. The interview then covers your task in it, known failures, code that looks wrong on purpose, and three zones:
+An **existing** project is read before the first question, and then takes the short path above. With `/bieber-forge:init full` the interview also covers your task in it, known failures, code that looks wrong on purpose, and three zones:
 
 | Zone | Typical code | The agent |
 | --- | --- | --- |

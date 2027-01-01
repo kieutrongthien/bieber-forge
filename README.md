@@ -60,13 +60,13 @@ Open Claude Code in an empty folder, or in a project you just joined:
 /bieber-forge:init An online booking tool for small hair salons
 ```
 
-Then ask for features and fixes as usual. The text after the command is optional. The interview runs in the language you write in, and generated files are in English unless you ask otherwise.
+Then ask for features and fixes as usual. The text after the command is optional. A project that has code already takes a short path: one proposal, one round of questions, no interview. `/bieber-forge:init full` asks for the interview. It runs in the language you write in, and generated files are in English unless you ask otherwise.
 
 ## Commands
 
 | Command | Use it | What it does |
 | --- | --- | --- |
-| `/bieber-forge:init` | Once per project | Scans (with brownfield deep audit), interviews the PO (`REQ-xx`), writes and wires the setup |
+| `/bieber-forge:init` | Once per project | Existing project: reads it, puts its plans in order, wires its check, writes a short `AGENTS.md`. New project, or `init full`: interviews the PO (`REQ-xx`) first |
 | `/bieber-forge:design` | After `init` (or before a major epic) | Produces `architecture.md` (SOLID, DRY, patterns), `design-system.md` + standalone HTML/CSS visual prototype (if UI), and `roadmap.md` traced to `REQ-xx` |
 | `/bieber-forge:holdout` | Optional before autonomous milestones | Authors hidden PO black-box acceptance scenarios (external `~/.bieber-forge/holdouts/` by default, or denied `--holdout-dir`) run blindly via `forge-holdout.mjs` |
 | `/bieber-forge:work` | For roadmap slices, features, bugs, refactors. Starts by itself, or type it | Runs approved roadmap slices autonomously through Milestone PO Demo (or run `node scripts/factory-loop.mjs --worktree --fallback codex` for isolated fresh-context sessions with Claude/Codex failover), enforces SOLID/UI craft, proves behavior, and runs independent review |
@@ -91,7 +91,9 @@ The work file lets a later session, another tool or another person continue with
 
 ```mermaid
 flowchart LR
-  A[Scan & audit<br/>read only] --> B[Ground rules:<br/>shared or personal,<br/>git]
+  A[Scan & audit<br/>read only] -- existing project --> S[One proposal:<br/>plans, check, rules]
+  S -- approved --> T[Order & wire<br/>archive, AGENTS.md, hooks]
+  A -- "new project, or full" --> B[Ground rules:<br/>shared or personal,<br/>git]
   B --> C[PO Interview<br/>REQ-xx]
   C -- open questions --> C
   C -- brief confirmed --> D[Propose & wire<br/>AGENTS.md, hooks]
@@ -99,13 +101,13 @@ flowchart LR
   E -- PO approves --> F["/bieber-forge:work<br/>Autonomous slices<br/>to PO Demo"]
 ```
 
-It asks for PO approval when the brief is complete, before wiring the setup, and before starting autonomous slice execution after `/bieber-forge:design`. You can stop during the interview and run the command again later. It continues with the open questions.
+On the long way it asks for PO approval when the brief is complete, before wiring the setup, and before starting autonomous slice execution after `/bieber-forge:design`. You can stop during the interview and run the command again later. It continues with the open questions.
 
 ## What you get
 
 | File | Purpose |
 | --- | --- |
-| `docs/project-brief.md` | PO goal, users, numbered requirements (`REQ-xx`), scope, domain rules, risks, unknowns |
+| `docs/project-brief.md` | Not on the short path. PO goal, users, numbered requirements (`REQ-xx`), scope, domain rules, risks, unknowns |
 | `docs/architecture.md` | System boundaries (SOLID), pragmatic DRY rules, Design Patterns with exemplar paths, ADRs |
 | `docs/design-system.md` | Domain-fit aesthetic direction, semantic tokens, Anti-AI-Slop ban list, 7 states, PO prototype status (UI projects) |
 | `docs/roadmap.md` | Milestones (`M0` brownfield stabilization -> `M1` MVP -> Launch) split into vertical Slices traced to `REQ-xx` |
