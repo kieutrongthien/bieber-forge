@@ -49,7 +49,7 @@ Move documents only in shared mode. In a personal setup they belong to somebody 
 Follow stages 6 and 7 of the skill, with these differences:
 
 - Aim for 60 lines in `AGENTS.md`, never over 80. There is no brief, so delete the link to it and write goal, domain rules and risky areas into `AGENTS.md` itself, as far as you know them. What nobody answered stays out.
-- An `AGENTS.md` or `CLAUDE.md` that exists is completed, not replaced. Show the change as a diff first.
+- An `AGENTS.md` or `CLAUDE.md` that exists is completed, not replaced. Show the change as a diff first. When you correct a fact that is out of date, search for it in the other documents too: a number of tests or a state often stands in several. Correct all of them, or name those you left.
 - Known failures go into the last message and, if an agent would trip over them, into one line of `AGENTS.md`.
 - Run `node .claude/hooks/forge-status.mjs` at the end. It has to name the open work with its next step.
 

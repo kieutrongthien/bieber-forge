@@ -316,7 +316,7 @@ function report(r, moment) {
   const out = [];
   if (r.stops.length) out.push(`bieber-forge: the ${moment} was stopped.`, ...r.stops.map((s) => `- [${s.rule}] ${s.text}`));
   if (r.ask) out.push(`If this is really wanted, a person looks at the staged change and runs, in their own terminal: node ${SELF} --approve "<why>"`, "An AI agent does not run that. It asks the user and says what would change and why.");
-  if (r.stops.length && moment !== "build") out.push("Then try again. --no-verify does not help: CI checks the same.");
+  if (r.stops.length && moment !== "build") out.push("Then try again. Do not go around it with --no-verify. Where CI runs the gate, it finds the same.");
   if (r.notes.length) out.push("bieber-forge: please look at this:", ...r.notes.map((n) => `- ${n}`));
   if (out.length) process.stderr.write(`${out.join("\n")}\n`);
   return !r.stops.length ? 0 : moment === "build" ? 1 : STOP;
