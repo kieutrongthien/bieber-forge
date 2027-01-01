@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkState, git, locate, projectRoot, readConfig } from "./forge-common.mjs";
 import { gateInstalled } from "./forge-gate.mjs";
-import { ago, claim, isMerged, isMine, isOpen, mainBranch, missedChanges, places, readChanges, readClaims, readWork, release, who } from "./forge-work.mjs";
+import { ago, claim, isMerged, isMine, isOpen, mainBranch, missedChanges, places, readChanges, readClaims, readWork, release, who, workElsewhere } from "./forge-work.mjs";
 
 const MAX_BYTES = 1600; // about 400 tokens
 const DAY = 86400e3;
@@ -72,7 +72,10 @@ const rank = (w, branch) => (w.branch && w.branch === branch ? 0 : w.status === 
 export function readStatus(root, { me = who(), now = Date.now(), quick = false } = {}) {
   const config = readConfig(root);
   const place = locate(root);
-  const work = readWork(root, config);
+  const dirty = place ? changedFiles(root) : [];
+  const newer = place ? workElsewhere(root, config, dirty) : [];
+  const here = readWork(root, config);
+  const work = [...here.filter((w) => !newer.some((n) => n.file === w.file)), ...newer.filter((n) => !n.gone && (isOpen(n) || here.some((w) => w.file === n.file)))];
   const claims = readClaims(root, place, now);
   const { work: workDir, archive } = places(config);
   const main = place ? mainBranch(root, config) : null;
@@ -81,7 +84,9 @@ export function readStatus(root, { me = who(), now = Date.now(), quick = false }
   if (config.error) problems.push(`${config.error}, so the settings of this project are not used.`);
   if (place && config.gate !== false && fs.existsSync(path.join(root, ".claude/hooks/forge-gate.mjs")) && !gateInstalled(root, place)) problems.push("Git does not run the gate of this project in this clone. Run: node .claude/hooks/forge-gate.mjs --install");
   const changes = readChanges(root);
+  for (const n of newer.filter((x) => x.gone && here.some((w) => w.file === x.file))) problems.push(`${n.file} is gone on ${n.elsewhere.branch}, so it is probably finished there. The copy here is older.`);
   for (const w of work) {
+    if (w.elsewhere) continue; // its own branch says what is wrong with it
     if (isOpen(w)) for (const c of missedChanges(w, changes)) problems.push(`${w.file} was agreed before ${c.reqs.filter((r) => w.reqs.includes(r)).join(", ")} changed on ${c.date}. Compare it with ${c.file}, then write "change of ${c.date}" into its decisions.`);
     if (!isOpen(w)) { problems.push(`${w.file} is ${w.status}. Move it to ${archive}/ with one line about its result.`); continue; }
     if (!w.status) problems.push(`${w.file} has no "Status:" line. Is it open?`);
@@ -94,7 +99,6 @@ export function readStatus(root, { me = who(), now = Date.now(), quick = false }
       if (tip(w.branch) !== tip(main) && isMerged(root, w.branch, main)) problems.push(`${w.file} is open, but its branch ${w.branch} is merged into ${main}.`);
     }
   }
-  const dirty = place ? changedFiles(root) : [];
   if (!quick && place) {
     for (const c of collisions(root, place, dirty)) problems.push(`Also changed in the worktree ${c.tree}: ${c.files.slice(0, 3).join(", ")}${c.files.length > 3 ? ` and ${c.files.length - 3} more` : ""}.`);
   }
@@ -123,8 +127,10 @@ function workLines(s, now, limit) {
   for (const w of s.work.slice(0, limit)) {
     const facts = [w.status === "draft" ? "draft, waits for a yes" : w.status || "no status", ...(w.checks ? [`${w.seen} of ${w.checks} checks seen`] : []), ...(w.branch ? [`branch ${w.branch}`] : [])];
     lines.push(`- ${w.file}: ${cap(w.title, 70)} (${facts.join(", ")})`);
+    if (w.elsewhere) lines.push(`  This is how it stands on ${w.elsewhere.branch}${w.elsewhere.tree ? `, in ${w.elsewhere.tree}` : ""}. Read and change it there: what this folder has is older.`);
     if (w.next) lines.push(`  Next: ${cap(w.next, 200)}`);
-    for (const c of w.claims.filter((x) => !x.mine).slice(0, 2)) lines.push(`  In use by ${c.tool || "somebody"} on ${c.branch || "no branch"}, ${ago(now - c.time)}. Ask before you work on it too.`);
+    const others = w.claims.filter((x, i, all) => !x.mine && all.findIndex((y) => !y.mine && y.tool === x.tool && y.branch === x.branch) === i);
+    for (const c of others.slice(0, 2)) lines.push(`  In use by ${c.tool || "somebody"} on ${c.branch || "no branch"}, ${ago(now - c.time)}. Ask before you work on it too.`);
   }
   if (s.work.length > limit) lines.push(`- and ${s.work.length - limit} more in ${s.workDir}/`);
   if (s.handoff) {

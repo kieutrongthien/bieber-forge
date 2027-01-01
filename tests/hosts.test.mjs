@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Bieber Kieu
 
-// The hooks inside Codex and Antigravity. The inputs follow the documents of both tools, read on 2 January 2027.
-// They were not recorded from a running session: that needs an account of each.
+// The hooks inside Codex and Antigravity. The inputs for Antigravity have the fields that version 1.6.7 sent in real
+// sessions on 2 January 2027. Those for Codex follow its documents only.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -65,9 +65,9 @@ test("hosts: the guard in Antigravity, with today's and older names of its tools
     ["write_file", { Path: path.join(dir, "src/a.js"), Content: KEY }, "deny"],
     ["replace_file_content", { TargetFile: path.join(dir, "src/a.js"), ReplacementContent: KEY }, "deny"],
     ["edit_file", { Path: path.join(dir, "src/a.js"), Target: "1", Replacement: "2" }, "allow"],
-    ["edit_file", { Path: path.join(dir, "src/pay/b.js"), Target: "1", Replacement: "2" }, "ask"],
+    ["edit_file", { Path: path.join(dir, "src/pay/b.js"), Target: "1", Replacement: "2" }, "force_ask"],
     ["read_file", { Path: path.join(dir, "src/pay/b.js") }, "allow"],
-    ["read_file", { Somewhere: "x" }, "ask"],
+    ["read_file", { Somewhere: "x" }, "force_ask"],
     ["search_web", { query: "x" }, "allow"],
   ]) assert.equal(agy(dir, name, args), wanted, `${name} ${JSON.stringify(args)}`);
 });
@@ -91,14 +91,28 @@ test("hosts: a failing check keeps both tools at work, and the user is told when
   assert.deepEqual(stop("antigravity"), {}, "and then it may stop");
 });
 
+test("hosts: an edit in a worktree follows the red zone and the check of that worktree", () => {
+  const dir = hosted("--red", "src/pay/**");
+  const tree = path.join(dir, ".claude/worktrees/two");
+  git(dir, "worktree", "add", "-q", "-b", "two", tree);
+  const stop = (host) => call(dir, host, "Stop", host === "codex" ? { session_id: "s", cwd: dir, hook_event_name: "Stop" } : { conversationId: "c", workspacePaths: [dir], cwd: dir, terminationReason: "NO_TOOL_CALL" });
+  assert.equal(agy(dir, "edit_file", { Path: path.join(tree, "src/pay/b.js"), Target: "1", Replacement: "2" }), "force_ask");
+  assert.equal(agy(dir, "write_file", { Path: path.join(tree, "src/new/c.js"), Content: "2" }), "allow");
+  assert.equal(codex(dir, "apply_patch", `*** Begin Patch\n*** Add File: ${path.join(tree, "BAD")}\n+x\n*** End Patch`), "allow");
+  put(tree, { BAD: "x" });
+  for (const r of [stop("antigravity"), stop("codex")]) assert.match(r.reason, /^In .*two: The project check failed[\s\S]*boom at line 7/);
+  fs.rmSync(path.join(tree, "BAD"));
+  assert.deepEqual(stop("codex"), {});
+});
+
 test("hosts: edited files are formatted, and a new session hears of open work", () => {
   const dir = hosted("--format", "js=node fmt.cjs {file}");
   put(dir, { "fmt.cjs": 'const fs=require("fs"),f=process.argv[2];if(fs.readFileSync(f,"utf8").includes("broken")){console.error("cannot parse");process.exit(1)}fs.appendFileSync(f,"//ok")', "docs/work/login.md": "# Login\nStatus: approved 2027-01-01\n## Now\nwrite the form\n" });
   call(dir, "codex", "PostToolUse", { cwd: dir, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: src/a.js\n+1\n*** Delete File: gone.js\n*** End Patch" } });
   assert.equal(fs.readFileSync(path.join(dir, "src/a.js"), "utf8"), "1//ok");
   put(dir, { "src/c.js": "broken" });
-  const r = call(dir, "antigravity", "PostToolUse", { cwd: dir, workspacePaths: [dir], toolCall: { name: "write_file", args: { Path: path.join(dir, "src/c.js") } }, result: "written" });
-  assert.match(r.overwriteResult, /^written\nFormatting src.c\.js failed[\s\S]*cannot parse/);
+  const r = call(dir, "antigravity", "PostToolUse", { cwd: dir, workspacePaths: [dir], toolCall: { name: "write_file", args: { Path: path.join(dir, "src/c.js") } } });
+  assert.match(r.overwriteResult, /^The edit was made\. Formatting src.c\.js failed[\s\S]*cannot parse/);
   assert.match(call(dir, "codex", "SessionStart", { cwd: dir, source: "startup" }).hookSpecificOutput.additionalContext, /Login[\s\S]*Next: write the form/);
   assert.match(call(dir, "antigravity", "SessionStart", { cwd: dir, workspacePaths: [dir] }).injectSteps[0].systemMessage.systemMessage, /Next: write the form/);
 });

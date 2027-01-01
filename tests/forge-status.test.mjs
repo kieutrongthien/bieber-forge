@@ -3,6 +3,7 @@
 
 // forge-status: where are we?
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -111,4 +112,22 @@ test("status: names everything that needs a person's yes, and says when the list
   assert.match(red(["src/pay.js", "db/**"]), /^Only with a person's yes: changes to src\/pay\.js, db\/\*\* \(the whole list\), and weaker tests$/m);
   assert.match(red(Array.from({ length: 8 }, (_, i) => `s${i}`)), /s5 and 2 more in \.claude\/forge\.json, and weaker tests/);
   for (const none of [undefined, [], "src", [1, " "]]) assert.doesNotMatch(red(none), /person's yes/);
+});
+
+test("status: a plan that went on in another branch is shown as it stands there, also when this folder never had it", () => {
+  const plan = (status, now) => `# Moving\nStatus: ${status}\n## Now\n${now}\n`;
+  const at = (dir, when, ...a) => { const r = spawnSync("git", a, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } }); assert.equal(r.status, 0, r.stderr); };
+  const dir = project({ "docs/work/moving.md": plan("draft", "ask"), "docs/work/old.md": plan("approved 2027-01-01", "finish it") });
+  const tree = path.join(path.dirname(dir), `${path.basename(dir)} there`);
+  git(dir, "worktree", "add", "-q", "-b", "feat/moving", tree);
+  put(tree, { "docs/work/moving.md": plan("approved 2027-01-02", "build the second part"), "docs/work/new.md": plan("approved 2027-01-02", "only there") });
+  fs.rmSync(path.join(tree, "docs/work/old.md"));
+  git(tree, "add", "-A"); at(tree, "2099-01-01T00:00:00Z", "commit", "-qm", "on");
+  const text = () => status(dir);
+  assert.match(text(), /moving\.md: Moving \(open/);
+  assert.match(text(), /stands on feat\/moving, in .* there\. Read and change it there[\s\S]*build the second part/);
+  assert.match(text(), /new\.md[\s\S]*only there/);
+  assert.match(text(), /old\.md is gone on feat\/moving, so it is probably finished there/);
+  put(dir, { "docs/work/moving.md": plan("approved 2027-01-03", "changed here just now") });
+  assert.match(text(), /changed here just now/); assert.doesNotMatch(text(), /build the second part/);
 });

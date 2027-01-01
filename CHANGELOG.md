@@ -15,7 +15,8 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ### Added
 
-- **Codex and Antigravity:** `apply.mjs --host codex --host antigravity` runs the guard, the formatter and the check in these tools too, and gives them the reviewer. The plugin itself can be installed in both. Tested with the input that their documents describe, not in a running session.
+- **Codex and Antigravity:** `apply.mjs --host codex --host antigravity` runs the guard, the formatter and the check in these tools too, and gives them the reviewer. The plugin itself can be installed in both. Tried in real sessions of Antigravity, where it finished work that Claude Code had begun. For Codex it is tested only with the input that its documents describe.
+- `forge-status` shows a plan as it stands on the branch where the work went on, and says where that is. Before, a tool in the main folder read the old draft.
 - **Wishes that change:** the brief has a table `Changed`, and `forge-status.mjs` names open work that was agreed before.
 - **`/bieber-forge:handoff client`** writes one page for whoever takes over the project: what runs, what was accepted, which accounts and settings there are (names only), and what nobody proved.
 - **A level for the project** (`apply.mjs --level trial|product|production`): the scan shows what a professional project of that size has, and the audit names what is missing and was not declined.

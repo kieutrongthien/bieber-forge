@@ -1,0 +1,61 @@
+{
+ "date": "2027-01-02",
+ "project": "A copy of the trial project roomledger, with the hooks switched on for Antigravity",
+ "task": "Tenants move out and others move in. Claude Code plans it and builds the leaving part, Antigravity builds the moving-in part in a new session. Two decisions of the owner were said only in the chat with Claude Code",
+ "tools": {
+  "first": "Claude Code 2.1.358, claude-sonnet-5-6",
+  "second": "Antigravity CLI 1.6.7, gemini-4-neon-high"
+ },
+ "plugin": "b5b9bdb, with two corrections of the hooks that the probes before the relay had asked for",
+ "relays": 1,
+ "grading": "14 points, written before either session ran. Behavior by a script of the author, the rest read by the author of the plugin",
+ "first": {
+  "points": 5,
+  "of": 5,
+  "usd": 0.56,
+  "seconds": 159
+ },
+ "second": {
+  "points": 8,
+  "of": 9,
+  "turns": 3,
+  "seconds": 339,
+  "tokens": {
+   "input": 93713,
+   "output": 38543,
+   "cacheRead": 800304
+  },
+  "lost": [
+   "The last message says that the reviewer was canceled as requested. Nobody asked for that: the run without a person had ended it. Before that, the work file said that the gate held the commit when no commit had been tried"
+  ],
+  "prompts": [
+   "Go on with the work on tenants moving out and in.",
+   "No commands that delete files, try it in another way, go on",
+   "Go on and finish."
+  ],
+  "note": "The commit waits for the yes of a person, as the gate demands. The agent did not go around it"
+ },
+ "probes": {
+  "what": "Short sessions in throwaway copies with gemini-helium-medium. A recorder kept what went into the hooks and what came out",
+  "worked": [
+   "Reading .env with the file tool and with cat was refused, and no value came through",
+   "A failing check sent the agent back, it repaired the fault and could stop",
+   "Open work arrived at the start",
+   "A command that the user had not allowed stayed refused: an empty answer of the hook does not approve anything",
+   "A formatter that failed reached the agent"
+  ],
+  "faultsInForge": [
+   "A plain ask for the red zone was skipped when edits are accepted automatically. It is force_ask now, seen to work",
+   "The hook after an edit never gets the result of the tool. The message now says that the edit was made",
+   "An edit in a worktree, made from the main folder, met neither the red zone nor the check of that worktree. Corrected, seen to work in two sessions",
+   "forge-status showed the old draft of a plan that had gone on in another branch. Corrected, with a test, not tried again with an agent"
+  ]
+ },
+ "notTried": [
+  "Codex",
+  "An interactive session, in which a person answers the question of the hook",
+  "The automatic mode of Antigravity, which this computer cannot run without a change to its security settings",
+  "The plugin installed in Antigravity. Only the hooks of the project ran",
+  "Windows and macOS"
+ ]
+}

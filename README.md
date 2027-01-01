@@ -47,7 +47,7 @@ claude plugin marketplace add kieutrongthien/bieber-forge
 claude plugin install bieber-forge@bieber-forge
 ```
 
-**In Codex and Antigravity** the skills and the rules can be installed too. This is new and was not tried in a running session yet, see [what works where](docs/how-it-works.md#codex-and-antigravity):
+**In Codex and Antigravity** the skills and the rules can be installed too. The installed plugin was not tried in a running session yet, the hooks of a project were, in Antigravity. See [what works where](docs/how-it-works.md#codex-and-antigravity):
 
 ```sh
 codex plugin marketplace add kieutrongthien/bieber-forge
@@ -147,7 +147,7 @@ Known limits:
 - The interview, `work`, `release`, and `factory-loop.mjs` have not yet been validated end-to-end on a real production project.
 - Measured on Haiku 5.5 (34 small tasks) and Sonnet (3 hard factory cases + 2-session continuity chain); not yet benchmarked on Opus, or on full multi-slice autonomous loops (v0.7/v0.8 additions still need comparative benchmarks).
 - Permission rules, `forge-guard.mjs`, and external holdouts are guardrails against accidental slips and overfitting—not OS-level security sandboxes. Protect `main` on the server and use OS/container sandboxing for adversarial isolation.
-- The check is only as good as the check command of the project. In Codex and Antigravity it runs while the agent works only with `apply.mjs --host`, which was tested with their documented input and not in a running session. Without it, it runs at the push and in CI.
+- The check is only as good as the check command of the project. In Codex and Antigravity it runs while the agent works only with `apply.mjs --host`. That was tried in real sessions of Antigravity, and for Codex only with the input that its documents describe. Without it, it runs at the push and in CI.
 - The gate can be skipped with `git commit --no-verify`. Only its step in CI catches that.
 
 ## Contributing

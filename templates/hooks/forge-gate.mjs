@@ -27,7 +27,7 @@ const SELF = ".claude/hooks/forge-gate.mjs";
 const STOP = 3; // node itself ends with 1 when a file is damaged, and that is no reason to stop a commit
 const CODE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|php|java|kt|rs|go|py|rb|cs|swift|dart|c|cc|cpp|h|gd|sql)$/i;
 // These change along with any work and say nothing about its scope.
-const SIDE_FILES = matcher(["*.md", "*.mdx", "*.lock", "*-lock.json", "*-lock.yaml", "go.sum", "docs/**", ".claude/**", ".gitignore"]);
+const SIDE_FILES = matcher(["*.md", "*.mdx", "*.lock", "*-lock.json", "*-lock.yaml", "go.sum", "docs/**", ".claude/**", ".agents/**", ".codex/**", ".gitignore"]);
 
 const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 const list = (files, n = 5) => `${files.slice(0, n).join(", ")}${files.length > n ? ` and ${files.length - n} more` : ""}`;

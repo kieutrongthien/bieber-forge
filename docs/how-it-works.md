@@ -90,6 +90,8 @@ Unfinished work lies in `docs/work/` (`.claude/work/` in personal mode), one fil
 | Check | What the last run said about exactly these files |
 | Look at | What contradicts the rest: finished work that still lies in `docs/work/`, open work whose branch is merged, no next step, 30 days without a change, a file that is changed in two worktrees at once, a gate that git does not run in this clone |
 
+**A plan that went on in another branch** is shown as it stands there, with the branch and its folder. Otherwise a tool that opens the main folder would read the old draft. The copy here wins when it changed last. Only branches on this computer count.
+
 **Claims.** `--claim <work file>` says that this session works on it. A commit that belongs to the work renews the claim. Claims lie in `.git/forge/claims/`, so every tool, account and worktree on the computer sees them, and another computer does not. They end after four hours, or with `--release`. The tool is known by what it puts into the environment; `FORGE_TOOL` and `FORGE_SESSION` say it for one that leaves no trace.
 
 `scripts/docs-map.mjs` is for a project that is not in order yet. It lists every document, whether an entry file leads to it, and for each plan outside `docs/work/` a suggestion, `open`, `done`, `dropped` or `unclear`, with the reason: what its status line says, its boxes, whether its branch is merged, and how many of the files it wanted to create exist. It only reads. `init` and `doctor` use it.
@@ -147,7 +149,7 @@ The documents, `forge-status.mjs` and the gate work in every tool. With `apply.m
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | Secrets and env files while the agent works | Stopped | Stopped, in shell commands and patches | Stopped, in commands, reads and edits |
-| An edit in a red zone | Asks | Not before the commit: Codex cannot ask from a hook | Asks |
+| An edit in a red zone | Asks | Not before the commit: Codex cannot ask from a hook | Asks, also when edits are accepted automatically |
 | Format after an edit | Yes | Yes | Yes |
 | The check when the agent stops | Goes on until it passes | The same | The same. A message to you goes through the agent |
 | Rules and open work at the start | Plugin | Plugin, open work also without it | Plugin, open work also without it |
@@ -156,7 +158,9 @@ The documents, `forge-status.mjs` and the gate work in every tool. With `apply.m
 | Needs a person once | | `/hooks`, again after each update | |
 | Gate at commit and push | Yes | Yes | Yes |
 
-**How far this is proven.** The hooks were started in tests the way both tools start them, with input written after their documents of 2 January 2027. `agy plugin validate` 1.6.7 reads 8 skills and the hook, and reports one error: it skips `agents/reviewer.md`, whose list of tools is written for Claude Code. No session of Codex or Antigravity has run it yet. Both tools let a call through when a hook crashes, so `forge-host.mjs` answers also when it fails: Antigravity then asks you, Codex shows a message. It says the same when a tool changes its input.
+**An edit in another worktree,** made from the main folder, follows the red zone of that worktree, and its check runs there when the agent stops.
+
+**How far this is proven.** Antigravity CLI 1.6.7 ran the hooks of a project in real sessions on 2 January 2027: it was kept from `.env`, asked before the red zone, sent back by a failing check, and finished work that Claude Code had begun ([result](../evals/results/relay-antigravity.json)). Nobody sat in front of it, so a question counted as a no. No session of Codex has run them yet: there the tests use input written after its documents. Nor was the plugin itself installed in either tool. `agy plugin validate` reads 8 skills and the hook, and reports one error: it skips `agents/reviewer.md`, whose list of tools is written for Claude Code. Both tools let a call through when a hook crashes, so `forge-host.mjs` answers also when it fails: Antigravity then asks you, Codex shows a message. It says the same when a tool changes its input.
 
 Files of the plugin for them: `.codex-plugin/plugin.json`, `hooks/codex.json` and `.agents/plugins/marketplace.json`; `.antigravity-plugin/plugin.json` and `hooks.json`.
 

@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { locate, matcher, readConfig, readInput, stateStore } from "./forge-common.mjs";
+import { locate, matcher, projectRoot, readConfig, readInput, stateStore } from "./forge-common.mjs";
 import { inspectToolCall } from "./forge-guard.mjs";
 import { openWork } from "./forge-status.mjs";
 
@@ -54,7 +54,7 @@ export function normalize(host, input) {
   }
   const call = input.toolCall ?? {};
   const args = call.args && typeof call.args === "object" ? call.args : {};
-  const base = { session: text(input.conversationId), cwd: pick(args, "Cwd") || text(input.cwd) || text(input.workspacePaths?.[0]), event: text(input.hookEventName), result: text(input.result) };
+  const base = { session: text(input.conversationId), cwd: pick(args, "Cwd") || text(input.cwd) || text(input.workspacePaths?.[0]), event: text(input.hookEventName) };
   const name = text(call.name);
   // The second name of each is the one that older versions used.
   const file = pick(args, "Path", "TargetFile", "AbsolutePath");
@@ -77,6 +77,26 @@ function runHook(root, host, file, input, args = []) {
   return { stop: r.status === 2, reason: text(r.stderr).trim(), message };
 }
 
+const edits = (n) => n.calls.filter((c) => /^(Write|Edit)$/.test(c.tool_name));
+const target = (root, n, call) => path.resolve(n.cwd || root, call.tool_input.file_path);
+const hostStore = (root) => stateStore(root, locate(root), ".host.json");
+
+/** The project folder that a file belongs to. It is another one when the agent edits in a worktree from outside. */
+function folderOf(file) {
+  let dir = path.dirname(file);
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  return projectRoot(dir);
+}
+
+/** Both tools report the folder of the session, never the one of an edit. So the worktrees are remembered for the check. */
+function remember(host, root, n) {
+  for (const tree of new Set(edits(n).map((c) => folderOf(target(root, n, c))))) {
+    if (tree === root || (hostStore(root).read().trees ?? []).some((t) => t.session === n.session && t.tree === tree)) continue;
+    runHook(tree, host, "forge-check.mjs", { session_id: n.session || "manual", cwd: tree }, ["--baseline"]);
+    hostStore(root).update((s) => { s.trees = [...(s.trees ?? []), { session: n.session, tree }].slice(-20); });
+  }
+}
+
 function guard(host, root, config, n) {
   const deny = (reason) => answer(host === "codex"
     ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }
@@ -87,34 +107,44 @@ function guard(host, root, config, n) {
   }
   if (n.unread && config.guard !== false) {
     const reason = "bieber-forge: the guard cannot read this kind of tool call, so it did not look for secrets. Update Bieber Forge.";
-    return answer(host === "codex" ? { systemMessage: reason } : { decision: "ask", reason });
+    return answer(host === "codex" ? { systemMessage: reason } : { decision: "force_ask", reason });
   }
   // Codex has no way to ask from here. The gate in git asks for a person's yes there.
   const red = Array.isArray(config.redZone) ? matcher(config.redZone.filter((p) => typeof p === "string" && p.trim())) : () => false;
-  const hit = host === "antigravity" && n.calls.find((c) => /^(Write|Edit)$/.test(c.tool_name) && red(path.relative(root, real(path.resolve(n.cwd || root, c.tool_input.file_path))).split(path.sep).join("/")));
-  if (hit) return answer({ decision: "ask", reason: `${hit.tool_input.file_path} is in the red zone of this project: each change needs the yes of a person.` });
+  const hit = host === "antigravity" && edits(n).find((c) => { const file = real(target(root, n, c)); return red(path.relative(folderOf(file), file).split(path.sep).join("/")); });
+  remember(host, root, n);
+  // Antigravity skips a plain "ask" when edits are accepted automatically. Seen in a session on 2 January 2027.
+  if (hit) return answer({ decision: "force_ask", reason: `${hit.tool_input.file_path} is in the red zone of this project: each change needs the yes of a person.` });
   return answer({});
 }
 
 function format(host, root, n) {
   const failed = [];
-  for (const call of n.calls.filter((c) => /^(Write|Edit)$/.test(c.tool_name) && c.kind !== "delete")) {
-    const r = runHook(root, host, "forge-format.mjs", { tool_input: { file_path: path.resolve(n.cwd || root, call.tool_input.file_path) } });
+  for (const call of edits(n).filter((c) => c.kind !== "delete")) {
+    const r = runHook(root, host, "forge-format.mjs", { tool_input: { file_path: target(root, n, call) } });
     if (r.stop) failed.push(r.reason); else if (r.message) failed.push(r.message);
   }
   if (!failed.length) return answer({});
-  return answer(host === "codex" ? { decision: "block", reason: failed.join("\n") } : { overwriteResult: [n.result, ...failed].filter(Boolean).join("\n") });
+  // In Antigravity this takes the place of the result, which the hook never sees. So it says that the edit is there.
+  return answer(host === "codex" ? { decision: "block", reason: failed.join("\n") } : { overwriteResult: `The edit was made. ${failed.join("\n")}` });
 }
 
 function check(host, root, input, n) {
   // The user stopped it, or it ran out of something. Going on is not what anybody wants then.
   if (host === "antigravity" && /^(USER_CANCELED|ERROR|MAX_)/.test(text(input.terminationReason))) return answer({});
-  const r = runHook(root, host, "forge-check.mjs", { session_id: n.session || "manual", cwd: n.cwd || root });
+  const trees = (hostStore(root).read().trees ?? []).filter((t) => t.session === n.session && fs.existsSync(t.tree)).map((t) => t.tree);
+  let r = { message: "" };
+  for (const dir of new Set([projectRoot(n.cwd || root), ...trees])) {
+    const one = runHook(root, host, "forge-check.mjs", { session_id: n.session || "manual", cwd: dir });
+    const where = dir === root ? "" : `In ${dir}: `;
+    if (one.stop) { r = { ...one, reason: where + one.reason }; break; }
+    if (one.message) r = { message: [r.message, where + one.message].filter(Boolean).join("\n") };
+  }
   if (r.stop) return answer(host === "codex" ? { decision: "block", reason: r.reason } : { decision: "continue", reason: r.reason });
   if (!r.message) return answer({});
   if (host === "codex") return answer({ systemMessage: r.message });
   // Antigravity has no message to the user at this point, so the agent passes it on. Each message once in a session.
-  const store = stateStore(root, locate(root), ".host.json");
+  const store = hostStore(root);
   const key = `${n.session}\n${r.message}`;
   if ((store.read().told ?? []).includes(key)) return answer({});
   store.update((s) => { s.told = [...(s.told ?? []), key].slice(-20); });
@@ -145,7 +175,7 @@ function main() {
     else throw new Error(`unknown hook "${what}"`);
   } catch (e) {
     const reason = `bieber-forge: this hook failed and checked nothing (${e.message}).`;
-    answer(host === "codex" ? { systemMessage: reason } : what === "guard" ? { decision: "ask", reason } : what === "format" ? {} : what === "check" ? { decision: "stop", reason } : { injectSteps: [{ systemMessage: { systemMessage: reason } }] });
+    answer(host === "codex" ? { systemMessage: reason } : what === "guard" ? { decision: "force_ask", reason } : what === "format" ? {} : what === "check" ? { decision: "stop", reason } : { injectSteps: [{ systemMessage: { systemMessage: reason } }] });
   }
 }
 

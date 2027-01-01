@@ -92,6 +92,33 @@ export function readWork(root, config) {
 }
 
 /**
+ * Work files that went on in another branch. A tool that opens the project in its main folder would otherwise read
+ * the plan as it was before the work began, or not see it at all. The copy here wins when it changed last.
+ */
+export function workElsewhere(root, config, dirty = []) {
+  const { work } = places(config);
+  const head = (git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]) ?? "").trim();
+  if (!head) return [];
+  const branches = (git(root, ["for-each-ref", "--sort=-committerdate", "--count=12", "--no-merged", "HEAD", "--format=%(refname:short)%09%(worktreepath)", "refs/heads"]) ?? "").split("\n").filter(Boolean).map((l) => l.split("\t"));
+  const prefix = (git(root, ["rev-parse", "--show-prefix"]) ?? "").trim();
+  const found = new Map();
+  for (const [branch, tree] of branches) {
+    const rows = (git(root, ["diff", "--name-status", "--no-renames", "-z", `HEAD...${branch}`, "--", work]) ?? "").split("\0");
+    for (let i = 0; i + 1 < rows.length; i += 2) {
+      const full = rows[i + 1];
+      const file = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+      if (path.posix.dirname(file) !== work || !/\.md$/i.test(file) || /(^|\/)readme\.md$/i.test(file) || dirty.includes(file)) continue;
+      const time = (ref) => Number((git(root, ["log", "-1", "--format=%ct", ref, "--", file]) ?? "").trim() || 0) * 1000;
+      const there = time(branch);
+      if (there <= time("HEAD") || there <= (found.get(file)?.touched ?? 0)) continue;
+      const source = rows[i] === "D" ? null : git(root, ["show", `${branch}:${full}`]);
+      found.set(file, { ...(source === null ? { file, gone: true } : parseWork(file, source)), touched: there, elsewhere: { branch, tree: tree || "" } });
+    }
+  }
+  return [...found.values()];
+}
+
+/**
  * Wishes that changed: the table under "## Changed" in the project brief. A row names a date and the requirements.
  * The text of the brief says only what holds now, and this table says what it was before.
  */
