@@ -5,7 +5,7 @@ Goal: after one round of questions, whoever opens this project finds the facts, 
 ## A. Look, without asking
 
 1. Read the README, the instruction files, the CI configuration, the main entry points and the last 30 commits.
-2. Run `node "<plugin>/scripts/docs-map.mjs" . --all`. It suggests what became of each plan. That is a guess with a reason: before you show it, compare each plan that decides something with the code or the commits. "Open" is the guess that is wrong most often.
+2. Run `node "<plugin>/scripts/docs-map.mjs" . --all`. It suggests what became of each plan. That is a guess with a reason: before you show it, compare each plan that decides something with the code or the commits. "Open" is the guess that is wrong most often. For work that was taken out again, read the whole message of that commit (`git log --format="%h %s%n%b" -- <file>`), not only its first line. A plan is dropped only when somebody wrote so. Work that was taken out and is still wanted is open. If nobody wrote it down, it is unclear.
 3. Find the check. Candidates are `commands` in the scan, those of CI first. Run the one that proves most and touches no shared database or service, and note how long it takes. If it fails today, find the part that passes, and write the failures down.
 4. Note what an agent would get wrong here and no file says: a command that does more than its name, a second way to do the same thing, a folder that looks used and is not. At most five, each with the file that shows it. None is a valid answer.
 

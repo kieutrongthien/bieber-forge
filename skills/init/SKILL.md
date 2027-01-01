@@ -94,7 +94,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protec
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` Fix every error in files you wrote. Errors in files of the team go to the user as a list, with your advice. Do not change those files to make the audit quiet.
 2. If a check is wired: break one thing on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, and see exit code 2. Undo it, run again, and see exit code 0. Check with `git status` that nothing is left behind.
-   Then try the gate: stage a new file with a made-up key (`sk-ant-` and 24 random letters), run `node .claude/hooks/forge-gate.mjs --hook pre-commit`, see `[secret]`, and remove the file.
+   Then try the gate: stage the removal of a test with `git rm --cached -q <test file>`, run `node .claude/hooks/forge-gate.mjs --hook pre-commit`, see `[weaker-tests]`, and undo it with `git reset -q -- <test file>`. Without a test, tell the user that the gate was not tried. Do not try it with a made-up key: the guard hook stops you from writing one.
 3. Run each command you wrote into `AGENTS.md`, unless it reaches a shared or live system, and read `git diff` after it. One that changes more than its line says, for example sorts a whole file again to add one entry, gets that fact beside it or leaves the file. Undo what your try changed, and mark what you did not run as not tried.
 
 Say plainly what you could not prove.

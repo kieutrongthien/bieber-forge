@@ -62,6 +62,15 @@ test("docs map: reads the evidence from git, changes nothing, and works without 
   assert.match(run(project({}), script("docs-map.mjs"), []).out, /Entry files: none\nDocuments: 0/);
 });
 
+test("docs map: ticked boxes do not count when the work was taken out again, and a file that moved is not gone", () => {
+  const dir = project({ "AGENTS.md": "x", "docs/plans/pdf.md": "- [x] Create: `src/pdf.js`\n- [x] Create: `tests/pdf.test.js`\n", "docs/plans/csv.md": "- [x] Create: `src/csv.js`\n- [x] Create: `tests/csv.test.js`\n" });
+  put(dir, { "src/pdf.js": "1", "tests/pdf.test.js": "1", "src/csv.js": "1", "tests/csv.test.js": "1" }); commit(dir);
+  git(dir, "rm", "-q", "src/pdf.js", "tests/pdf.test.js"); put(dir, { "src/out/keep.js": "1" }); git(dir, "mv", "src/csv.js", "src/out/csv.js"); commit(dir);
+  const of = (name) => docsMap(dir).docs.find((d) => d.file.endsWith(name));
+  assert.deepEqual([of("pdf.md").status, of("csv.md").status], ["unclear", "done"]);
+  assert.match(of("pdf.md").reason, /2 of 2 new files it names were built and removed again/);
+});
+
 test("audit: scattered plans, finished plans with open boxes, plans without a status, and lost documents", () => {
   const dir = project({ "AGENTS.md": "x", "CLAUDE.md": "@AGENTS.md", "docs/plans/p.md": PLAN, "specs/q.md": "Status: draft\nsome day", "docs/lost.md": "x", "docs/work/a.md": "# A\nStatus: approved\n## Now\ngo\n" });
   put(dir, { "src/a.js": "1", "src/b.js": "1" }); commit(dir);

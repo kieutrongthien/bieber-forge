@@ -106,18 +106,21 @@ function pathsIn(text) {
 }
 
 /** Suggests open, done, dropped or unclear for one plan, with the reason in words. */
-export function judge(text, { planned, log, exists, folders = new Set(), branchMerged = null, now }) {
+export function judge(text, { planned, log, exists, folders = new Set(), branchMerged = null, moved = () => false, now }) {
   const { raw, status } = statusOf(text);
   const { open, ticked } = boxes(text);
   const days = Math.round((now - planned) / DAY);
   if (status === "dropped") return ["dropped", `it says "${raw.slice(0, 60)}"`];
   if (status === "done") return ["done", `it says "${raw.slice(0, 60)}"`];
-  if (ticked && !open) return ["done", `all ${ticked} boxes are ticked`];
   const files = filesInPlan(text, folders);
   const was = files.map((f) => ({ there: exists(f), log: log.get(f) }));
   const old = (x) => x.log && x.log.first < planned;
   const fresh = was.filter((x) => !old(x));
   const built = fresh.filter((x) => x.there || x.log).length;
+  // Ticked boxes stay ticked when the work is taken out again.
+  const gone = files.filter((f, i) => fresh.includes(was[i]) && !was[i].there && was[i].log && !moved(f)).length;
+  if (gone && gone * 2 > built) return ["unclear", `${gone} of ${fresh.length} new files it names were built and removed again, the commit that did it may say why`];
+  if (ticked && !open) return ["done", `all ${ticked} boxes are ticked`];
   const changed = was.filter((x) => old(x) && x.log.times.some((t) => t > planned)).length;
   if (branchMerged) return ["done", `its branch ${branchMerged} is merged`];
   if (fresh.length >= 2 && built / fresh.length >= 0.8) return ["done", `${built} of ${fresh.length} new files it names were built`];
@@ -140,6 +143,7 @@ export function docsMap(dir, { now = Date.now(), files = listFiles(dir) } = {}) 
   const log = plans.length ? history(dir) : new Map();
   const here = new Set(files);
   const folders = new Set([...files, ...log.keys()].filter((f) => f.includes("/")).map((f) => f.split("/")[0]));
+  const baseNames = new Set(files.map((f) => path.posix.basename(f)));
   const branch = mainBranch(dir, config);
   for (const d of docs) {
     if (d.kind === "doc" || d.kind === "plan") d.reachable = leads.has(d.file);
@@ -149,7 +153,7 @@ export function docsMap(dir, { now = Date.now(), files = listFiles(dir) } = {}) 
     const own = text.match(/^\**Branch:?\**:?\s*`?([\w./-]+)/mi)?.[1];
     const merged = own && branch && own !== branch && git(dir, "rev-parse", "--verify", "--quiet", `refs/heads/${own}`) !== null
       && git(dir, "rev-parse", own) !== git(dir, "rev-parse", branch) && isMerged(dir, own, branch) ? own : null;
-    [d.status, d.reason] = judge(text, { planned, log, exists: (f) => here.has(f), folders, branchMerged: merged, now });
+    [d.status, d.reason] = judge(text, { planned, log, exists: (f) => here.has(f), folders, branchMerged: merged, moved: (f) => baseNames.has(path.posix.basename(f)), now });
     d.openBoxes = boxes(text).open;
     d.says = statusOf(text).status;
   }
