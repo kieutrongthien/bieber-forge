@@ -121,7 +121,7 @@ export function scan(dir) {
     brokenManifests: [...broken],
     docs: files.filter((f) => /\.(md|mdx|adoc)$/i.test(f)).slice(0, 60),
     riskFolders: Object.entries(risk).sort((a, b) => b[1].length - a[1].length).slice(0, 25).map(([folder, list]) => ({ folder, files: list.length, examples: list.slice(0, 3) })),
-    tools: { node: process.version, platform: process.platform, claude: onPath("claude"), git: onPath("git") },
+    tools: { node: process.version, platform: process.platform, claude: onPath("claude"), codex: onPath("codex"), antigravity: onPath("agy"), git: onPath("git") },
     codeIndex: [[".codegraph", "CodeGraph"], [".serena", "Serena"]].filter(([f]) => exists(dir, f)).map(([, name]) => name),
     baseline: code.length ? baseline(dir, { files }).map(({ want, ...p }) => p) : [],
     setup: audit(dir),

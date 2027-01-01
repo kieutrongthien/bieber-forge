@@ -14,6 +14,8 @@ If that is empty, look for it in this conversation: a correction by the user, a 
 
 Talk to the user in the language they write in.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` once: `mode` says where changes go. In a personal setup, touch no file of the team without asking.
 
 1. **Find the cause, not the symptom.** What did the agent believe, and why? A missing fact, an architectural boundary gap, a missing `design-system.md` constraint, a wrong instruction line, a rule it read and ignored, or no automated way to see it was wrong?

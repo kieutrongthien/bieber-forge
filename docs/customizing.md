@@ -29,6 +29,7 @@ Most changes belong in the project, not in the plugin. `AGENTS.md` and the proje
 - Another home for unfinished and finished work: `"docs": { "work": "plans/open", "archive": "plans/done" }` in `.claude/forge.json`, and the same folders in `AGENTS.md`
 - The gate that git runs: off with `apply.mjs --gate off`. Files where each change needs a person's yes: `apply.mjs --red "src/payments/**"`, or `"redZone"` in `.claude/forge.json`. Made-up keys in tests: `forge-guard-ignore` on the line, or `"guard": { "allowPaths": [...] }`
 - The gate in CI, after the step that installs the project: `node .claude/hooks/forge-gate.mjs --ci`. On GitHub the checkout needs `fetch-depth: 0`
+- The hooks in Codex and Antigravity too: `apply.mjs --host codex --host antigravity`, out again with `--host none`
 - What the project has to have: `apply.mjs --level trial|product|production`, and `--decline "<point>=<reason>"`. Pushes to the main branch: `--protect-branch main` makes Claude Code ask. A rule in `permissions.deny` refuses them altogether
 - A main branch with another name: `"mainBranch": "production"` in `.claude/forge.json`
 - No rules at the start of a session: `"rules": false` in `.claude/forge.json`, or in `.claude/forge.local.json` for you alone. On one machine: the environment variable `BIEBER_FORGE=off`

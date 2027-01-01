@@ -12,6 +12,8 @@ Input: $ARGUMENTS
 
 Talk to the user (the Product Owner) in the language they write in.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 **The project's way wins.** Look for it first: a release skill in `.claude/skills/`, "Running it" in `project-brief.md`, the CI configuration, a release script, the last tags. If none exists, work it out with the PO and afterwards offer to record it as a project skill.
 
 Every action that leaves this machine (push, tag, publish, deploy, migration on a shared database) needs the PO's explicit yes. One yes can cover a list you showed.

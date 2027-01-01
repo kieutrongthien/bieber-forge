@@ -24,6 +24,7 @@
 //     --protect-branch <name>         Claude Code asks before a push to it. Repeatable
 //     --level trial|product|production  what the project has to have. The audit then names what is missing (see baseline.mjs)
 //     --decline "<point>=<reason>"    a point of that level that the owner does not want. Repeatable
+//     --host codex|antigravity|none   run the same hooks in these tools too, and give them the reviewer. Repeatable, remembered
 //     --gemini                        create or append @AGENTS.md in GEMINI.md (shared mode only)
 //     --no-attribution  --dry-run
 import fs from "node:fs";
@@ -33,11 +34,12 @@ import { parseArgs } from "node:util";
 import { ignored } from "./audit.mjs";
 import { validateBaseline } from "./baseline.mjs";
 import { covered, envFiles, envGuarded, isOldEnvRule } from "./env-files.mjs";
+import { HOSTS, HOST_FILES, hostFiles } from "./hosts.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 import { installGate } from "../templates/hooks/forge-gate.mjs";
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks");
-const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs", "forge-work.mjs", "forge-status.mjs", "forge-gate.mjs"];
+const HOOKS = ["forge-common.mjs", "forge-check.mjs", "forge-format.mjs", "forge-handoff.mjs", "forge-holdout.mjs", "forge-arch.mjs", "forge-guard.mjs", "forge-test-integrity.mjs", "forge-ui.mjs", "forge-pages.mjs", "forge-work.mjs", "forge-status.mjs", "forge-gate.mjs", "forge-host.mjs"];
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const BEGIN = "# bieber-forge: personal setup, not shared";
@@ -84,17 +86,17 @@ function format(value, old) {
 }
 
 /** Hides local setup files from git. Only the block between our two lines is touched. */
-function exclude(dir, personal, dry) {
+function exclude(dir, personal, dry, hosts = []) {
   const p = git(dir, "rev-parse", "--git-path", "info/exclude");
   if (p === null) return null;
   const file = path.resolve(dir, p);
   const old = readText(file) ?? "";
   const eol = old.includes("\r\n") ? "\r\n" : "\n";
   const prefix = (git(dir, "rev-parse", "--show-prefix") ?? "").replace(/[\\*?[\]]/g, "\\$&");
-  const allMine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, `/${prefix}AGENTS.override.md`, `/${prefix}.claude/HANDOFF.md`];
+  const allMine = [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, `/${prefix}AGENTS.override.md`, `/${prefix}.claude/HANDOFF.md`, ...Object.values(HOST_FILES).flat().map((f) => `/${prefix}${f}`)];
   const overrideTracked = git(dir, "ls-files", "--error-unmatch", "--", "AGENTS.override.md") !== null;
   const mine = personal
-    ? [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, ...(overrideTracked ? [] : [`/${prefix}AGENTS.override.md`])]
+    ? [`/${prefix}.claude/`, `/${prefix}CLAUDE.local.md`, ...(overrideTracked ? [] : [`/${prefix}AGENTS.override.md`]), ...hosts.flatMap((h) => HOST_FILES[h]).map((f) => `/${prefix}${f}`)]
     : [`/${prefix}.claude/HANDOFF.md`];
   const block = old.match(new RegExp(`${BEGIN}\\r?\\n([\\s\\S]*?)${END}(?:\\r?\\n)?`));
   const others = (block?.[1] ?? "").split(/\r?\n/).filter((l) => l && !allMine.includes(l));
@@ -112,7 +114,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, level: text, decline: many, gemini: flag, "drop-env-rules": flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, level: text, decline: many, host: many, gemini: flag, "drop-env-rules": flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -172,6 +174,11 @@ main(() => {
   }
   const levelErr = validateBaseline(forge.baseline);
   if (levelErr) throw new Error(levelErr.replace("baseline.level", "--level"));
+  for (const h of v.host.flatMap((x) => x.split(",")).map((x) => x.trim()).filter((x) => x && x !== "claude")) {
+    if (h === "none") { forge.hosts = []; continue; }
+    if (!HOSTS.includes(h)) throw new Error(`--host must be ${HOSTS.join(", ")} or none, got "${h}"`);
+    forge.hosts = [...new Set([...(forge.hosts ?? []), h])];
+  }
   if (v.red.length) forge.redZone = [...new Set([...(forge.redZone ?? (personal ? before.shared?.redZone : null) ?? []), ...v.red])];
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
@@ -237,7 +244,10 @@ main(() => {
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
   }
   // 3. Write.
-  const hidden = exclude(dir, personal, dry);
+  const hosts = (active.hosts ?? []).filter((h) => HOSTS.includes(h));
+  // Read first: a broken hooks file of theirs must stop us before anything is written.
+  const hostPlan = v.prepare ? [] : HOSTS.map((host) => [host, hostFiles(dir, host, hosts.includes(host) ? active : null)]);
+  const hidden = exclude(dir, personal, dry, hosts);
   const report = [];
   const warnings = [];
   const write = (rel, content) => {
@@ -258,6 +268,17 @@ main(() => {
     if (personal && git(dir, "ls-files", "--error-unmatch", "--", rel) !== null) continue; // the team's copy
     write(rel, readText(path.join(TEMPLATES, f)));
   }
+  for (const [host, files] of hostPlan) {
+    for (const f of files) {
+      if (personal && git(dir, "ls-files", "--error-unmatch", "--", f.file) !== null) {
+        if (forge.hosts?.includes(host)) warnings.push(`${f.file} belongs to the team, so ${host} does not run the hooks of your personal setup.`);
+        continue;
+      }
+      if (f.value || f.text) write(f.file, f.text ?? format(f.value, readText(path.join(dir, f.file))));
+      else { report.push({ file: f.file, change: "delete" }); if (!dry) fs.rmSync(path.join(dir, f.file), { force: true }); }
+    }
+  }
+  if (report.some((r) => r.file === ".codex/hooks.json" && /create|update/.test(r.change))) warnings.push("Codex runs new or changed hooks only after a person looked at them: open Codex in this project and type /hooks.");
   if (!v.prepare && hidden !== null) {
     const gate = installGate(dir, { remove: active.gate === false, dry, personal });
     report.push(...gate.files.filter((f) => active.gate !== false || f.change !== "same"));

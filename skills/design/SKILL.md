@@ -14,6 +14,8 @@ Plugin folder, written `<plugin>` in the reference files: `${CLAUDE_PLUGIN_ROOT}
 
 Talk to the user (the Product Owner) in the language they write in, using clear product language—explain engineering trade-offs by what they mean for accuracy, speed, cost, and future changes. Write repository files in English unless the project uses another language.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 ## 1. Prerequisite gate
 
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` to determine `mode` (`shared` or `personal`) and locate the brief (`docs/project-brief.md` in shared mode, `.claude/project-brief.md` in personal mode).

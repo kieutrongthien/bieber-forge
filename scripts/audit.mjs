@@ -14,6 +14,7 @@ import { docsMap, planFolders } from "./docs-map.mjs";
 import { covered, envFiles, envGuarded, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 import { parseRoadmap } from "./roadmap-lib.mjs";
+import { HOSTS, HOST_FILES } from "./hosts.mjs";
 import { deadCommands } from "./stale.mjs";
 import { collectLoopSliceMap, collectSliceCommits, hasSliceEvidence, readHoldoutMetadata } from "./trace-matrix.mjs";
 
@@ -122,6 +123,10 @@ export function audit(dir) {
   if (uiErr) {
     const uiFile = forge.local?.ui !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
     add("error", "ui-config-invalid", uiFile, `Invalid ui craft config: ${uiErr}.`, `Fix the ui section in ${uiFile} (include, ignore, tokenFiles, forbidRawColors, forbidAiSlop, requireA11y, requireReducedMotion, command, timeoutSeconds).`);
+  }
+  for (const host of (Array.isArray(forge.config.hosts) ? forge.config.hosts : []).filter((h) => HOSTS.includes(h))) {
+    const [hooks] = HOST_FILES[host];
+    if (!text(hooks)?.includes("forge-host.mjs")) add("error", "host-not-wired", hooks, `The project wants its hooks in ${host}, but this file does not run them.`, "Run apply.mjs again.");
   }
   const levelErr = validateBaseline(forge.config.baseline);
   if (levelErr) add("error", "baseline-config-invalid", ".claude/forge.json", `Invalid baseline config: ${levelErr}.`, `Set it with apply.mjs --level <${LEVELS.join("|")}>, and --decline "<point>=<reason>" for what the owner does not want.`);

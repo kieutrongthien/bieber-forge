@@ -90,7 +90,13 @@ function handoffDigest(root, input, config, hasRules) {
 
 try {
   const input = readInput();
-  const dir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // Antigravity starts the hook in the folder of the plugin, and names the project only in its input.
+  const antigravity = process.argv.includes("--antigravity");
+  if (antigravity) {
+    process.env.CLAUDE_PROJECT_DIR = input.workspacePaths?.[0] || input.cwd || "";
+    if (!process.env.CLAUDE_PROJECT_DIR) process.exit(0);
+  }
+  const dir = (antigravity ? process.env.CLAUDE_PROJECT_DIR : input.cwd) || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const root = fs.existsSync(dir) ? projectRoot(dir) : dir;
   const config = readConfig(root);
   if (!/^(off|0|false)$/i.test(process.env.BIEBER_FORGE ?? "")) {
@@ -109,7 +115,9 @@ try {
     }
     const additionalContext = rules + digest;
     if (additionalContext.trim()) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }));
+      process.stdout.write(JSON.stringify(antigravity
+        ? { injectSteps: [{ systemMessage: { systemMessage: additionalContext } }] }
+        : { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }));
     }
   }
 } catch { /* the session goes on without the rules */ }

@@ -12,6 +12,8 @@ Input: $ARGUMENTS
 
 Talk to the user (the Product Owner) in the language they write in.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 Holdout scenarios are black-box acceptance checks kept outside the normal test tree so builder agents (`bieber-forge:work` or `factory-loop.mjs`) do not overfit to visible test assertions. They are a **guardrail against accidental overfitting and casual reading**—true adversarial isolation against a determined agent with arbitrary shell access requires an OS-level sandbox or a separate user account. They live either:
 - **External mode (default — outside the repository workspace):** `~/.bieber-forge/holdouts/<project-id>/`
 - **Opt-in shared repo mode:** a folder configured via `apply.mjs --holdout-dir .forge-holdouts` and guarded with `permissions.deny` rules in Claude Code.

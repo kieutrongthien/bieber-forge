@@ -12,6 +12,8 @@ Input: $ARGUMENTS
 
 Talk to the user in the language they write in. Write files in English unless the project uses another language.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 Start with `node "${CLAUDE_PLUGIN_ROOT}/templates/hooks/forge-status.mjs" --dir .` It computes the open work, who is on it, branches that are not merged, uncommitted files and the last check from git. It only reads.
 
 ## If input is `status`

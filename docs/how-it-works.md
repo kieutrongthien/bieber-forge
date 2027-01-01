@@ -122,7 +122,7 @@ The agent writes ten questions about the project and their answers with proof. A
 
 ## The gate (`forge-gate.mjs`)
 
-Every other guard here is a hook of Claude Code. A change made with Codex, with Antigravity or by hand meets none of them, but all of them end in git. `apply.mjs` therefore adds the gate to the git hooks of the clone. It comes first and leaves existing hooks as they are. With Husky it goes into `.husky/`, which is part of the repository. Hooks in a folder that serves other projects too, and hooks that are not shell scripts, are left alone, and the output says so.
+Every other guard here is a hook of an AI tool. A change made by hand or with another tool meets none of them, but all of them end in git. `apply.mjs` therefore adds the gate to the git hooks of the clone. It comes first and leaves existing hooks as they are. With Husky it goes into `.husky/`, which is part of the repository. Hooks in a folder that serves other projects too, and hooks that are not shell scripts, are left alone, and the output says so.
 
 | Moment | What it looks at | What happens |
 | --- | --- | --- |
@@ -137,6 +137,28 @@ Every other guard here is a hook of Claude Code. A change made with Codex, with 
 - **A clone has no git hooks.** `--install` adds them, without the plugin. `forge-status.mjs` says when they are missing.
 - **Never silent, never a trap:** without Node.js on the `PATH`, or when the gate itself is damaged, the commit goes through and says that nothing was checked. CI fails in that case.
 - `"gate": false`, or `apply.mjs --gate off`, takes it out again.
+
+## Codex and Antigravity
+
+The documents, `forge-status.mjs` and the gate work in every tool. With `apply.mjs --host codex`, `--host antigravity` or both, the hooks of the project also run while those tools work. It writes `.codex/hooks.json` and `.agents/hooks.json`, keeps what others put there, and remembers the choice under `hosts` in `.claude/forge.json`. `--host none` takes it out again.
+
+`forge-host.mjs` stands between: it reads the input of each tool into one form, asks the same hook that Claude Code runs, and answers in the language of the tool.
+
+| | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| Secrets and env files while the agent works | Stopped | Stopped, in shell commands and patches | Stopped, in commands, reads and edits |
+| An edit in a red zone | Asks | Not before the commit: Codex cannot ask from a hook | Asks |
+| Format after an edit | Yes | Yes | Yes |
+| The check when the agent stops | Goes on until it passes | The same | The same. A message to you goes through the agent |
+| Rules and open work at the start | Plugin | Plugin, open work also without it | Plugin, open work also without it |
+| Manual skills never start by themselves | Yes | `agents/openai.yaml` | Yes, in the plugin |
+| Reviewer | `bieber-forge:reviewer` | `.codex/agents/`, with `--host` | `.agents/agents/`, with `--host`. The one in the plugin is not loaded |
+| Needs a person once | | `/hooks`, again after each update | |
+| Gate at commit and push | Yes | Yes | Yes |
+
+**How far this is proven.** The hooks were started in tests the way both tools start them, with input written after their documents of 2 January 2027. `agy plugin validate` 1.6.7 reads 8 skills and the hook, and reports one error: it skips `agents/reviewer.md`, whose list of tools is written for Claude Code. No session of Codex or Antigravity has run it yet. Both tools let a call through when a hook crashes, so `forge-host.mjs` answers also when it fails: Antigravity then asks you, Codex shows a message. It says the same when a tool changes its input.
+
+Files of the plugin for them: `.codex-plugin/plugin.json`, `hooks/codex.json` and `.agents/plugins/marketplace.json`; `.antigravity-plugin/plugin.json` and `hooks.json`.
 
 ## The handoff of roadmap slices (`handoff`)
 
@@ -285,6 +307,7 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `placeholder`, `brief-open` | error | A template placeholder or an open question was left behind |
 | `secret-tracked` | error | `.env` or a `.local` env file is tracked by git. Files that frameworks commit, such as `.env.production`, give a warning, and only if a key that looks secret has a value |
 | `hook-missing`, `hook-not-shared` | error | A hook runs a file that does not exist, or that git keeps from teammates |
+| `host-not-wired` | error | The project wants its hooks in Codex or Antigravity, and their file does not run them |
 | `check-not-wired`, `bad-json` | error | The settings are broken |
 | `too-long` | warning | An instruction file is over 200 lines or 20 kB |
 | `several-processes` | warning | Traces of more than one process system in the files of the project |

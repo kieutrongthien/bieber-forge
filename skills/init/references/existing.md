@@ -23,6 +23,7 @@ Then ask at most four questions in one round, each with your recommendation. Lea
 
 - Shared or personal, as in stage 2 of the skill.
 - Which folders need a person's yes before a change? Start from `riskFolders` in the scan and keep it narrow: login, permissions, money, personal data, migrations.
+- Which AI tools are used here besides Claude Code? Only if the scan or the folders hint at one. Codex and Antigravity can run the same hooks.
 - The unclear plans.
 - What does everybody who is new here get wrong? An open question, and the only one that no file can answer.
 

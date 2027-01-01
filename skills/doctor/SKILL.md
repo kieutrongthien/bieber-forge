@@ -12,6 +12,8 @@ Input: $ARGUMENTS. If it is `questions`, read [references/questions.md](referenc
 
 Talk to the user in the language they write in.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` It only reads. `mode` says if the setup is shared or personal. If it is `null`, this project was never set up: offer `/bieber-forge:init`, which has a short path for existing projects, or go on with the steps below if the user only wants advice.
 2. Inspect what a script cannot judge. Read the instruction files, `architecture.md`, `design-system.md`, `roadmap.md`, and skills, and mark a line when:
    - it is no longer true: compare with the code. Read a command before you run it: one that writes into the project, or reaches a shared or live system, is judged from its script and not run

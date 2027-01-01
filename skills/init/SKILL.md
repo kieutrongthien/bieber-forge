@@ -16,6 +16,8 @@ Plugin folder, written `<plugin>` in the reference files: `${CLAUDE_PLUGIN_ROOT}
 
 Talk to the user in the language they write in, in full plain sentences, also when another plugin asks for a shorter style. Write files in English unless the project already uses another language or the user asks for one.
 
+The plugin lies in `${CLAUDE_PLUGIN_ROOT}`. If that shows a variable and not a path, this is not Claude Code: the plugin is the folder two levels above this file. Write its path instead, and take the input from the message of the user.
+
 Principles that decide every choice below:
 
 - **A check beats a sentence.** If a rule can be a test, a lint rule, a hook or a permission rule, make it that. Prose is for what a machine cannot check.

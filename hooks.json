@@ -1,0 +1,11 @@
+{
+  "bieber-forge-rules": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/start.mjs --antigravity",
+        "timeout": 20
+      }
+    ]
+  }
+}

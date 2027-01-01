@@ -15,6 +15,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ### Added
 
+- **Codex and Antigravity:** `apply.mjs --host codex --host antigravity` runs the guard, the formatter and the check in these tools too, and gives them the reviewer. The plugin itself can be installed in both. Tested with the input that their documents describe, not in a running session.
 - **Wishes that change:** the brief has a table `Changed`, and `forge-status.mjs` names open work that was agreed before.
 - **`/bieber-forge:handoff client`** writes one page for whoever takes over the project: what runs, what was accepted, which accounts and settings there are (names only), and what nobody proved.
 - **A level for the project** (`apply.mjs --level trial|product|production`): the scan shows what a professional project of that size has, and the audit names what is missing and was not declined.
