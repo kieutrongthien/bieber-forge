@@ -9,7 +9,7 @@ Several people and AI tools work on this project, and none of them sees the chat
 1. **Start:** run `node .claude/hooks/forge-status.mjs`. It shows the open work, its next step, and who is working on it. If your task belongs to a file in `docs/work/`, read that file first and claim it: `node .claude/hooks/forge-status.mjs --claim <file>`.
 2. **Stop:** if something is unfinished, write the next step under `## Now` in its work file and commit it.
 3. **What you learn about this project goes into this repository,** not into the memory of your tool: a rule or a trap here, a decision or a domain rule in `docs/`.
-4. `docs/archive/` is history. Do not look for open work in it.
+4. **Skip** `docs/archive/` (finished work, what still holds is in the other documents) and `.claude/hooks/` (installed tools, set in `.claude/forge.json`). Open them only when your task is about them.
 
 ## Commands
 

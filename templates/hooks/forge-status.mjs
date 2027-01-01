@@ -105,6 +105,7 @@ export function readStatus(root, { me = who(), now = Date.now(), quick = false }
     head: place ? (git(root, ["log", "-1", "--format=%h %s"]) ?? "").trim() : "",
     unmerged: place && !quick ? branches(root, main, branch) : [],
     check: quick ? null : checkState(root, place, config),
+    redZone: Array.isArray(config.redZone) ? config.redZone.filter((p) => typeof p === "string" && p.trim()) : [],
     problems,
   };
 }
@@ -134,6 +135,8 @@ function workLines(s, now, limit) {
 export function render(s, { now = Date.now(), max = MAX_BYTES } = {}) {
   const open = workLines(s, now, 4);
   const lines = open.length ? ["Open work:", ...open] : [`No open work in ${s.workDir}/.`];
+  // Named here in full, because agents otherwise read the source of the gate to find out.
+  if (s.redZone.length) lines.push(`Only with a person's yes: changes to ${s.redZone.slice(0, 6).map((p) => cap(p, 60)).join(", ")}${s.redZone.length > 6 ? ` and ${s.redZone.length - 6} more in .claude/forge.json` : " (the whole list)"}, and weaker tests`);
   if (s.branch) {
     lines.push(`Git: ${s.branch}${s.head ? ` at ${cap(s.head, 70)}` : ", no commit yet"}, ${s.dirty.length ? `${s.dirty.length} uncommitted: ${s.dirty.slice(0, 4).join(", ")}${s.dirty.length > 4 ? ", ..." : ""}` : "nothing uncommitted"}`);
     if (s.unmerged.length) lines.push(`Not in ${s.main}: ${s.unmerged.slice(0, 4).map((b) => `${b.name} (${b.commits} commit${b.commits === 1 ? "" : "s"}, ${ago(now - b.time)})`).join(", ")}${s.unmerged.length > 4 ? ` and ${s.unmerged.length - 4} more` : ""}`);

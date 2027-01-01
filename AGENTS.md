@@ -35,7 +35,7 @@ A Claude Code plugin that keeps a software project clear from the first request 
 | Something users are told to change themselves | [docs/customizing.md](docs/customizing.md) |
 | What to improve next, and how a change is judged | [docs/improvement-plan.md](docs/improvement-plan.md) |
 
-Unfinished work is in `docs/work/`, and only there. `docs/archive/` is history: do not look for open work in it.
+Unfinished work is in `docs/work/`, and only there. `docs/archive/` is history: skip it unless your task is about it.
 
 ## Done means
 

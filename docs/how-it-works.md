@@ -68,7 +68,7 @@ The skill opens a reference only when the task calls for it: `contract` for road
 
 Unfinished work lies in `docs/work/` (`.claude/work/` in personal mode), one file for each piece, in git: the request in its original words, the checks, what is not wanted, the paths it may change, and the next step under `Now`. Finished work moves to `docs/archive/`. A project with an order of its own names its folders in `.claude/forge.json`: `"docs": { "work": "...", "archive": "..." }`.
 
-`node .claude/hooks/forge-status.mjs` answers "where are we?" in at most 400 tokens, in every tool and in a plain terminal. Nobody keeps a status page up to date: it is computed from the work files and git.
+`node .claude/hooks/forge-status.mjs` answers "where are we?" in at most 400 tokens, in every tool and in a plain terminal. Nobody keeps a status page up to date: it is computed from the work files and git. It also names the red zone, because agents otherwise read the source of the gate to learn what needs a person's yes.
 
 | Line | From |
 | --- | --- |

@@ -105,3 +105,10 @@ test("status: an active handoff is open work, and broken settings are named", ()
   assert.match(out, /\.claude\/HANDOFF\.md: S1\.2 - Pay \(milestone_demo\)\n {2}Next: Show the demo\n/);
   assert.match(out, /forge\.json is not valid JSON/);
 });
+
+test("status: names everything that needs a person's yes, and says when the list goes on", () => {
+  const red = (redZone) => status(project({ "a.js": "1\n", ".claude/forge.json": JSON.stringify({ version: 1, redZone }) }));
+  assert.match(red(["src/pay.js", "db/**"]), /^Only with a person's yes: changes to src\/pay\.js, db\/\*\* \(the whole list\), and weaker tests$/m);
+  assert.match(red(Array.from({ length: 8 }, (_, i) => `s${i}`)), /s5 and 2 more in \.claude\/forge\.json, and weaker tests/);
+  for (const none of [undefined, [], "src", [1, " "]]) assert.doesNotMatch(red(none), /person's yes/);
+});
