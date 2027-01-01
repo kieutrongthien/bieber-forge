@@ -58,7 +58,7 @@ AI tools are welcome. Say in the pull request which ones you used and for what. 
 For the maintainer:
 
 1. Move the `Unreleased` entries in `CHANGELOG.md` under the new version and date.
-2. Set the same `version` in `.claude-plugin/plugin.json`.
+2. Set the same `version` in the `plugin.json` of `.claude-plugin/`, `.codex-plugin/` and `.antigravity-plugin/`. A test compares them.
 3. Merge to `main`, then run `claude plugin tag --push`.
 
 ## License

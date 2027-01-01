@@ -138,7 +138,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.8 is early. The scripts, hooks, security guard, test-integrity gate, architecture & UI gates, blind holdout runner, tri-runtime failover Ralph Loop (`claude` / `codex` / `gemini`) with parallel DAG execution and worktree isolation, blast-radius repo maps, PO demo bundles, and hygiene checks have automated tests (`npm test`).
+Version 0.9 is early. The scripts, hooks, security guard, test-integrity gate, architecture & UI gates, blind holdout runner, tri-runtime failover Ralph Loop (`claude` / `codex` / `gemini`) with parallel DAG execution and worktree isolation, blast-radius repo maps, PO demo bundles, and hygiene checks have automated tests (`npm test`).
 
 In the evals it did not do worse than Claude Code without a plugin, and not measurably better either: 91.2% against 89.2% on 34 small tasks with Haiku 5.5, and 96% for both on three hard ones with Sonnet, at about 20% more cost. [docs/design.md](docs/design.md#what-the-evals-show) has the tables and what was tried. Where a mistake is expensive, a larger model helps more than a plugin. The current work is therefore about projects, not scores: [Clear projects, 0.9](docs/work/v0.9-clear-projects.md).
 

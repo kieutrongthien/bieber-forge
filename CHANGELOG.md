@@ -4,6 +4,10 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-02
+
+Version 0.9.0: Clear projects, whichever tool opens them. Work, decisions and next steps stand in the repository, a gate in git holds for people and every AI tool, `init` has a short path for existing projects, and the hooks also run in Codex and Antigravity.
+
 ### Changed
 
 - New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
@@ -35,6 +39,8 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 - Agents may run ordinary commands such as `cd src; cat a.js` again. The deny rules for env files made Claude Code refuse them or ask each time. `forge-guard.mjs` now keeps env files from being read or changed. Projects that are set up already keep the rules until you run `apply.mjs --drop-env-rules`.
 - The repo map of a Java, Kotlin or PHP project took a minute for 5,000 files and now takes less than a second. Copied libraries and minified files no longer stand at its top.
+
+## [0.8.0]
 
 ### Fixed after the same project was built a second time
 
