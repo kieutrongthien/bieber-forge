@@ -9,6 +9,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 - New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
 - The next step of ad-hoc work stands in the `Now` section of its work file, which is in git. `.claude/HANDOFF.md` is for roadmap slices and milestones. Work files also hold the request in its original words, what is not wanted, and the paths they may change. Finished work moves to `docs/archive/` instead of being deleted.
 - `/bieber-forge:handoff` writes into the work file, and `handoff status` shows all open work.
+- `init` reads the diff after it tries a command for `AGENTS.md`, and traces an existing example before it writes a list of places that change together. In a trial, one untried command and one incomplete list in our own documents led a session astray.
 
 ### Added
 

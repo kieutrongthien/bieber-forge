@@ -14,6 +14,7 @@ Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never 
 
 - A line stays only if an agent would do the wrong thing without it. "Write clean code" does not pass. "Amounts are integers in VND, never floats" does.
 - "Rules agents often break" starts with rules from the brief. Do not invent rules to fill the section. Two real ones are better than ten guesses.
+- A list of places that change together, for example "a new field of an order", is traced and not remembered: take one field that exists and whose name means nothing else, search the whole repository for it in every spelling (`delivery_note`, `deliveryNote`, `DeliveryNote`), and account for each file that has it, import and export included. An agent trusts a list, so a short one does more harm than none. If you did not trace it, name the example field to search for instead.
 - "Process by task size" names the risk areas of this project. The skill `bieber-forge:work` reads them, and people without the plugin still get the short version.
 - `CLAUDE.md` holds `@AGENTS.md` and nothing else, unless something is only for Claude Code. Without this line Claude Code skips `AGENTS.md` whenever a `CLAUDE.md` exists.
 
