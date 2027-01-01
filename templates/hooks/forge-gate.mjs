@@ -139,7 +139,11 @@ async function preCommit(root, place, config) {
   const tests = await checkTestIntegrity(root, { staged: true });
   if (tests.status === "error") r.notes.push(`The tests were not compared: ${tests.error}.`);
   for (const v of tests.violations) asks.push({ rule: "weaker-tests", text: `${v.message}. Repair the code instead of the test.` });
-  const red = files.filter(redZone(config));
+  const fresh = new Set((git(root, ["diff", "--cached", "--name-only", "--no-renames", "--relative", "--diff-filter=A", "-z", "--", "."]) ?? "").split("\0"));
+  const zone = files.filter(redZone(config));
+  const red = zone.filter((f) => !fresh.has(f));
+  const begun = zone.filter((f) => fresh.has(f)); // a new project would be stopped at each step, and nothing that works can break
+  if (begun.length) r.notes.push(`New in the red zone: ${list(begun)}. From now on each change to ${begun.length === 1 ? "it" : "them"} needs the yes of a person.`);
   if (red.length) asks.push({ rule: "red-zone", text: `${list(red)} ${red.length === 1 ? "is" : "are"} in the red zone of this project, where each change needs the yes of a person.` });
   if (asks.length && !approvals(root, place).some((a) => a.id === stagedId(root))) {
     r.stops.push(...asks);
@@ -183,10 +187,22 @@ async function prePush(root, place, config) {
   return r;
 }
 
-/** The commit to compare with in CI, or null when CI fetched too little. */
+/** The commit to compare with in CI, or null when CI fetched too little. A push can hold many commits, and all of them count. */
 function ciBase(root, given, env = process.env) {
-  const target = given || (env.GITHUB_BASE_REF && `origin/${env.GITHUB_BASE_REF}`) || env.CI_MERGE_REQUEST_DIFF_BASE_SHA || "HEAD~1";
-  return (git(root, ["merge-base", target, "HEAD"]) ?? "").trim() || null;
+  if (given) {
+    const base = (git(root, ["merge-base", given, "HEAD"]) ?? "").trim();
+    if (!base) throw new Error(`there is no commit "${given}" to compare with. Let CI fetch the whole history`);
+    return base;
+  }
+  let event = {};
+  try { event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, "utf8")); } catch { /* not GitHub */ }
+  const head = (git(root, ["rev-parse", "HEAD"]) ?? "").trim();
+  const main = event.repository?.default_branch || env.CI_DEFAULT_BRANCH;
+  for (const ref of [env.GITHUB_BASE_REF && `origin/${env.GITHUB_BASE_REF}`, env.CI_MERGE_REQUEST_DIFF_BASE_SHA, event.before, env.CI_COMMIT_BEFORE_SHA, main && `origin/${main}`, "HEAD~1"]) {
+    const base = ref && !/^0+$/.test(ref) ? (git(root, ["merge-base", ref, "HEAD"]) ?? "").trim() : "";
+    if (base && base !== head) return base;
+  }
+  return null;
 }
 
 async function ci(root, place, config, { base: given, check }) {

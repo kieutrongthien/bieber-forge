@@ -62,6 +62,12 @@ test("status: branches that are not merged, and a file that two worktrees change
   assert.match(out, /Also changed in the worktree .*-w: a\.js/);
 });
 
+test("status: the work of this branch comes first, and drafts come last", () => {
+  const w = (status, branch) => `# W\nStatus: ${status}\n${branch ? `Branch: ${branch}\n` : ""}## Now\ngo\n`;
+  const dir = project({ "docs/work/a.md": w("draft"), "docs/work/b.md": w("approved", "other"), "docs/work/c.md": w("approved", "main") });
+  assert.deepEqual(json(dir).work.map((x) => x.file), ["docs/work/c.md", "docs/work/b.md", "docs/work/a.md"]);
+});
+
 test("status: another tool sees who is working on what, until the work is released", () => {
   const dir = project({ "docs/work/login.md": LOGIN });
   assert.match(status(dir, ["--claim", "login"]), /^Claimed docs\/work\/login\.md/);

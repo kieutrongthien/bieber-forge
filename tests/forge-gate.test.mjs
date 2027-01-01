@@ -79,8 +79,12 @@ test("gate: the red zone asks, and other files do not", () => {
   const dir = gated({ "src/pay/a.js": "1\n" }, "--red", "src/pay/**");
   assert.ok(JSON.parse(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8")).permissions.ask.includes("Edit(./src/pay/**)"));
   assert.equal(tryCommit(dir, { "src/other.js": "1\n" }).code, 0);
+  const fresh = tryCommit(dir, { "src/pay/new.js": "1\n" });
+  assert.equal(fresh.code, 0, "a new project must be able to begin"); assert.match(fresh.err, /New in the red zone: src\/pay\/new\.js/);
   const r = tryCommit(dir, { "src/pay/a.js": "2\n" });
   assert.equal(r.code, 1); assert.match(r.err, /\[red-zone\] src\/pay\/a\.js is in the red zone/);
+  reset(dir); git(dir, "rm", "-q", "src/pay/a.js");
+  assert.equal(gitAs(dir, person, "commit", "-qm", "x").code, 1, "deleting is a change too");
 });
 
 const WORK = "# Login by mail\nStatus: approved 2027-01-01\nBranch: feat/login\nPaths: src/login/, tests/\n\n## Now\n- go\n";
@@ -148,6 +152,21 @@ test("gate: in CI it catches what --no-verify let through, and reads an approval
   git(dir, "rm", "-q", "a.test.js"); gitAs(dir, person, "commit", "-qnm", "drop a\n\nGate-Approved: a is gone");
   const ok = ci();
   assert.equal(ok.code, 0, ok.err); assert.match(ok.err, /Approved in a commit: a is gone/);
+});
+
+test("gate: CI looks at all commits of a push, and says when it cannot compare", () => {
+  const dir = gated();
+  const gate = path.join(dir, ".claude/hooks/forge-gate.mjs");
+  const before = git(dir, "rev-parse", "HEAD").trim();
+  put(dir, { "k.js": `"${KEY}"\n` }); git(dir, "add", "-A"); git(dir, "commit", "-qnm", "1"); git(dir, "rm", "-q", "k.js"); git(dir, "commit", "-qnm", "2"); git(dir, "commit", "-qnm", "3", "--allow-empty");
+  const event = path.join(temp(), "event.json"); fs.writeFileSync(event, JSON.stringify({ before }));
+  const quiet = { ...person, GITHUB_BASE_REF: "", CI_MERGE_REQUEST_DIFF_BASE_SHA: "", CI_COMMIT_BEFORE_SHA: "", CI_DEFAULT_BRANCH: "", GITHUB_EVENT_PATH: "" };
+  assert.match(run(dir, gate, ["--ci"], { env: { ...quiet, GITHUB_EVENT_PATH: event } }).err, /\[secret\] k\.js:1/);
+  assert.equal(run(dir, gate, ["--ci"], { env: { ...quiet, CI_COMMIT_BEFORE_SHA: "0".repeat(40) } }).code, 0);
+  const wrong = run(dir, gate, ["--ci", "--base", "nowhere"], { env: quiet });
+  assert.equal(wrong.code, 1); assert.match(wrong.err, /no commit "nowhere"/);
+  const shallow = path.join(temp(), "s"); git(dir, "clone", "-q", "--depth", "1", `file://${dir}`, shallow);
+  assert.match(run(shallow, path.join(shallow, ".claude/hooks/forge-gate.mjs"), ["--ci"], { env: quiet }).err, /no earlier commit to compare with/);
 });
 
 test("gate: a merge with conflicts, the first commit, and broken settings do not trap anybody", () => {
@@ -222,8 +241,9 @@ test("gate: a new clone is told how to install it, and a personal setup also gua
 
 test("gate: two projects in one repository each have their own", () => {
   const dir = project({ "shop/a.js": "1", "blog/a.js": "1" });
+  put(dir, { "shop/pay.js": "1", "blog/pay.js": "1" }); git(dir, "add", "-A"); git(dir, "commit", "-qm", "both have it");
   for (const p of ["shop", "blog"]) run(dir, script("apply.mjs"), ["--dir", path.join(dir, p), "--mode", "shared", "--red", p === "shop" ? "pay.js" : "none.js"]);
   assert.equal(tryCommit(dir, {}).code, 0);
-  assert.equal(tryCommit(dir, { "blog/pay.js": "1" }).code, 0);
-  assert.match(tryCommit(dir, { "shop/pay.js": "1" }).err, /\[red-zone\] pay\.js/);
+  assert.equal(tryCommit(dir, { "blog/pay.js": "2" }).code, 0);
+  assert.match(tryCommit(dir, { "shop/pay.js": "2" }).err, /\[red-zone\] pay\.js/);
 });

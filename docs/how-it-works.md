@@ -89,7 +89,7 @@ Every other guard here is a hook of Claude Code. A change made with Codex, with 
 | --- | --- | --- |
 | Commit | Secrets in what is staged, also a filled-in password in an `.env` file | Stops |
 | Commit | Deleted, skipped or weakened tests | Stops, until a person approves |
-| Commit | Files in a red zone (`"redZone"` in `forge.json`, set with `apply.mjs --red`) | Stops, until a person approves |
+| Commit | A changed or deleted file in a red zone (`"redZone"` in `forge.json`, set with `apply.mjs --red`). A new file there only gives a note, so that a new project can begin | Stops, until a person approves |
 | Commit | Files outside the `Paths` of the work on this branch; files of work that another session claimed; more than 10 code files or 500 new lines that no work file asks for | Warns |
 | Push | Secrets in commits that no remote has yet. The project's check, unless these exact files passed it | Stops |
 | CI: `--ci [--base <ref>] [--no-check]` | All of it again, over all commits of the change. This also catches `git commit --no-verify` | Fails. A red zone is listed for the reviewer |

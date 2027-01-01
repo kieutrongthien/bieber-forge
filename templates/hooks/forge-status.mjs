@@ -66,6 +66,8 @@ function collisions(root, place, mine) {
   return found;
 }
 
+const rank = (w, branch) => (w.branch && w.branch === branch ? 0 : w.status === "draft" ? 2 : 1);
+
 /** Everything that is open. `quick` leaves out what needs many git commands. */
 export function readStatus(root, { me = who(), now = Date.now(), quick = false } = {}) {
   const config = readConfig(root);
@@ -96,7 +98,8 @@ export function readStatus(root, { me = who(), now = Date.now(), quick = false }
   }
   return {
     workDir,
-    work: work.filter(isOpen).map((w) => ({ ...w, claims: claims.filter((c) => c.work === w.file).map((c) => ({ ...c, mine: isMine(c, place, me) })) })),
+    // The work of this branch first, and what still waits for a yes last.
+    work: work.filter(isOpen).sort((a, b) => rank(a, branch) - rank(b, branch)).map((w) => ({ ...w, claims: claims.filter((c) => c.work === w.file).map((c) => ({ ...c, mine: isMine(c, place, me) })) })),
     handoff: readHandoff(root),
     branch, main, dirty,
     head: place ? (git(root, ["log", "-1", "--format=%h %s"]) ?? "").trim() : "",
