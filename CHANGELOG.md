@@ -10,6 +10,7 @@ Version 0.9.0: Clear projects, whichever tool opens them. Work, decisions and ne
 
 ### Changed
 
+- The first official release. The status "early" is gone, and the README says what was tried in real sessions and what was not.
 - New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
 - The next step of ad-hoc work stands in the `Now` section of its work file, which is in git. `.claude/HANDOFF.md` is for roadmap slices and milestones. Work files also hold the request in its original words, what is not wanted, and the paths they may change. Finished work moves to `docs/archive/` instead of being deleted.
 - An agent may push to and merge into the main branch when the user asks for it. `--protect-branch` makes Claude Code ask before such a push. It refused it before. Projects that are set up keep their rule. `init` also said that merges are stopped, which was never true.

@@ -9,7 +9,7 @@ Whoever opens it, a person or any AI tool, finds the same facts, sees what is un
 
 [![CI](https://img.shields.io/github/actions/workflow/status/kieutrongthien/bieber-forge/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/kieutrongthien/bieber-forge/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-5B6CFF?style=flat-square)](LICENSE)
-[![Status: early](https://img.shields.io/badge/status-early-22D3EE?style=flat-square)](#status)
+[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkieutrongthien%2Fbieber-forge%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&style=flat-square&color=3A72D0)](CHANGELOG.md)
 [![Node.js 22+](https://img.shields.io/badge/node-22%2B-3B46C4?style=flat-square)](#requirements)
 
 [How it works](docs/how-it-works.md) · [Customizing](docs/customizing.md) · [Design](docs/design.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
@@ -140,17 +140,21 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 ## Status
 
-Version 0.9 is early. The scripts, hooks, security guard, test-integrity gate, architecture & UI gates, blind holdout runner, tri-runtime failover Ralph Loop (`claude` / `codex` / `gemini`) with parallel DAG execution and worktree isolation, blast-radius repo maps, PO demo bundles, and hygiene checks have automated tests (`npm test`).
+Version 0.9 is the first official release: for everyday use, in Claude Code first. The scripts and hooks have automated tests, which CI runs on Linux, macOS and Windows.
 
-In the evals it did not do worse than Claude Code without a plugin, and not measurably better either: 91.2% against 89.2% on 34 small tasks with Haiku 5.5, and 96% for both on three hard ones with Sonnet, at about 20% more cost. [docs/design.md](docs/design.md#what-the-evals-show) has the tables and what was tried. Where a mistake is expensive, a larger model helps more than a plugin. The current work is therefore about projects, not scores: [Clear projects, 0.9](docs/work/v0.9-clear-projects.md).
+What was tried in real sessions, with the results in [evals/results/](evals/results/):
+
+- **`init` on existing projects:** two projects, one of them real and worked on as a copy. Nothing was written before the owner agreed in the final round, all links still worked, and the gate stopped the faults that were put in on purpose.
+- **One task across two tools:** Claude Code planned a feature and built half of it, Antigravity finished it from the repository alone. 13 of 14 points.
+- **Small and hard tasks:** not worse than Claude Code without a plugin, and not measurably better either: 91.2% against 89.2% on 34 small tasks with Haiku 5.5, and 96% for both on three hard ones with Sonnet, at about 20% more cost. Where a mistake is expensive, a larger model helps more than a plugin. [docs/design.md](docs/design.md#what-the-evals-show) has the tables.
 
 Known limits:
 
-- The interview, `work`, `release`, and `factory-loop.mjs` have not yet been validated end-to-end on a real production project.
-- Measured on Haiku 5.5 (34 small tasks) and Sonnet (3 hard factory cases + 2-session continuity chain); not yet benchmarked on Opus, or on full multi-slice autonomous loops (v0.7/v0.8 additions still need comparative benchmarks).
-- Permission rules, `forge-guard.mjs`, and external holdouts are guardrails against accidental slips and overfitting—not OS-level security sandboxes. Protect `main` on the server and use OS/container sandboxing for adversarial isolation.
-- The check is only as good as the check command of the project. In Codex and Antigravity it runs while the agent works only with `apply.mjs --host`. That was tried in real sessions of Antigravity, and for Codex only with the input that its documents describe. Without it, it runs at the push and in CI.
-- The gate can be skipped with `git commit --no-verify`. Only its step in CI catches that.
+- **Codex** was not tried in a real session. Its hooks are tested with the input that its documents describe. In Antigravity the hooks of a project were tried, the installed plugin was not.
+- **The long way is less proven than the short one.** The interview, `design`, `release` and the loop (`factory-loop.mjs`) have tests, but no production project went through all of them yet. The Gemini runner of the loop was never run.
+- **The gate and the guard stop slips, not attackers.** `git commit --no-verify` skips the gate, and only its step in CI catches that. Protect `main` on the server, and use a container where you need real isolation.
+- **The check is only as good as the check command of the project.** In Codex and Antigravity it runs while the agent works only with `apply.mjs --host`. Without that, it runs at the push and in CI.
+- **Worktrees in Claude Code:** an edit in another worktree, made from the main folder, meets the red zone and the check only at the commit and the push.
 
 ## Contributing
 
@@ -158,4 +162,4 @@ Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.
 
 ## License
 
-[Apache License 2.0](LICENSE), copyright 2026 Bieber Kieu. Bieber Forge is an independent project and is not affiliated with Anthropic.
+[Apache License 2.0](LICENSE), copyright 2026 Bieber Kieu. Bieber Forge is an independent project and is not affiliated with Anthropic, OpenAI or Google.
