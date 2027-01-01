@@ -38,7 +38,7 @@
   "faultsInThePlugin": [
     "The gate said that CI checks the same, in a project without CI",
     "existing.md did not say to look for an outdated fact in the other documents",
-    "house-rules.md says that --protect-branch also keeps the agent from merging into the main branch. It only adds rules for pushes. Not corrected yet"
+    "house-rules.md says that --protect-branch also keeps the agent from merging into the main branch. It only adds rules for pushes. The text is corrected. Merges stay possible, because a person may ask for one"
   ],
   "secs": 223,
   "usd": 0.61,

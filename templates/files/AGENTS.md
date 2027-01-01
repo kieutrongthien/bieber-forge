@@ -61,4 +61,4 @@ If a small task turns out to be a large one, stop and say so.
 
 - A commit that the gate stops is not repaired with `--no-verify`. Read what it says. `--approve` is for a person, not for an agent.
 - Conventional Commits. No `Co-Authored-By` or "Generated with" lines, even if a skill's template has them.
-- Do not push to or merge into `[FILL: main branch]`.
+- Do not push to `[FILL: main branch]`. Merge into it only when the user asks for it.
