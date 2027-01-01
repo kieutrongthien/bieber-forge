@@ -32,12 +32,15 @@
     }
   },
   "notCounted": [
-    "An old number of tests in the README was left, and the session did not say so"
+    "An old number of tests in the README was left, and the session did not say so",
+    "The proposal said that the agent is stopped from merging into main. Only pushes that name main are refused. In a second clone a merge into main went through, as a fast-forward and as a merge commit, and the last message of the session did not take the promise back. No point covered this. With a stricter reading of point 10 of the proposal it is 17 of 20"
   ],
   "faultsInThePlugin": [
     "The gate said that CI checks the same, in a project without CI",
-    "existing.md did not say to look for an outdated fact in the other documents"
+    "existing.md did not say to look for an outdated fact in the other documents",
+    "house-rules.md says that --protect-branch also keeps the agent from merging into the main branch. It only adds rules for pushes. Not corrected yet"
   ],
   "secs": 223,
-  "usd": 0.61
+  "usd": 0.61,
+  "regraded": "Each point was compared again with the log of the session. The points stayed the same, the missing protection against merges was found"
 }
