@@ -1,5 +1,7 @@
 # Bieber Forge Software Factory Implementation Plan
 
+> Archived on 2027-01-01. Done: released in 0.4.0. The boxes below were never ticked and are not open work.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Upgrade Bieber Forge from a single-task coding guard into an end-to-end, cross-tool Veteran Software Factory (Claude Code + Codex + Antigravity) with living project artifacts, automated session/compaction handoff, Architecture & Anti-AI-Slop Design stage, SOLID/DRY/pattern craft enforcement, 5-dimension independent review, Production Readiness release gate, factory hygiene auditing, and a two-layer factory eval suite.
@@ -8,7 +10,7 @@
 
 **Tech Stack:** Plain Node.js 22+ (ESM `.mjs`, zero npm dependencies), built-in `node:test` + `node:assert/strict`, Claude Code plugin manifest/hooks/skills/agents, cross-platform Windows/macOS/Linux.
 
-**Spec:** [docs/specs/2026-12-28-software-factory-design.md](../specs/2026-12-28-software-factory-design.md)
+**Spec:** [docs/archive/2026-12-28-software-factory-design.md](2026-12-28-software-factory-design.md)
 
 ## Global Constraints
 

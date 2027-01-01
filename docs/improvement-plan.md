@@ -1,12 +1,12 @@
 # Improvement Plan
 
-**Goal:** Bieber Forge scores higher than plain Claude Code and than each popular plugin, shown on cases that were not used to design the change.
+**Goal:** whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. See [design.md](design.md#goal).
 
-**Where it stands (28 December 2026):** on Haiku 5.5 ahead of Superpowers by 5 points on 34 unseen cases, more than the noise. Ahead of no plugin by 2 points, less than the noise. The gate below is not met. Numbers: [design.md](design.md#what-the-evals-show).
+**What is being built now:** [Clear projects, 0.9](work/v0.9-clear-projects.md).
 
 ## Rules for this work
 
-- A change is designed on the cases in `evals/` and judged on cases that its author has not seen. Once their results were read, those cases are known: move them to `evals/` and have new ones written by somebody who does not know the change.
+- A change is judged on a real project, before and after. An eval only shows that nothing got worse, and only on cases that the author of the change has not seen.
 - Every part earns its place with numbers, or it goes.
 - A session pays at most 600 tokens before any work.
 - No dependency on another plugin.
@@ -27,24 +27,27 @@
 | Autonomous Factory v0.5 (Hidden Holdouts, Ralph Loop, Cache/MCP Hygiene) | Added hybrid PO hidden holdouts (default external `~/.bieber-forge/holdouts/<id>/` + opt-in denied repo `--holdout-dir`), blind symptom-only `forge-holdout.mjs`, `/bieber-forge:holdout` skill, shared `scripts/roadmap-lib.mjs`, Claude-first fresh-context `scripts/factory-loop.mjs` with hard safety rails & PO Demo Gate, and 4 deterministic `audit.mjs` checks (`holdout-unprotected`, `mcp-bloat`, `cache-buster-in-instructions`, `unscoped-rules-bloat`) plus byte-stable `hooks/start.mjs` — at 0 extra static session tokens (`572 / 600`) |
 | Factory Governance v0.6 (Arch Fitness, Multi-Runtime Failover, Worktrees & Telemetry) | Added zero-dependency `templates/hooks/forge-arch.mjs` (layer boundaries, `noCycles`, `maxFileLines`) + `arch-config-invalid` audit, `scripts/runner-adapters.mjs` (`ClaudeAdapter` `--json-schema`, `CodexAdapter` `codex exec --output-schema`, automatic quota failover `claude <-> codex`, cross-model review), `scripts/worktree-lib.mjs` (`--worktree`, safe `.worktreeinclude`, transactional slice commits, `--rollback-on-fail`), and `scripts/loop-report.mjs` + `/bieber-forge:learn --from-loop` — at 0 extra static session tokens (`572 / 600`) |
 | Hard multi-constraint Sonnet benchmark (`evals-factory-hard/`, 3 unseen cases × 2 runs, `--no-shell`, + Layer 2 full-Bash `session-chain.mjs`) | On `evals-factory-hard/` (18 Sonnet runs): Forge 0.6.0 **96%** (5/6 perfect, **0/20 code-bug misses**, \$0.28, 90s) vs No plugin **96%** (5/6, 1/20 code-bug miss, \$0.23, 72s) vs Superpowers 7.1.0 **42%** (2/6, \$0.17, 45s — stalled in `brainstorming` on approved specs). On live full-Bash 2-session `session-chain.mjs`: all three scored **100%** (Forge \$0.62/41t vs None \$0.42/14t vs Superpowers \$0.46/20t). Proves Forge avoids Superpowers' brainstorming stall and prevents code bugs, while highlighting turn/cost overhead (+22% vs +15% gate) to optimize in v0.7 |
-| Two real runs from `init` to `release` (Sonnet, a new CLI and an existing web app, about $12) | Both reached a release. In the first, a person had to step in several times to keep the loop going. The findings and their fixes: [plan of 30 December](plans/2026-12-30-loop-fixes-and-improvements.md). Not run for real yet: Codex, Gemini, the default Opus reviewer |
+| Two real runs from `init` to `release` (Sonnet, a new CLI and an existing web app, about $12) | Both reached a release. In the first, a person had to step in several times to keep the loop going. The findings and their fixes: [plan of 30 December](archive/2026-12-30-loop-fixes-and-improvements.md). Not run for real yet: Codex, Gemini, the default Opus reviewer |
 | Wording of `work` and `init` after those runs (Sonnet, `--no-shell`) | No difference between old and new: `resume-work` and `vague-request` 3 of 3, `goal-fidelity-reqs` 7 of 8, `handoff-resume-slice` 0 of 3, each in both. The new case `evals-factory/brownfield-init` passed 9 of 9 checks in both, so it guards against damage and does not rank versions. No case reaches the sentences that changed |
 | Raw results | In `evals/results/`. In files recorded on Windows before 30 December, `used.reads` is empty because of a path bug, not because nothing was read |
 
-## Next
+## Open, not planned
 
-1. **Trim Sonnet turn/cost overhead in `work` (target `<= +15%` gate):** On `evals-factory-hard/` Sonnet, Forge achieved 0/20 code-bug misses and beat Superpowers 7.1.0 by +54 points, but spent +22% (\$0.28 vs \$0.23) and 41 turns vs 14 in `session-chain.mjs` by reading multiple references eagerly. Trim unnecessary reference reads when `work` runs on strong models and re-measure on `evals-factory-hard/` + `session-chain.mjs`.
-2. **Full-Bash `evals-factory-hard/` & Opus runs on Linux/macOS** (where `claude plugin eval`'s Bash sandbox works) to measure real shell verification (`forge-arch.mjs`, `forge-holdout.mjs`, `npm test`) end-to-end:
-   `node evals/compare.mjs --set factory-hard --plugin none --plugin forge=. --plugin superpowers=<folder> --runs 3 --model opus --out evals/results/factory-hard-opus.json`
-3. **Multi-slice live Ralph Loop + Hidden Holdout dogfooding** from greenfield `init` -> `design` -> `holdout` -> `factory-loop --worktree --fallback codex` -> `loop-report` -> `release` on a full product.
-4. **Shorten `hooks/rules.md`:** Take out one sentence of `hooks/rules.md` at a time, and leave it out when nothing changes. The rules cost time: Forge took 65 seconds on Haiku where no plugin took 47.
+Nobody works on these. Each waits for a reason.
 
-## The gate
+| What | Waits for |
+| --- | --- |
+| **E1:** is the loop better than one plain session? About $20 to $27 | A project that uses the loop |
+| **E2:** does the Opus reviewer find more than Sonnet, and what does it cost? About $3 to $6 | The same |
+| **E3:** does Codex work as a runner? | Phase 4 of the [0.9 plan](work/v0.9-clear-projects.md), which also removes the Gemini adapter |
+| **E4:** do the evals say the same with a shell? About $5 to $10 | A change to the wording of `work` |
+| **E5:** does it hold up for a person, from `init` to one slice? | Phase 3 of the 0.9 plan |
+| Shorten `hooks/rules.md`: take out one sentence at a time, and leave it out when nothing changes | Money for the evals |
+| `work` reads more references than a strong model needs: 41 turns against 14 in the chain of two sessions | The same |
 
-The README may say "better" only when all hold, in two rounds:
+## Dropped
 
-- Forge is at least 8 points above no plugin and above each contender on unseen cases, or 5 points with 100 runs or more.
-- No case is below no plugin beyond the noise.
-- A medium task costs at most 15% more than without the plugin, a small one nothing.
-
-If this is not met, publish the table as it is.
+| What | Why |
+| --- | --- |
+| The benchmark against other plugins, and the gate for calling this one "better" | Winning it helps no project |
+| New features for the loop, demo bundles and model tiers | Nobody uses them yet. They get repairs only |

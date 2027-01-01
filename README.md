@@ -2,8 +2,8 @@
 
 # Bieber Forge
 
-**One Claude Code plugin for the whole life of a software project.**
-It interviews you until the goal is clear, builds from checks you agreed on, proves that the result runs, and helps you release it.
+**Keeps a software project clear, from the first request to the handover.**
+Whoever opens it, a person or any AI tool, finds the same facts, sees what is unfinished, and does what was asked.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/kieutrongthien/bieber-forge/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/kieutrongthien/bieber-forge/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-5B6CFF?style=flat-square)](LICENSE)
@@ -18,7 +18,7 @@ It interviews you until the goal is clear, builds from checks you agreed on, pro
 
 ## Why
 
-A coding agent can write a feature in minutes. What it cannot do is guess what the product is for, which mistake would be expensive, or that its own work is broken. Projects that skip this step get code that works in parts and never fits together.
+A coding agent can write a feature in minutes. What it cannot do is guess what the product is for, which mistake would be expensive, or that its own work is broken. With two or three AI tools on one project it gets worse: each has its own memory and its own rules, so the meaning of a request shifts from session to session, and small bugs pile up.
 
 Bieber Forge does that step with you at the start, and keeps the work honest afterwards:
 
@@ -125,18 +125,7 @@ Bieber Forge installs and needs no other plugin. Plugins with a process or a wri
 
 Version 0.8 is early. The scripts, hooks, security guard, test-integrity gate, architecture & UI gates, blind holdout runner, tri-runtime failover Ralph Loop (`claude` / `codex` / `gemini`) with parallel DAG execution and worktree isolation, blast-radius repo maps, PO demo bundles, and hygiene checks have automated tests (`npm test`).
 
-- **34 unseen small tasks (Haiku 5.5):** Bieber Forge **91.2%** (45/68 perfect) vs No plugin **89.2%** (31/52) vs Superpowers 7.1.0 **86.2%** (29/60).
-- **3 unseen hard multi-constraint factory cases (`evals-factory-hard/`, Sonnet, `--no-shell`, 18 runs):** Bieber Forge 0.6.0 **96%** (5/6 perfect, **0/20 code-bug misses**, \$0.28) vs No plugin **96%** (5/6, 1/20 code-bug miss, \$0.23) vs Superpowers 7.1.0 **42%** (2/6, \$0.17 — stalled in `brainstorming` on approved specs). Full tables and Layer 2 full-Bash 2-session continuity numbers are in [docs/design.md](docs/design.md#hard-multi-constraint-factory-benchmark-on-sonnet-v060).
-
-On 34 small tasks that it was not designed on, all with Haiku 5.5:
-
-| | Mean score | Perfect runs |
-| --- | --- | --- |
-| Bieber Forge | 91.2% | 45 of 68 |
-| No plugin | 89.2% | 31 of 52 |
-| Superpowers 7.1.0 | 86.2% | 29 of 60 |
-
-The lead over Superpowers is larger than the noise. The lead over no plugin is not. Sonnet without any plugin passed every check on the 16 tasks it was given: where a mistake is expensive, a larger model helps more than a plugin.
+In the evals it did not do worse than Claude Code without a plugin, and not measurably better either: 91.2% against 89.2% on 34 small tasks with Haiku 5.5, and 96% for both on three hard ones with Sonnet, at about 20% more cost. [docs/design.md](docs/design.md#what-the-evals-show) has the tables and what was tried. Where a mistake is expensive, a larger model helps more than a plugin. The current work is therefore about projects, not scores: [Clear projects, 0.9](docs/work/v0.9-clear-projects.md).
 
 Known limits:
 

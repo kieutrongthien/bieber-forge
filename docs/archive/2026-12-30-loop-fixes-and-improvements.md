@@ -1,5 +1,7 @@
 # Loop Fixes and Improvements After Two Real Runs: Implementation Plan
 
+> Archived on 2027-01-01. Done: parts A and B are in 0.8.0. What became of experiments E1 to E5 stands in ../improvement-plan.md. The boxes below were never ticked and are not open work.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stop the factory loop from paying twice for work that was already good, tell workers only true things, and find out with numbers which parts of the loop are worth keeping.

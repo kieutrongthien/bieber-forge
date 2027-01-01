@@ -1,5 +1,7 @@
 # Bieber Forge: Veteran Software Factory Design
 
+> Archived on 2027-01-01. Done: released in 0.4.0. The boxes below were never ticked and are not open work.
+
 Date: 2026-12-28
 Status: Approved 2026-12-28 (implemented on feat/software-factory)
 

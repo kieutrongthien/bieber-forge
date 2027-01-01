@@ -2,11 +2,16 @@
 
 ## Goal
 
-One plugin for the whole life of a software project, without other plugins, that costs little where it is not needed. "Best for every project" cannot be proven, so the goal is stated as something that can be measured, against Claude Code without the plugin:
+**Whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked.** From the first request to the handover, in a new project and in a half-finished one.
 
-- not worse on any eval case, beyond the spread between runs
-- better on large and vague work
-- next to no extra cost on small work
+It is for developers who build products for companies and clients with AI, often with two or three tools and several accounts on one project. Each of these tools has its own memory and its own guards. So:
+
+- **The project carries the truth,** not a chat and not the memory of an account.
+- **The guard sits in git,** the one thing that all tools, accounts and people go through.
+- **Every larger change belongs to a written request:** the original words, the checks, and what is not wanted.
+- **It works for somebody who never installed this plugin.**
+
+Scoring higher than other plugins is not a goal. It was one until 0.8 and helped no project. The yardstick is real projects, before and after: right answers of a new session about the project and its open work, fixes of things that were just changed, tokens and time. The [plan](work/v0.9-clear-projects.md) has the targets. The evals stay as a guard against damage: a change must not make a case worse beyond the spread between runs, and small work must cost next to nothing extra.
 
 ## The method
 
@@ -14,7 +19,7 @@ One plugin for the whole life of a software project, without other plugins, that
 
 | Method we looked at | What the evidence says | What we do |
 | --- | --- | --- |
-| Full process for every task | In a [test of 42 issues in Codex](https://www.randalolson.com/2026/12/12/superpowers-plugin-coding-agent/), Superpowers lowered the solve rate of the strongest model from 65.5% to 54.8% and raised its median cost from $0.75 to $2.19. The smallest model gained, from 27.4% to 34.5% | Process by size. Small work gets none |
+| Full process for every task | In a [test of 42 issues in Codex](https://www.randalolson.com/2026/12/12/superpowers-plugin-coding-agent/), Superpowers changed the solve rate from 53.8% to 52.3%, which is within the noise, and raised the mean cost from $1.03 to $1.94 and the time from 7.3 to 13.9 minutes (as read on 1 January 2027; the page has been corrected since our first version) | Process by size. Small work gets none |
 | A spec before code | [50 Python tickets](https://uvik.net/blog/spec-driven-development-benchmark/): features merged at 80 to 90% with a spec and 60% without. Bug fixes and refactors gained nothing | A one-file contract, for large or vague work only |
 | Test-driven development, step by step | [A small comparison](https://martinfowler.com/articles/exploring-gen-ai/tdd-in-the-agent-loop.html) saw no clear gain in quality and far more tokens. Agents skipped or faked the red step. [A study of six models](https://arxiv.org/abs/2602.07900) found that writing more tests hardly changed the outcome | No ritual. A bug is reproduced by a failing test, and expected values never come from the code |
 | Acceptance checks first, tried on the running app | [TDDev](https://arxiv.org/html/2605.17242v1), web apps: 65.8% against 31.3% in one setup. The gain depended on model and protocol | **The core of `work`** |
@@ -46,6 +51,8 @@ Read these numbers with care. Most tests are small, some were run on other tools
 Estimated as one token for each four bytes. `tests/budget.test.mjs` enforces the limits. The reviewer and the files of your project come on top. For comparison, the eight skills of the full Superpowers 7.0 flow have 76 kB, about 19,000 tokens by the same estimate.
 
 ## What the evals show
+
+These comparisons were made when beating other plugins was a goal. They are kept because they show what did not help. They are no longer repeated.
 
 **On Haiku 5.5, on work it was not designed on, the plugin scores higher than Superpowers. A lead over plain Claude Code is not proven. A larger model helps more than any of them.**
 
@@ -92,7 +99,7 @@ Measured on 28 December 2026 on **Sonnet** (Claude Code 2.1.358, judge Sonnet, `
 | Own skill started | — | 6 of 6 (`work`) | 6 of 6 |
 
 - **Layer 2 live 2-session blind continuity (`evals/session-chain.mjs`, full Bash + `npm test` + `chain-verify.mjs` on Sonnet):** all three contenders scored **100%** (`testsPass`, `behaviorVerified`, `handoffWritten: true`) — No plugin (\$0.42, 53s, 14 turns), Superpowers 7.1.0 (\$0.46, 61s, 20 turns), Bieber Forge 0.6.0 (\$0.62, 116s, 41 turns).
-- **Honest takeaway on Sonnet:** Bieber Forge 0.6.0 outperformed Superpowers 7.1.0 by **+54 points** (96% vs 42%) because Superpowers' mandatory `brainstorming` gate stalled on already-approved architecture/design-system specs (`0%` UI, `25%` arch), whereas Forge fired `work` 6/6 and hit **0 missed code-correctness checks** (plain Sonnet missed 1 `transfer-idempotent-retry` bug; Forge's single miss was omitting the `REQ-05` zero-amount assumption in prose on 1 run). However, overall score tied plain Sonnet (96% vs 96%) at **+22% cost** (\$0.28 vs \$0.23) and **+48% cost** in the 2-session chain — above our `<= +15%` cost gate. In v0.7.0, runtime security (`forge-guard.mjs`), anti-reward-hacking test integrity + diff-scoped mutation probing (`forge-test-integrity.mjs`), mechanical UI craft checks (`forge-ui.mjs`), and parallel DAG execution with a Serial Merge Queue (`dag-lib.mjs` + `factory-loop.mjs --parallel`) were all added as zero-dependency mechanical gates at **0 extra static session tokens** (`572 / 600` unchanged).
+- **Takeaway on Sonnet:** The 42% of Superpowers says little about its quality. It asks the user before it builds, these cases have no user who answers, and so its sessions ended with a question. Forge fired `work` 6/6 and hit **0 missed code-correctness checks** (plain Sonnet missed 1 `transfer-idempotent-retry` bug; Forge's single miss was omitting the `REQ-05` zero-amount assumption in prose on 1 run). However, overall score tied plain Sonnet (96% vs 96%) at **+22% cost** (\$0.28 vs \$0.23) and **+48% cost** in the 2-session chain. In v0.7.0, runtime security (`forge-guard.mjs`), anti-reward-hacking test integrity + diff-scoped mutation probing (`forge-test-integrity.mjs`), mechanical UI craft checks (`forge-ui.mjs`), and parallel DAG execution with a Serial Merge Queue (`dag-lib.mjs` + `factory-loop.mjs --parallel`) were all added as zero-dependency mechanical gates at **0 extra static session tokens** (`572 / 600` unchanged).
 
 ### What was tried on the way
 

@@ -4,6 +4,10 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Changed
+
+- New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
+
 ### Fixed after the same project was built a second time
 
 - New `ui.pages` in `.claude/forge.json`: `forge-ui.mjs` opens the real pages in the installed Chrome or Edge, on a phone and on a computer screen. It fails on error pages, script errors, pages wider than the screen, words broken into single letters and oversized checkboxes, and saves screenshots in `.forge-look/` for the worker and the reviewer. `design` sets it up with the new `apply.mjs --ui <file.json>`. The demo bundle says when no gate opened a page. Run `/bieber-forge:doctor` or `apply.mjs` to get the new hook file.

@@ -1,6 +1,6 @@
 # Bieber Forge
 
-A Claude Code plugin for the whole life of a project: an interview until the goal is clear, then instructions and hooks, work from acceptance checks to proof, and releases. It needs no other plugin. The repository is the plugin and its own marketplace. Usage: [README.md](README.md).
+A Claude Code plugin that keeps a software project clear from the first request to the handover, for people and for every AI tool that works on it. It needs no other plugin. The repository is the plugin and its own marketplace. Usage: [README.md](README.md).
 
 ## Commands
 
@@ -15,7 +15,7 @@ A Claude Code plugin for the whole life of a project: an interview until the goa
 ## Rules agents often break
 
 - Scripts and hooks: Node.js 22, no dependencies, and they must work on Linux, macOS and Windows.
-- `templates/hooks/` is copied into other projects and runs there without this plugin. Nothing in it may import from `scripts/`. After a change, run `node scripts/apply.mjs` to update the copy in `.claude/hooks/`.
+- `templates/hooks/` is copied into other projects and runs there without this plugin. Nothing in it may import from `scripts/`. Other projects get a change when `apply.mjs` runs there again.
 - The check hook never skips in silence. Every path that does not run the check either had nothing to check or tells the user.
 - `${CLAUDE_PLUGIN_ROOT}` is replaced only inside a `SKILL.md`. Reference files write `<plugin>` instead.
 - `hooks/` runs in every session of every project: no output beyond the rules, exit code 0 whatever happens, and nothing written into the project. The benchmark measured the wording of `hooks/rules.md`. Do not reword it without measuring again.
@@ -34,6 +34,8 @@ A Claude Code plugin for the whole life of a project: an interview until the goa
 | The wording of `work`, a limit, a default or a principle | [docs/design.md](docs/design.md) |
 | Something users are told to change themselves | [docs/customizing.md](docs/customizing.md) |
 | What to improve next, and how a change is judged | [docs/improvement-plan.md](docs/improvement-plan.md) |
+
+Unfinished work is in `docs/work/`, and only there. `docs/archive/` is history: do not look for open work in it.
 
 ## Done means
 
