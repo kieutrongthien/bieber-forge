@@ -273,6 +273,7 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `plan-scattered` | warning | Plans lie in more than one folder outside `docs/work/` and the archive |
 | `plan-done-but-open` | warning | A plan looks finished and still has open boxes, which an agent takes for work to do |
 | `plan-status-unknown` | warning | Neither a plan nor git says whether it is open |
+| `status-not-named` | warning | The project is set up, but no instruction file names `forge-status.mjs`, so agents do not look for open work |
 | `doc-unreachable` | warning | No link, import or path leads from an entry file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`) to this document |
 | `holdout-unprotected` | error | Repo-mode holdout directory (`holdout.mode === "repo"` or `.forge-holdouts/`) is missing hardened `permissions.deny` rules (`Read`, `Edit`, `Write`, `Bash`, `PowerShell`) in `.claude/settings.json` |
 | `arch-config-invalid` | error | The optional `arch` fitness block in `.claude/forge.json` has invalid types or malformed `layers` / `maxFileLines` rules |

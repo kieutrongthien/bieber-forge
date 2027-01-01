@@ -21,6 +21,7 @@ Principles that decide every choice below:
 - **A check beats a sentence.** If a rule can be a test, a lint rule, a hook or a permission rule, make it that. Prose is for what a machine cannot check.
 - **Write only what the code cannot say.** An agent can read the folder tree. It cannot read why, for whom, or what must never happen.
 - **Facts are your job, decisions are the user's.** Never ask what a file, a command or a search can answer. Never decide silently what only the user can know.
+- **Read a command before you run it.** Its name does not tell what it writes: open the script behind it. Before the user said yes, run only what leaves the files of the project as they are, and describe the others from their code. Look at `git status` before each try. Undo your own changes only in files that had none before: `git checkout`, `git restore`, `git stash` and `git clean` also throw away work of the user that is not committed.
 - **Little, then more.** Every line that loads in each session costs attention. `/bieber-forge:learn` adds rules when a real mistake shows they are needed.
 
 An existing project takes the **short path**, a new one the stages below. Do them in order and tell the user in one line which one you are in. Ask with the AskUserQuestion tool where it exists: the answer comes back in the same turn, and the user can click.
@@ -95,7 +96,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/apply.mjs" --dir . --no-attribution --protec
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" .` Fix every error in files you wrote. Errors in files of the team go to the user as a list, with your advice. Do not change those files to make the audit quiet.
 2. If a check is wired: break one thing on purpose, run `echo "{}" | node .claude/hooks/forge-check.mjs`, and see exit code 2. Undo it, run again, and see exit code 0. Check with `git status` that nothing is left behind.
    Then try the gate: stage the removal of a test with `git rm --cached -q <test file>`, run `node .claude/hooks/forge-gate.mjs --hook pre-commit`, see `[weaker-tests]`, and undo it with `git reset -q -- <test file>`. Without a test, tell the user that the gate was not tried. Do not try it with a made-up key: the guard hook stops you from writing one.
-3. Run each command you wrote into `AGENTS.md`, unless it reaches a shared or live system, and read `git diff` after it. One that changes more than its line says, for example sorts a whole file again to add one entry, gets that fact beside it or leaves the file. Undo what your try changed, and mark what you did not run as not tried.
+3. Run each command you wrote into `AGENTS.md`, unless it reaches a shared or live system or writes into files with changes that are not committed, and read `git diff` after it. One that changes more than its line says, for example sorts a whole file again to add one entry, gets that fact beside it or leaves the file. Undo what your try changed, and mark what you did not run as not tried.
 
 Say plainly what you could not prove.
 

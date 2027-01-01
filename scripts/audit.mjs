@@ -318,6 +318,10 @@ export function audit(dir) {
     }
   }
 
+  if (forge.mode && exists(dir, ".claude/hooks/forge-status.mjs") && instructions.length && !instructions.some((f) => text(f)?.includes("forge-status"))) {
+    add("warn", "status-not-named", instructions[0], "No instruction file names .claude/hooks/forge-status.mjs, so an agent does not learn what is open and who works on it.", "Add the section \"Start and stop\" from the AGENTS.md template of the plugin.");
+  }
+
   const map = docsMap(dir, { files });
   const plans = map.docs.filter((d) => d.kind === "plan");
   const some = (list) => `${list.slice(0, 3).map((d) => `${d.file}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}${list.length > 3 ? `; and ${list.length - 3} more` : ""}`;

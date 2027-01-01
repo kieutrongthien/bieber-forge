@@ -86,6 +86,16 @@ test("audit: scattered plans, finished plans with open boxes, plans without a st
   assert.deepEqual(left, []);
 });
 
+test("audit: a setup whose instructions do not name forge-status is reported", () => {
+  const dir = project({ "AGENTS.md": "# Shop", "CLAUDE.md": "@AGENTS.md", "src/a.js": "1" });
+  const told = () => audit(dir).findings.some((f) => f.code === "status-not-named");
+  assert.equal(told(), false, "a project that was never set up");
+  assert.equal(run(dir, script("apply.mjs"), ["--dir", ".", "--mode", "shared"]).code, 0);
+  assert.equal(told(), true);
+  put(dir, { "AGENTS.md": "# Shop\nStart: `node .claude/hooks/forge-status.mjs`" });
+  assert.equal(told(), false);
+});
+
 test("audit: a plan nobody can judge is reported as unknown", () => {
   const dir = project({ "AGENTS.md": "x", "docs/plans/q.md": "An idea" }, { repo: false });
   const old = new Date(now - 100 * DAY);

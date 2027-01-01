@@ -15,6 +15,8 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 ### Added
 
 - **`scripts/docs-move.mjs`** moves documents to the archive or another folder and corrects the links from and to them. It overwrites and deletes nothing. `init` and `doctor` use it.
+- `doctor` puts plans in order the way `init` does, and the new audit finding `status-not-named` points out a setup that does not tell agents where the open work is.
+- `init` and `doctor` read a command before they run it, run nothing that writes before the user agreed, and never clean up over work that is not committed.
 - **The gate (`forge-gate.mjs`):** `apply.mjs` adds it to the git hooks of the clone, beside hooks that are there, so it holds for Claude Code, Codex, Antigravity and people alike. A commit is stopped by secrets, weakened tests, and a red zone (`--red`) without a person's yes. It warns about files outside the agreed work, files another session works on, and large changes nobody wrote down. A push runs the project's check. `--ci` does all of it in CI. Every clone needs `--install` once. `--gate off` leaves it out.
 - **`forge-status.mjs`:** what is open, the next step, who works on it, branches that are not merged, the last check, what needs a person's yes, and what contradicts the rest, in at most 400 tokens. Sessions start with the open work, if there is any.
 - **Claims:** a session says that it works on a work file, and every other tool and worktree on the computer sees it.
