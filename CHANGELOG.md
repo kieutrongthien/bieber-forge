@@ -20,6 +20,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 
+- Agents may run ordinary commands such as `cd src; cat a.js` again. The deny rules for env files made Claude Code refuse them or ask each time. `forge-guard.mjs` now keeps env files from being read or changed. Projects that are set up already keep the rules until you run `apply.mjs --drop-env-rules`.
 - The repo map of a Java, Kotlin or PHP project took a minute for 5,000 files and now takes less than a second. Copied libraries and minified files no longer stand at its top.
 
 ### Fixed after the same project was built a second time

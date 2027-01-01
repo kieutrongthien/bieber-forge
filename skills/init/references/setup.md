@@ -25,7 +25,7 @@ Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never 
 
 ## Permission rules
 
-Pass them to `apply.mjs`. It already denies reading env files and force pushes, for Bash and PowerShell.
+Pass them to `apply.mjs`. It already denies force pushes, and the guard hook keeps env files unread. Do not add `Read(...)` deny rules without need: with one, Claude Code also refuses ordinary commands such as `cd src; cat a.js`.
 
 | From the brief | Rule |
 | --- | --- |

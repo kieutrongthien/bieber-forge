@@ -11,7 +11,8 @@
 //     --check-timeout <seconds>       default 600
 //     --check-ignore "<pattern>"      files that do not matter for the check, for example "*.md". Repeatable
 //     --handoff on|off                enable or disable PreCompact snapshot and SessionStart handoff digest
-//     --guard on|off                  enable or disable PreToolUse security guard (default: on)
+//     --guard on|off                  enable or disable PreToolUse security guard (default: on). Without it, deny rules protect env files
+//     --drop-env-rules                remove the deny rules for env files of older setups, which also stop ordinary reads. Ask the user first
 //     --gate on|off                   the gate that git runs before a commit and a push, for every tool (default: on)
 //     --red "<pattern>"               files where each change needs the yes of a person. Repeatable
 //     --holdout external|off          configure external holdout scenarios (default) or disable them
@@ -28,7 +29,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ignored } from "./audit.mjs";
-import { covered, envFiles } from "./env-files.mjs";
+import { covered, envFiles, envGuarded, isOldEnvRule } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 import { installGate } from "../templates/hooks/forge-gate.mjs";
 
@@ -108,7 +109,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "drop-env-rules": flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -195,6 +196,7 @@ main(() => {
   const target = personal ? LOCAL : SHARED;
   const settings = (files[target] ??= {});
   const active = { ...(personal ? before.shared : {}), ...forge };
+  let guarded = false;
   if (!v.prepare) {
     const wanted = active.check === false ? [] : [
       ["SessionStart", "startup|clear", hook("forge-check.mjs", 60, "--baseline")],
@@ -202,13 +204,20 @@ main(() => {
     ];
     if (active.format?.length) wanted.push(["PostToolUse", "Edit|Write|MultiEdit", hook("forge-format.mjs", 60)]);
     if (active.handoff !== false) wanted.push(["PreCompact", null, hook("forge-handoff.mjs", 30, "--precompact")]);
-    if (active.guard !== false) wanted.push(["PreToolUse", "Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
+    if (active.guard !== false) wanted.push(["PreToolUse", "Read|Grep|Write|Edit|MultiEdit|Bash|PowerShell", hook("forge-guard.mjs", 15)]);
     const teamHasHooks = personal && Object.values(files[SHARED]?.hooks ?? {}).flat().some((g) => (g.hooks ?? []).some(isOurs));
     setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
     const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
-    addRules(settings, "deny", [...SECRET_RULES, ...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);
-    addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
+    addRules(settings, "deny", [...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);
+    // The guard keeps env files unread. Deny rules do it only where the guard does not run, because any Read rule makes
+    // Claude Code refuse "cd src; cat a.js". Rules that are there stay until somebody passes --drop-env-rules.
+    guarded = envGuarded(Object.values(files), active);
+    if (!guarded) {
+      if (v["drop-env-rules"]) throw new Error("--drop-env-rules needs the guard, or nothing would protect the env files");
+      addRules(settings, "deny", SECRET_RULES);
+      addRules(settings, "deny", envFiles(dir).filter((e) => !e.tracked && !covered(e.file, settings.permissions.deny)).map((e) => `Read(./${e.file})`));
+    } else if (v["drop-env-rules"]) settings.permissions.deny = settings.permissions.deny.filter((r) => !isOldEnvRule(r));
     // One exact command, so that a session can keep the handoff up to date without a question.
     if (active.handoff !== false) addRules(settings, "allow", ["Bash", "PowerShell"].map((t) => `${t}(node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md)`));
     addRules(settings, "ask", [...v.ask, ...v.red.map((p) => `Edit(./${p.replace(/^\.?\//, "")})`)]);
@@ -254,6 +263,13 @@ main(() => {
         ? oldGemini
         : `${oldGemini}${oldGemini && !oldGemini.endsWith("\n") ? eol : ""}@AGENTS.md${eol}`;
     write("GEMINI.md", nextGemini);
+  }
+
+  if (guarded) {
+    const old = Object.entries(files).filter(([, s]) => s?.permissions?.deny?.some(isOldEnvRule)).map(([rel]) => rel);
+    if (old.length) warnings.push(`${old.join(", ")} still has deny rules for env files. forge-guard.mjs protects them now, and the rules make Claude Code refuse ordinary reads such as "cd src; cat a.js". Ask the user, then run apply.mjs --drop-env-rules.`);
+    const loose = hidden === null ? [] : envFiles(dir).filter((e) => !e.tracked && !ignored(dir, e.file)).map((e) => e.file);
+    if (loose.length) warnings.push(`git does not ignore ${loose.join(", ")}, so a search through the whole project can show the values. Add them to .gitignore.`);
   }
 
   if (!personal && hidden !== null && !dry) {

@@ -21,7 +21,7 @@ A Claude Code plugin that keeps a software project clear from the first request 
 - `hooks/` runs in every session of every project: no output beyond the rules, exit code 0 whatever happens, and nothing written into the project. The benchmark measured the wording of `hooks/rules.md`. Do not reword it without measuring again.
 - Only `work` may start by itself. Every other skill keeps `disable-model-invocation: true`. `tests/budget.test.mjs` holds the token limits: shorten the text, do not raise the limit.
 - No dependency on another plugin, and no skill that tells the user to install one.
-- `scripts/apply.mjs` merges and never removes what a project already has. `scripts/scan.mjs` and `scripts/audit.mjs` only read, and print names of keys but never values from env or config files.
+- `scripts/apply.mjs` merges and never removes what a project already has. The one exception is `--drop-env-rules`, which a person asks for. `scripts/scan.mjs` and `scripts/audit.mjs` only read, and print names of keys but never values from env or config files.
 - A new rule in a skill or template needs a mistake that really happened, or a source. Prefer a check in `scripts/audit.mjs` over a sentence.
 - No `CLAUDE.md` in this folder: `claude plugin validate` warns about one, and Claude Code reads this file without it.
 - Everything in this repository is in English. Skills tell the agent to answer in the user's language.

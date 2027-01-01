@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { matcher } from "../templates/hooks/forge-common.mjs";
 import { validateRoadmapDag } from "./dag-lib.mjs";
 import { docsMap, planFolders } from "./docs-map.mjs";
-import { covered, envFiles, springSecrets } from "./env-files.mjs";
+import { covered, envFiles, envGuarded, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 import { parseRoadmap } from "./roadmap-lib.mjs";
 import { collectLoopSliceMap, collectSliceCommits, hasSliceEvidence, readHoldoutMetadata } from "./trace-matrix.mjs";
@@ -151,7 +151,11 @@ export function audit(dir) {
     else if (e.keys.length) add("warn", "secret-tracked", e.file, `Committed on purpose, it seems, but these keys have a value: ${e.keys.join(", ")}.`, "Ask the user if the values are real. Do not remove the file: the build may need it.");
   }
   const open = env.filter((e) => !e.tracked && !covered(e.file, denies)).map((e) => e.file);
-  if (open.length) add("warn", "secret-readable", open.join(", "), "The project settings let the agent read these env files.", "Run apply.mjs again: it adds a deny rule for each. Rules in the user settings are not visible to this check.");
+  if (open.length && !envGuarded(all, forge.config)) add("warn", "secret-readable", open.join(", "), "The project settings let the agent read these env files.", "Run apply.mjs again: it lets forge-guard.mjs protect them, or adds deny rules if the guard is off. Rules in the user settings are not visible to this check.");
+  else if (isRepo) {
+    const loose = open.filter((f) => !ignored(dir, f));
+    if (loose.length) add("warn", "secret-readable", loose.join(", "), "git does not ignore these env files, so a search through the whole project can show their values, and git add takes them.", "Add them to .gitignore.");
+  }
   for (const s of springSecrets(dir, files)) add("warn", "secret-in-config", s.file, `These keys have a literal value: ${s.keys.join(", ")}.`, "Move real credentials to environment variables.");
 
   const brief = ["docs/project-brief.md", ".claude/project-brief.md"].find((f) => exists(dir, f)) ?? null;
