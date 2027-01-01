@@ -8,7 +8,9 @@
 | Slice execution, craft & UI checklists, debugging, refactoring, Milestone PO Demo, 5-dimension review | `work`, `scripts/factory-loop.mjs`, and the agent `reviewer` |
 | What is open, and who works on it, in every tool | Work files in `docs/work/`, `forge-status.mjs`, `handoff`, `hooks/start.mjs`. For milestones also `.claude/HANDOFF.md` |
 | What every tool and person has to pass | `forge-gate.mjs`, run by git and CI |
+| A wish that changed | The table `Changed` of the brief, and `forge-status.mjs` |
 | Production readiness gate, release, rollback, incidents | `release` |
+| Handover to a client or a new developer | `handoff client` and `scripts/handover.mjs` |
 | Upkeep of rules, setup, and factory hygiene | `learn` and `doctor` |
 | Every session, without `init` | The rules at the start (plus compact active handoff digest when present) |
 | All the time in a project that `init` prepared | The check hook, the `PreToolUse` security guard, the format hook, the pre-compact handoff snapshot, and permission rules |
@@ -93,6 +95,30 @@ Unfinished work lies in `docs/work/` (`.claude/work/` in personal mode), one fil
 `scripts/docs-map.mjs` is for a project that is not in order yet. It lists every document, whether an entry file leads to it, and for each plan outside `docs/work/` a suggestion, `open`, `done`, `dropped` or `unclear`, with the reason: what its status line says, its boxes, whether its branch is merged, and how many of the files it wanted to create exist. It only reads. `init` and `doctor` use it.
 
 `scripts/docs-move.mjs` moves the documents you agreed on, to the archive or with `--to` to another folder. It corrects the Markdown links from and to them, and lists where else an old path is named. It overwrites nothing, and if one file cannot move, none does.
+
+## When a wish changes
+
+The brief says only what holds now. A wish that changed is corrected there, and its table `## Changed` gets a row: date, requirement (`REQ-xx`), before, now, who decided. From then on `forge-status.mjs` names every open work file that mentions this requirement and was approved on or before that day. It stops when the file is approved again later, or says "change of <date>" in its decisions. Without a brief, the new request stands in the work file beside the old one, which moves to `Not wanted`.
+
+## What a professional project has (`scripts/baseline.mjs`)
+
+| Level | Points |
+| --- | --- |
+| `trial` | A README with commands, one check command, no secrets in git, every setting without a default named in an example file or a document |
+| `product` | Also tests, a formatter, linter or type check, CI that runs the same check, a changelog or versions, decisions with their reason |
+| `production` | Also deploy, the way back, logs and backups, written down |
+
+Each point is met, missing, or "a person has to look". A script sees a heading "Backup", and never whether somebody restored one. It leaves out plans, tests and copied libraries, and prints names of settings, never values.
+
+`scan.mjs` shows the list. Nothing is demanded until the owner agrees on a level: `apply.mjs --level product`, and `--decline "changelog=<reason>"` for what they do not want. Both stand in `.claude/forge.json` under `baseline`, and the audit then names what is still missing.
+
+## The handover (`handoff client`)
+
+`scripts/handover.mjs` collects what the repository already says: commands, settings by name, services, deploy files, accepted and open work, known problems, marks such as `TODO`, and what of the baseline is not met. The skill tries the commands in a fresh clone, asks what no file can say, such as who owns which account, and writes one page for people, `docs/HANDOVER.md`. What nobody tried stands under "Not proven".
+
+## Questions to a fresh agent (`doctor questions`)
+
+The agent writes ten questions about the project and their answers with proof. A subagent without these answers reads the project and answers too. Each miss is a line that the documents lack, or one that misleads. It uses a session of your account, so it runs only when you ask for it.
 
 ## The gate (`forge-gate.mjs`)
 
@@ -250,6 +276,9 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `agents-md-ignored` | error | Claude Code skips `AGENTS.md`, because a `CLAUDE.md` here or in a folder above exists and nothing imports it |
 | `gemini-md-unlinked` | error | Both `AGENTS.md` and `GEMINI.md` exist at root, but `GEMINI.md` does not import `@AGENTS.md` (fix with `apply.mjs --gemini`) |
 | `dead-reference` | error | A link or import points to a file that does not exist. A path in inline code is only a warning |
+| `dead-command` | error | An instruction file says to run a script, a make target or a file that does not exist any more. In other documents a warning |
+| `doc-dead-link` | warning | Documents that an entry file leads to have links that lead nowhere, or to the disk of one person (`file:///...`). One finding for all of them |
+| `baseline-missing` | warning | What a project of the agreed level still lacks. Silent until the owner agreed on a level |
 | `skills-not-loaded` | error | Skills exist only in `.agents/skills/`, which Claude Code does not read |
 | `skill-no-description` | error | A skill without a description |
 | `too-big-for-codex` | error | `AGENTS.md` is over 32 KiB, the default limit of Codex |
@@ -276,6 +305,7 @@ A pattern in `ignore` without a slash matches a file name anywhere. One with a s
 | `status-not-named` | warning | The project is set up, but no instruction file names `forge-status.mjs`, so agents do not look for open work |
 | `doc-unreachable` | warning | No link, import or path leads from an entry file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`) to this document |
 | `holdout-unprotected` | error | Repo-mode holdout directory (`holdout.mode === "repo"` or `.forge-holdouts/`) is missing hardened `permissions.deny` rules (`Read`, `Edit`, `Write`, `Bash`, `PowerShell`) in `.claude/settings.json` |
+| `baseline-config-invalid` | error | The optional `baseline` block in `.claude/forge.json` has an unknown level, or a declined point without a reason |
 | `arch-config-invalid` | error | The optional `arch` fitness block in `.claude/forge.json` has invalid types or malformed `layers` / `maxFileLines` rules |
 | `guard-config-invalid` | error | The optional `guard` block in `.claude/forge.json` has invalid types (`secrets`, `exfiltration`, `allowPaths`) |
 | `test-integrity-config-invalid` | error | The optional `testIntegrity` block in `.claude/forge.json` has invalid types or out-of-range `maxMutants` / `minKillRate` |

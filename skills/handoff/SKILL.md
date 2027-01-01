@@ -1,9 +1,9 @@
 ---
 name: handoff
-description: Show what is open in this project, or write down where this session stops, so that a new session, another AI tool or another person can go on.
+description: Show what is open in this project, write down where this session stops so that a new session, another AI tool or another person can go on, or hand the whole project over to a client or a new developer.
 disable-model-invocation: true
-argument-hint: "[status | note for the next session]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/templates/hooks/forge-status.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" *)
+argument-hint: "[status | client | note for the next session]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/templates/hooks/forge-status.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/handoff.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/handover.mjs" *)
 ---
 
 # Hand over, or show what is open
@@ -17,6 +17,10 @@ Start with `node "${CLAUDE_PLUGIN_ROOT}/templates/hooks/forge-status.mjs" --dir 
 ## If input is `status`
 
 Tell the user in a few plain lines: what is open, the next step of each, what waits for them, and everything under "Look at" with what you would do about it. Change nothing. Stop here.
+
+## If input starts with `client`
+
+Somebody takes over the whole project: a client, or a developer who was never here. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/handover.mjs" .`, then read [references/client.md](references/client.md) and follow it. Stop after that.
 
 ## Otherwise: write down where this session stops
 

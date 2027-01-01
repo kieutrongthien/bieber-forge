@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkState, git, locate, projectRoot, readConfig } from "./forge-common.mjs";
 import { gateInstalled } from "./forge-gate.mjs";
-import { ago, claim, isMerged, isMine, isOpen, mainBranch, places, readClaims, readWork, release, who } from "./forge-work.mjs";
+import { ago, claim, isMerged, isMine, isOpen, mainBranch, missedChanges, places, readChanges, readClaims, readWork, release, who } from "./forge-work.mjs";
 
 const MAX_BYTES = 1600; // about 400 tokens
 const DAY = 86400e3;
@@ -80,7 +80,9 @@ export function readStatus(root, { me = who(), now = Date.now(), quick = false }
   const problems = [];
   if (config.error) problems.push(`${config.error}, so the settings of this project are not used.`);
   if (place && config.gate !== false && fs.existsSync(path.join(root, ".claude/hooks/forge-gate.mjs")) && !gateInstalled(root, place)) problems.push("Git does not run the gate of this project in this clone. Run: node .claude/hooks/forge-gate.mjs --install");
+  const changes = readChanges(root);
   for (const w of work) {
+    if (isOpen(w)) for (const c of missedChanges(w, changes)) problems.push(`${w.file} was agreed before ${c.reqs.filter((r) => w.reqs.includes(r)).join(", ")} changed on ${c.date}. Compare it with ${c.file}, then write "change of ${c.date}" into its decisions.`);
     if (!isOpen(w)) { problems.push(`${w.file} is ${w.status}. Move it to ${archive}/ with one line about its result.`); continue; }
     if (!w.status) problems.push(`${w.file} has no "Status:" line. Is it open?`);
     else if (w.checks && w.seen === w.checks) problems.push(`${w.file}: every check is ticked, but it is still open.`);

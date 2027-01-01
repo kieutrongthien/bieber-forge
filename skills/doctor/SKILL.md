@@ -2,10 +2,13 @@
 name: doctor
 description: Audit the agent setup, the order of the plans and the factory artifacts of a project for dead references, scattered plans, stale handoffs, unmapped requirements, missing checks, and readable secrets, then fix what the user approves.
 disable-model-invocation: true
+argument-hint: "[questions]"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/scan.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/audit.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/trace-matrix.mjs" *) Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/docs-map.mjs" *)
 ---
 
 # Check the setup and factory hygiene
+
+Input: $ARGUMENTS. If it is `questions`, read [references/questions.md](references/questions.md) and do only that.
 
 Talk to the user in the language they write in.
 
@@ -22,6 +25,8 @@ Talk to the user in the language they write in.
    - `work-file-stale`: move lasting decisions to `architecture.md` or `project-brief.md` and propose moving finished or abandoned files from `docs/work/` (or `.claude/work/`) to the archive with `docs-move.mjs`, with one line about the result.
    - `status-not-named`: the setup is older than `forge-status.mjs`, so no agent looks for open work. Propose the section "Start and stop" of `${CLAUDE_PLUGIN_ROOT}/templates/files/AGENTS.md`, and take out an older section that says the same in another way.
    - `plan-scattered`, `plan-done-but-open`, `plan-status-unknown`, `doc-unreachable`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/docs-map.mjs" . --all` and put the plans in order the way `init` does. Read `${CLAUDE_PLUGIN_ROOT}/skills/init/references/existing.md` for it, step 2 of part A and the whole of part C (`<plugin>` there is `${CLAUDE_PLUGIN_ROOT}`). One list of the clear cases for one yes, the unclear ones with a recommendation each, and nothing is deleted. Link a document that is still true from `AGENTS.md` or from one it links, instead of moving it.
+   - `dead-command`, `doc-dead-link`: find what replaced the command or the file in the commits, and propose that. If nothing did, propose to delete the line.
+   - `baseline-missing`: what a project of the agreed size still lacks. Propose at most two points now, the most useful first. What the user does not want is noted with `apply.mjs --decline "<point>=<reason>"`.
    - `holdout-unprotected`: run `apply.mjs --dir . --holdout-dir <dir>` so `permissions.deny` blocks the builder from reading or editing repo holdout scenarios (or switch to `--holdout external`).
    - `mcp-bloat`: show which MCP servers add upfront schema token tax or duplicate local CLI tools (`git`, `github`, `filesystem`, `shell`), and propose disabling unused ones in project settings.
    - `cache-buster-in-instructions`: move volatile timestamps, commit SHAs, or `## Current Status` / `## Now` blocks out of `AGENTS.md`/`CLAUDE.md` into `.claude/HANDOFF.md` so prefix prompt caching hits cleanly.
@@ -34,5 +39,6 @@ Talk to the user in the language they write in.
 6. Compare `project-brief.md` with what the project has become. A goal or rule that changed is a question for the PO, not a silent edit.
 7. Report errors first, then plans that are not in order, factory drift, and lines to delete or move. For each: the file, the problem, the fix. Prefer deleting to adding. Say which files belong to the team.
 8. Change only what the user approves, run `audit.mjs` again, and show the result.
+9. If the documents changed much, or agents keep getting this project wrong, offer `/bieber-forge:doctor questions`: a fresh agent answers questions about the project, and its mistakes show what the documents lack. It costs a session.
 
 If the setup is clean, say so in one sentence and stop.

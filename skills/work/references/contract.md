@@ -45,6 +45,10 @@ Two or three sentences: who needs it, what changes afterwards.
 
 Keep it under 1–2 pages, no boilerplate code. The file is read by other tools and people who were not in this chat: what they need stands in it, not in your memory. A git gate compares each commit with `Paths` and names what lies outside. If that file belongs to the work, add it to `Paths`. If nobody asked for it, leave it out.
 
+## When a wish changes
+
+An old wish beside a new one is how two tools build two different things. If the request contradicts the brief or a work file, say what it changes and ask if that is meant. After the yes, before any code: correct the requirement in the brief, so that only the new wish stands there, and add a row with date, before, now and who decided to its table `## Changed`. Then run `node .claude/hooks/forge-status.mjs`: it names open work that was agreed before. Correct its checks, and write "change of <date>" into its decisions. Without a brief, quote the new request with its date under `Asked`, and move the old wish to `Not wanted`.
+
 ## While you build & handoff discipline
 
 - On starting, run `node .claude/hooks/forge-status.mjs --claim <work file>` if it exists. If it names another tool or session on the same work, stop and ask.

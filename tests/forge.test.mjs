@@ -28,8 +28,9 @@ test("apply merges, keeps what was there, and changes nothing the second time", 
   assert.match(first, /^ {4}"model"/m, "the indentation is kept");
   const s = JSON.parse(first);
   assert.equal(s.model, "opus"); assert.equal(s.hooks.Stop.length, 2); assert.equal(s.attribution.commit, "");
-  for (const r of ["Read(x)", "Bash(git push * --force)", "PowerShell(git push --force *)", "Bash(git push * main)", "Bash(git push * *:main)"]) assert.ok(s.permissions.deny.includes(r), r);
-  assert.deepEqual(s.permissions.ask, ["Edit(./src/payments/**)"]);
+  for (const r of ["Read(x)", "Bash(git push * --force)", "PowerShell(git push --force *)", "Bash(git push * --force *)"]) assert.ok(s.permissions.deny.includes(r), r);
+  for (const r of ["Bash(git push * main)", "Bash(git push * *:main)"]) assert.ok(s.permissions.ask.includes(r) && !s.permissions.deny.includes(r), `${r}: a person may want it`);
+  assert.ok(s.permissions.ask.includes("Edit(./src/payments/**)"));
 });
 
 test("apply keeps line ends, and options that are not passed again", () => {

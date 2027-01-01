@@ -15,6 +15,7 @@ Start from `<plugin>/templates/files/AGENTS.md`. Aim for 60 to 100 lines, never 
 - A line stays only if an agent would do the wrong thing without it. "Write clean code" does not pass. "Amounts are integers in VND, never floats" does.
 - "Rules agents often break" starts with rules from the brief. Do not invent rules to fill the section. Two real ones are better than ten guesses.
 - A list of places that change together, for example "a new field of an order", is traced and not remembered: take one field that exists and whose name means nothing else, search the whole repository for it in every spelling (`delivery_note`, `deliveryNote`, `DeliveryNote`), and account for each file that has it, import and export included. An agent trusts a list, so a short one does more harm than none. If you did not trace it, name the example field to search for instead.
+- If `codeIndex` in the scan names an index, one line says to ask it before searching through files.
 - "Process by task size" names the risk areas of this project. The skill `bieber-forge:work` reads them, and people without the plugin still get the short version.
 - `CLAUDE.md` holds `@AGENTS.md` and nothing else, unless something is only for Claude Code. Without this line Claude Code skips `AGENTS.md` whenever a `CLAUDE.md` exists.
 
@@ -33,7 +34,7 @@ Pass them to `apply.mjs`. It already denies force pushes, and the guard hook kee
 | A red zone | `--red "src/payments/**"`. Claude Code asks before an edit, and the gate asks for a person's yes at the commit, whatever tool made the change |
 | Files nobody edits by hand: generated code, migrations that ran | `--deny "Edit(./src/generated/**)"` |
 | Deploy, release, anything that cannot be undone | `--ask "Bash(npm run deploy *)"` |
-| The agent does not push to the main branch | `--protect-branch main` |
+| The agent pushes to the main branch only when asked | `--protect-branch main`: Claude Code asks first |
 
 Rules match the text of a command. They stop slips, not a determined workaround. Protected branches on the server are the real guard for `main`. Say this to the user when they rely on it.
 
@@ -48,6 +49,10 @@ paths:
 ---
 Never change the rounding here: see docs/project-brief.md, Domain rules. Write a test for today's behavior before a change.
 ```
+
+## What a professional project has
+
+`baseline` in the scan lists what is there and what is missing, for three sizes: `trial`, `product`, and `production` for what people depend on. Propose the size with your reason, and of what is missing the one or two points that matter most now. Add nothing unasked. When the user agrees on the size, pass `--level <size>` to `apply.mjs`, and `--decline "<point>=<their reason>"` for what they do not want: from then on the audit names what is still missing. `met: null` means that a script cannot tell. Look for yourself.
 
 ## The gate in git
 

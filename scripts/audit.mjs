@@ -8,11 +8,13 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { matcher } from "../templates/hooks/forge-common.mjs";
+import { COPIED, LEVELS, baseline, missingPoints, validateBaseline } from "./baseline.mjs";
 import { validateRoadmapDag } from "./dag-lib.mjs";
 import { docsMap, planFolders } from "./docs-map.mjs";
 import { covered, envFiles, envGuarded, springSecrets } from "./env-files.mjs";
 import { exists, forgeConfig, git, listFiles, main, posix, print, readJson, readText } from "./lib.mjs";
 import { parseRoadmap } from "./roadmap-lib.mjs";
+import { deadCommands } from "./stale.mjs";
 import { collectLoopSliceMap, collectSliceCommits, hasSliceEvidence, readHoldoutMetadata } from "./trace-matrix.mjs";
 
 const CODEX_LIMIT = 32 * 1024;
@@ -121,6 +123,8 @@ export function audit(dir) {
     const uiFile = forge.local?.ui !== undefined ? ".claude/forge.local.json" : ".claude/forge.json";
     add("error", "ui-config-invalid", uiFile, `Invalid ui craft config: ${uiErr}.`, `Fix the ui section in ${uiFile} (include, ignore, tokenFiles, forbidRawColors, forbidAiSlop, requireA11y, requireReducedMotion, command, timeoutSeconds).`);
   }
+  const levelErr = validateBaseline(forge.config.baseline);
+  if (levelErr) add("error", "baseline-config-invalid", ".claude/forge.json", `Invalid baseline config: ${levelErr}.`, `Set it with apply.mjs --level <${LEVELS.join("|")}>, and --decline "<point>=<reason>" for what the owner does not want.`);
   const hasStop = all.some((s) => (s.hooks?.Stop ?? []).length);
   const code = files.some((f) => /\.(ts|tsx|js|jsx|mjs|vue|php|java|kt|rs|go|py|cs|gd)$/.test(f) && !f.startsWith(".claude/"));
   if (check?.command && !hasStop) add("error", "check-not-wired", ".claude/forge.json", "A check command is set, but no Stop hook runs it.", "Run apply.mjs again.");
@@ -334,6 +338,29 @@ export function audit(dir) {
   const lost = map.entry.length ? map.docs.filter((d) => d.kind === "doc" && !d.reachable) : [];
   if (lost.length) add("warn", "doc-unreachable", lost[0].file, `${lost.length} document(s) that no entry file leads to, so agents and newcomers do not find them: ${some(lost)}.`, `Link them from AGENTS.md or from a document it links, or move them to ${map.places.archive}/.`);
 
+  // What a document says to run or to read, and the project no longer has. The instruction files are checked for dead paths above.
+  const told = map.docs.filter((d) => ["entry", "standard"].includes(d.kind) || (d.kind === "doc" && d.reachable)).filter((d) => !/(^|\/)(changelog|history)\b/i.test(d.file) && !COPIED.test(d.file));
+  const broken = [];
+  for (const d of told) {
+    const body = text(d.file) ?? "";
+    const gone = deadCommands(dir, body, files);
+    const instruction = instructions.includes(d.file);
+    if (gone.length) add(instruction ? "error" : "warn", "dead-command", d.file, `Says to run what cannot work any more: ${gone.slice(0, 3).map((c) => `"${c.command}" (${c.reason})`).join("; ")}${gone.length > 3 ? `; and ${gone.length - 3} more` : ""}.`, "Name the command that replaced it, or delete the line.");
+    if (instruction) continue;
+    // "/guides/x/" is an address of a website that is built from these files.
+    const links = deadReferences(dir, d.file, body, files).filter((r) => r.sure && !/^\/|^(?!file:)[a-z][\w+.-]*:/i.test(r.ref)).map((r) => r.ref);
+    if (links.length) broken.push({ file: d.file, links });
+  }
+  if (broken.length) {
+    const own = broken.filter((b) => b.links.some((l) => /^file:/i.test(l))).length;
+    add("warn", "doc-dead-link", broken[0].file, `${broken.reduce((n, b) => n + b.links.length, 0)} links in ${broken.length} document(s) lead nowhere${own ? `, in ${own} of them to the disk of one person (file:///...)` : ""}: ${broken.slice(0, 4).map((b) => `${b.file} -> ${b.links[0]}`).join("; ")}${broken.length > 4 ? "; ..." : ""}.`, "Use paths relative to the document, or take the link out.");
+  }
+
+  if (forge.config.baseline?.level && !levelErr) {
+    const gaps = missingPoints(baseline(dir, { files, map }), forge.config.baseline);
+    if (gaps.length) add("warn", "baseline-missing", null, `A project of the level "${forge.config.baseline.level}" has what is missing here: ${gaps.map((p) => `${p.id} (${p.seen})`).join("; ")}.`, 'Propose it to the owner, one at a time. What they do not want: apply.mjs --decline "<point>=<reason>".');
+  }
+
   const { servers: mcp, source: mcpSource } = activeMcpServers(dir, [
     [".claude/settings.local.json", settings[".claude/settings.local.json"]],
     [".claude/settings.json", settings[".claude/settings.json"]],
@@ -542,7 +569,7 @@ function deadReferences(dir, file, body, files) {
     const rel = path.posix.normalize(clean).replace(/\/$/, "");
     if (rel === ".claude/HANDOFF.md") return false;
     if (exists(dir, clean) || fs.existsSync(path.resolve(base, clean))) return false;
-    if (rel.startsWith("..")) return false;
+    if (rel.startsWith("..")) return !path.relative(dir, path.resolve(base, clean)).startsWith("..") && git(dir, "check-ignore", "-q", "--", path.resolve(base, clean)) === null;
     if (files.some((f) => f.endsWith(`/${rel}`) || f.includes(`/${rel}/`))) return false;
     return git(dir, "check-ignore", "-q", "--", rel) === null;
   });

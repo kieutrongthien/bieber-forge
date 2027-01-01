@@ -70,6 +70,9 @@ export function parseWork(file, source) {
     branch: field(text, "Branch").replace(/`/g, ""),
     paths: parsePaths(field(text, "Paths")),
     asked: Boolean(section(text, "Asked")),
+    reqs: [...new Set(text.match(/\bREQ-\d+\b/g) ?? [])],
+    approved: raw.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0] ?? "",
+    follows: [...text.matchAll(/\bchange of (\d{4}-\d{2}-\d{2})\b/gi)].map((m) => m[1]),
     next: (now ?? "").split(/\r?\n/).map((l) => l.trim().replace(/^[-*]\s+/, "")).filter((l) => l && !/^\[?FILL:/i.test(l)).join(" "),
     seen: checks.ticked, checks: checks.ticked + checks.open,
   };
@@ -87,6 +90,22 @@ export function readWork(root, config) {
   }
   return list.sort((a, b) => b.touched - a.touched || a.file.localeCompare(b.file));
 }
+
+/**
+ * Wishes that changed: the table under "## Changed" in the project brief. A row names a date and the requirements.
+ * The text of the brief says only what holds now, and this table says what it was before.
+ */
+export function readChanges(root) {
+  for (const file of ["docs/project-brief.md", ".claude/project-brief.md"]) {
+    let text;
+    try { text = clean(fs.readFileSync(path.join(root, file), "utf8")); } catch { continue; }
+    return (section(text, "Changed") ?? "").split(/\r?\n/).map((row) => ({ file, date: row.match(/^\|\s*(\d{4}-\d{2}-\d{2})\s*\|/)?.[1], reqs: [...new Set(row.match(/\bREQ-\d+\b/g) ?? [])] })).filter((c) => c.date && c.reqs.length);
+  }
+  return [];
+}
+
+/** Changes that this work was agreed before, and does not name as "change of <date>". */
+export const missedChanges = (w, changes) => changes.filter((c) => c.reqs.some((r) => w.reqs.includes(r)) && !w.follows.includes(c.date) && !(w.approved > c.date));
 
 export const isOpen = (w) => w.status !== "done" && w.status !== "dropped";
 

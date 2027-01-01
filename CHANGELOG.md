@@ -8,13 +8,18 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 - New goal: whoever opens a project, a person or any AI tool, gets the same correct facts and does what was asked. Scoring higher than other plugins is no longer a goal. The README and the design document say so.
 - The next step of ad-hoc work stands in the `Now` section of its work file, which is in git. `.claude/HANDOFF.md` is for roadmap slices and milestones. Work files also hold the request in its original words, what is not wanted, and the paths they may change. Finished work moves to `docs/archive/` instead of being deleted.
-- An agent may merge into the main branch when the user asks for it. `init` said that `--protect-branch` stops merges. It never did: it only refuses pushes that name the branch.
+- An agent may push to and merge into the main branch when the user asks for it. `--protect-branch` makes Claude Code ask before such a push. It refused it before. Projects that are set up keep their rule. `init` also said that merges are stopped, which was never true.
 - `/bieber-forge:handoff` writes into the work file, and `handoff status` shows all open work.
 - `init` reads the diff after it tries a command for `AGENTS.md`, and traces an existing example before it writes a list of places that change together. In a trial, one untried command and one incomplete list in our own documents led a session astray.
 - **`init` has a short path for existing projects, and it is the default there:** it reads the project, makes one proposal with at most four questions, puts old plans in order, wires the check and writes a short `AGENTS.md`. The interview and the project brief are for new projects and for `/bieber-forge:init full`.
 
 ### Added
 
+- **Wishes that change:** the brief has a table `Changed`, and `forge-status.mjs` names open work that was agreed before.
+- **`/bieber-forge:handoff client`** writes one page for whoever takes over the project: what runs, what was accepted, which accounts and settings there are (names only), and what nobody proved.
+- **A level for the project** (`apply.mjs --level trial|product|production`): the scan shows what a professional project of that size has, and the audit names what is missing and was not declined.
+- New audit findings `dead-command` and `doc-dead-link`: documents that say to run or to read what is gone.
+- **`/bieber-forge:doctor questions`**: a fresh agent answers questions about the project, and its mistakes show what the documents lack.
 - **`scripts/docs-move.mjs`** moves documents to the archive or another folder and corrects the links from and to them. It overwrites and deletes nothing. `init` and `doctor` use it.
 - `doctor` puts plans in order the way `init` does, and the new audit finding `status-not-named` points out a setup that does not tell agents where the open work is.
 - `init` and `doctor` read a command before they run it, run nothing that writes before the user agreed, and never clean up over work that is not committed.

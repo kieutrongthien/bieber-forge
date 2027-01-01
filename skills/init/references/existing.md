@@ -17,6 +17,8 @@ Show it in one message, in this order, and leave out what is empty:
 2. **Plans and documents.** One list of finished and dropped plans that go to `docs/archive/`, and of open ones that go to `docs/work/`, each with its reason. Then the unclear ones, each with your recommendation. Nothing is deleted.
 3. **The setup.** One row for each file, rule and hook, with the fact that calls for it. Read [setup.md](setup.md) and [house-rules.md](../house-rules.md) for it, and drop every row without a fact.
 
+4. **What a project of this size still lacks:** at most two points from `baseline`, as [setup.md](setup.md) says.
+
 Then ask at most four questions in one round, each with your recommendation. Leave out what is answered:
 
 - Shared or personal, as in stage 2 of the skill.
@@ -48,7 +50,7 @@ Move documents only in shared mode. In a personal setup they belong to somebody 
 
 Follow stages 6 and 7 of the skill, with these differences:
 
-- Aim for 60 lines in `AGENTS.md`, never over 80. There is no brief, so delete the link to it and write goal, domain rules and risky areas into `AGENTS.md` itself, as far as you know them. What nobody answered stays out.
+- Aim for 60 lines in `AGENTS.md`, never over 80. There is no brief, so delete the link to it and the sentence about its table, and write goal, domain rules and risky areas into `AGENTS.md` itself, as far as you know them. What nobody answered stays out.
 - An `AGENTS.md` or `CLAUDE.md` that exists is completed, not replaced. Show the change as a diff first. When you correct a fact that is out of date, search for it in the other documents too: a number of tests or a state often stands in several. Correct all of them, or name those you left.
 - Known failures go into the last message and, if an agent would trip over them, into one line of `AGENTS.md`.
 - Run `node .claude/hooks/forge-status.mjs` at the end. It has to name the open work with its next step.

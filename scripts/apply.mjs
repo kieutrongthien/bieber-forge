@@ -21,7 +21,9 @@
 //     --ui <file.json>                interface rules for forge-ui, written to "ui"
 //     --format "ts,vue=prettier --write {file}"      repeatable
 //     --deny "<rule>"  --ask "<rule>"                repeatable permission rules
-//     --protect-branch <name>         the agent does not push to it. Repeatable
+//     --protect-branch <name>         Claude Code asks before a push to it. Repeatable
+//     --level trial|product|production  what the project has to have. The audit then names what is missing (see baseline.mjs)
+//     --decline "<point>=<reason>"    a point of that level that the owner does not want. Repeatable
 //     --gemini                        create or append @AGENTS.md in GEMINI.md (shared mode only)
 //     --no-attribution  --dry-run
 import fs from "node:fs";
@@ -29,6 +31,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ignored } from "./audit.mjs";
+import { validateBaseline } from "./baseline.mjs";
 import { covered, envFiles, envGuarded, isOldEnvRule } from "./env-files.mjs";
 import { exists, forgeConfig, git, main, print, readJson, readText } from "./lib.mjs";
 import { installGate } from "../templates/hooks/forge-gate.mjs";
@@ -109,7 +112,7 @@ main(() => {
   const { values: v } = parseArgs({
     options: {
       dir: { ...text, default: "." }, mode: text, prepare: flag, check: text, "check-windows": text, "check-timeout": text, "check-ignore": many,
-      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, gemini: flag, "drop-env-rules": flag, "no-attribution": flag, "dry-run": flag,
+      arch: text, ui: text, handoff: text, guard: text, gate: text, red: many, holdout: text, "holdout-dir": text, format: many, deny: many, ask: many, "protect-branch": many, level: text, decline: many, gemini: flag, "drop-env-rules": flag, "no-attribution": flag, "dry-run": flag,
     }
   });
   const dir = path.resolve(v.dir);
@@ -160,6 +163,15 @@ main(() => {
     else if (personal && before.shared?.gate === false) forge.gate = true;
     else delete forge.gate;
   }
+  if (v.level !== undefined) forge.baseline = { ...(personal ? before.shared?.baseline : null), ...forge.baseline, level: v.level };
+  for (const d of v.decline) {
+    const i = d.indexOf("=");
+    if (i < 1 || !d.slice(i + 1).trim()) throw new Error(`--decline needs the form "point=reason", got "${d}"`);
+    if (!forge.baseline) throw new Error("--decline needs --level");
+    forge.baseline = { ...forge.baseline, declined: { ...forge.baseline.declined, [d.slice(0, i).trim()]: d.slice(i + 1).trim() } };
+  }
+  const levelErr = validateBaseline(forge.baseline);
+  if (levelErr) throw new Error(levelErr.replace("baseline.level", "--level"));
   if (v.red.length) forge.redZone = [...new Set([...(forge.redZone ?? (personal ? before.shared?.redZone : null) ?? []), ...v.red])];
   if (v.holdout !== undefined) {
     if (!["external", "off"].includes(v.holdout)) throw new Error("--holdout must be external or off");
@@ -209,7 +221,7 @@ main(() => {
     setHooks(settings, teamHasHooks ? [] : wanted);
     if (goingShared && files[LOCAL]) setHooks(files[LOCAL], []);
     const holdoutDenies = active.holdout?.mode === "repo" ? holdoutRules(active.holdout.dir || ".forge-holdouts") : [];
-    addRules(settings, "deny", [...PUSH_RULES, ...v["protect-branch"].flatMap(branchRules), ...holdoutDenies, ...v.deny]);
+    addRules(settings, "deny", [...PUSH_RULES, ...holdoutDenies, ...v.deny]);
     // The guard keeps env files unread. Deny rules do it only where the guard does not run, because any Read rule makes
     // Claude Code refuse "cd src; cat a.js". Rules that are there stay until somebody passes --drop-env-rules.
     guarded = envGuarded(Object.values(files), active);
@@ -220,7 +232,8 @@ main(() => {
     } else if (v["drop-env-rules"]) settings.permissions.deny = settings.permissions.deny.filter((r) => !isOldEnvRule(r));
     // One exact command, so that a session can keep the handoff up to date without a question.
     if (active.handoff !== false) addRules(settings, "allow", ["Bash", "PowerShell"].map((t) => `${t}(node .claude/hooks/forge-handoff.mjs --from HANDOFF.draft.md)`));
-    addRules(settings, "ask", [...v.ask, ...v.red.map((p) => `Edit(./${p.replace(/^\.?\//, "")})`)]);
+    // A person may ask for a push to the main branch, so it is a question and not a refusal.
+    addRules(settings, "ask", [...v.ask, ...v["protect-branch"].flatMap(branchRules).filter((r) => !settings.permissions.deny.includes(r)), ...v.red.map((p) => `Edit(./${p.replace(/^\.?\//, "")})`)]);
     if (v["no-attribution"]) settings.attribution = { ...settings.attribution, commit: "", pr: "" };
   }
   // 3. Write.
