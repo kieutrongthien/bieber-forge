@@ -19,5 +19,6 @@
     "hooks",
     "review",
     "release"
-  ]
+  ],
+  "icon": "./assets/logo.png"
 }

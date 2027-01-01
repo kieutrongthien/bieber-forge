@@ -33,6 +33,7 @@ A Claude Code plugin that keeps a software project clear from the first request 
 | A stage, a hook or an audit code | [docs/how-it-works.md](docs/how-it-works.md), and update it in the same change |
 | The wording of `work`, a limit, a default or a principle | [docs/design.md](docs/design.md) |
 | Something users are told to change themselves | [docs/customizing.md](docs/customizing.md) |
+| The logo, an icon or their colours | [docs/brand.md](docs/brand.md) |
 | What to improve next, and how a change is judged | [docs/improvement-plan.md](docs/improvement-plan.md) |
 
 Unfinished work is in `docs/work/`, and only there. `docs/archive/` is history: skip it unless your task is about it.

@@ -19,6 +19,7 @@ Version 0.9.0: Clear projects, whichever tool opens them. Work, decisions and ne
 
 ### Added
 
+- A logo and an icon, named in the manifests for Claude Code, Codex and Antigravity. `docs/brand.md` and `assets/template.svg` say how the next plugin of the same family gets its own.
 - **Codex and Antigravity:** `apply.mjs --host codex --host antigravity` runs the guard, the formatter and the check in these tools too, and gives them the reviewer. The plugin itself can be installed in both. Tried in real sessions of Antigravity, where it finished work that Claude Code had begun. For Codex it is tested only with the input that its documents describe.
 - `forge-status` shows a plan as it stands on the branch where the work went on, and says where that is. Before, a tool in the main folder read the old draft.
 - **Wishes that change:** the brief has a table `Changed`, and `forge-status.mjs` names open work that was agreed before.

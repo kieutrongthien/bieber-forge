@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" width="128" height="128" alt="">
+
 # Bieber Forge
 
 **Keeps a software project clear, from the first request to the handover.**

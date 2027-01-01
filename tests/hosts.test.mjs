@@ -162,3 +162,28 @@ test("the plugin in Codex and Antigravity: same version, rules at the start, and
   assert.equal(start(["--antigravity"], {}).stdout, "");
   assert.match(read("hooks/codex.json").hooks.SessionStart[0].hooks[0].command, /^node "\$\{PLUGIN_ROOT\}\/hooks\/start\.mjs"$/);
 });
+
+test("the logo: every manifest names files that exist, square, self-contained and readable on both themes", () => {
+  const codex = json(ROOT, ".codex-plugin/plugin.json").interface;
+  const named = [json(ROOT, ".claude-plugin/plugin.json").icon, json(ROOT, ".antigravity-plugin/plugin.json").logo, codex.logo, codex.composerIcon];
+  assert.doesNotMatch(named[1], /^\.?\/|:/, "Antigravity drops other paths without a word");
+  for (const f of [named[0], named[2], named[3]]) assert.match(f, /^\.\/assets\//);
+  for (const f of [...named, "assets/template.svg", "assets/signature.svg"]) {
+    const data = fs.readFileSync(path.join(ROOT, f));
+    if (f.endsWith(".png")) {
+      assert.equal(data.toString("latin1", 1, 4), "PNG", f);
+      assert.equal(data.readUInt32BE(16), data.readUInt32BE(20), f);
+      assert.ok(data.readUInt32BE(16) >= 128 && data.readUInt32BE(16) <= 4096, f);
+    } else {
+      const [, width, height] = data.toString().match(/ width="(\d+)" height="(\d+)"/);
+      assert.ok(width === height && width >= 128, f);
+      assert.doesNotMatch(data.toString(), /<script|<image|href=|url\(|<style/, f);
+    }
+  }
+  const light = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  assert.ok(contrast(codex.brandColor, "#ffffff") >= 3 && contrast(codex.brandColor, "#212121") >= 2);
+  assert.ok(contrast(codex.brandColorDark, "#212121") >= 2);
+  const shape = (f, id) => fs.readFileSync(path.join(ROOT, f), "utf8").match(new RegExp(`id="${id}"[^>]* d="([^"]+)"`))[1];
+  for (const f of ["assets/template.svg", "assets/signature.svg"]) assert.equal(shape(f, "signature"), shape("assets/logo.svg", "signature"), f);
+});

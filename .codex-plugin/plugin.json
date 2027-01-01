@@ -24,6 +24,10 @@
   "interface": {
     "displayName": "Bieber Forge",
     "shortDescription": "One plugin for the whole life of a software project.",
-    "category": "Productivity"
+    "category": "Productivity",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/logo.png",
+    "brandColor": "#3A72D0",
+    "brandColorDark": "#7FA8EA"
   }
 }
